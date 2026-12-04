@@ -3,14 +3,21 @@
 # HolyGravity — Antigravity-first coding container
 #
 # Standalone, amd64-only, Debian bookworm image. It vendors the pinned
-# Antigravity CLI (`agy`) and a password-protected ttyd browser terminal.
-# s6-overlay supervises the terminal service.
+# Antigravity CLI (`agy`), a password-protected ttyd browser terminal, and the
+# pinned language/compiler toolchains. s6-overlay supervises the terminal.
 #
 # Build:
 #   docker buildx build --platform linux/amd64 -t holygravity:local .
 # ==============================================================================
 
 ARG DEBIAN_BASE=debian:12
+# Version-pinned runtime bases. The Docker Hub digests recorded at v1.7.5 are:
+#   node:26.13.1-bookworm-slim
+#     sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1
+#   python:3.14.10-slim-bookworm
+#     sha256:516b51cb9db2ef061e465c803e50f64361b82cefd91e525b889b967b83e83527
+ARG NODE_BASE=node:26.13.1-bookworm-slim
+ARG PYTHON_BASE=python:3.14.10-slim-bookworm
 
 # ------------------------------------------------------------------------------
 # Stage: artifacts — download and verify every third-party binary once so the
@@ -83,9 +90,15 @@ RUN set -eux; \
     rm -rf /tmp/agy-extract /tmp/agy.tar.gz /tmp/agy-manifest.json
 
 # ------------------------------------------------------------------------------
+# Stage: python-runtime — the pinned Python 3.14.10 with development headers.
+# Only /usr/local is copied forward, matching the v1.7.5 reference.
+# ------------------------------------------------------------------------------
+FROM --platform=linux/amd64 ${PYTHON_BASE} AS python-runtime
+
+# ------------------------------------------------------------------------------
 # Stage: runtime — assemble the amd64 runtime image.
 # ------------------------------------------------------------------------------
-FROM --platform=linux/amd64 ${DEBIAN_BASE} AS runtime
+FROM --platform=linux/amd64 ${NODE_BASE} AS runtime
 
 ARG TARGETARCH
 RUN if [ "$TARGETARCH" != "amd64" ]; then \
@@ -93,22 +106,55 @@ RUN if [ "$TARGETARCH" != "amd64" ]; then \
       exit 1; \
     fi
 
+# --- Pinned language and compiler versions (HolyClaude v1.7.5) ---------------
+ARG NODE_VERSION=26.13.1
+ARG PYTHON_VERSION=3.14.10
+ARG GO_VERSION=1.27.4
+ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+ARG GO_SHA256_ARM64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
+ARG RUST_VERSION=1.100.1
+ARG RUST_SHA256_AMD64=cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea
+ARG RUST_SHA256_ARM64=480fe52727ce7372f0b2597c24e462bb3f25d1dc534a05c3e003cf7254e69153
+ARG DOTNET_SDK_VERSION=10.0.404
+ARG DOTNET_INSTALL_SHA256=082f7685e156738a1b2e2ed8381a621870d4ce8e8c59278034556f05c186eb2e
+ARG FLUTTER_VERSION=3.50.1
+ARG FLUTTER_SHA256=4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678
+ARG UV_VERSION=0.13.10
+ARG TYPESCRIPT_VERSION=7.0.2
+ARG TSX_VERSION=4.23.15
+
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
     AGY_CLI_DISABLE_AUTO_UPDATE=true \
-    PATH="/home/dev/.local/bin:${PATH}"
+    CARGO_HOME=/usr/local/cargo \
+    DOTNET_ROOT=/usr/share/dotnet \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+    FLUTTER_SUPPRESS_ANALYTICS=true \
+    DART_SUPPRESS_ANALYTICS=true \
+    PATH="/home/dev/.local/bin:/usr/local/go/bin:/usr/local/cargo/bin:/opt/flutter/bin:${PATH}"
 
-# Runtime dependencies only: bash login shell, tmux, ttyd, agy, s6-overlay.
+# Pinned Python 3.14.10 (including development headers) from the official image.
+COPY --from=python-runtime /usr/local/ /usr/local/
+RUN set -eux; \
+    test "$(node --version)" = "v${NODE_VERSION}"; \
+    test "$(python3 --version)" = "Python ${PYTHON_VERSION}"; \
+    python3 -m pip --version >/dev/null
+
+# Base runtime dependencies: bash login shell, tmux, ttyd, agy, s6-overlay.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    bash ca-certificates curl git less passwd procps tmux tzdata \
+    bash ca-certificates curl git less passwd procps tmux tzdata unzip xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# Non-root runtime user. Default UID/GID match the first host user; the
-# entrypoint remaps them from PUID/PGID at startup.
-RUN groupadd --gid 1000 dev \
-    && useradd --uid 1000 --gid dev --create-home \
-       --home-dir /home/dev --shell /bin/bash dev
+# Non-root runtime user. The official Node slim image already owns UID/GID
+# 1000 as `node`; rename it to `dev` rather than creating a duplicate UID.
+# The entrypoint remaps UID/GID from PUID/PGID at startup.
+RUN usermod -l dev -d /home/dev -m node \
+    && groupmod -n dev node \
+    && mkdir -p /workspace \
+    && chown dev:dev /workspace
 
 # s6-overlay (/init, /command, /package, /etc/s6-overlay) and pinned binaries.
 COPY --from=artifacts /out/s6root/ /
@@ -117,6 +163,21 @@ COPY --from=artifacts /out/home/dev/.local/bin/agy /home/dev/.local/bin/agy
 
 RUN ln -sfn agy /home/dev/.local/bin/antigravity \
     && chown -R dev:dev /home/dev/.local
+
+# Pinned language/compiler toolchains (Go, Rust, .NET, Flutter/Dart, C/C++,
+# TypeScript, uv) and the login-shell PATH. Every archive is SHA-256 verified.
+COPY scripts/install-language-toolchains.sh /tmp/install-language-toolchains.sh
+COPY scripts/profile.d-toolchains.sh /etc/profile.d/holygravity-toolchains.sh
+RUN bash /tmp/install-language-toolchains.sh \
+    && rm -f /tmp/install-language-toolchains.sh \
+    && chmod 0644 /etc/profile.d/holygravity-toolchains.sh
+
+# Assert the toolchains are visible to the non-root dev user in both non-login
+# (s6/`docker exec`) and login (ttyd `bash -l`) environments.
+RUN set -eux; \
+    runuser -u dev -- env HOME=/home/dev bash -c 'for cmd in node npm python3 pip gcc g++ clang clang++ llvm-config-14 ld.lld cmake ninja gdb make go rustc cargo dotnet flutter dart tsc uv; do command -v "$cmd" >/dev/null; done'; \
+    runuser -u dev -- env HOME=/home/dev bash -lc 'for cmd in node npm python3 pip gcc g++ clang clang++ llvm-config-14 ld.lld cmake ninja gdb make go rustc cargo dotnet flutter dart tsc uv; do command -v "$cmd" >/dev/null; done'; \
+    runuser -u dev -- env HOME=/home/dev bash -lc 'node --version; python3 --version; go version; rustc --version; dotnet --version; tsc --version; uv --version; llvm-config-14 --version; ld.lld --version'
 
 # Build-time assertion: the pinned agy version must be the one in the image.
 RUN set -eux; \

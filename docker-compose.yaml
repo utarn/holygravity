@@ -1,0 +1,48 @@
+# ==============================================================================
+# HolyGravity — Quick Start
+#
+# Run from the repository root:
+#   cp .env.example .env    # then set TTYD_PASSWORD
+#   docker compose up -d --build
+#
+# Open http://localhost:7681 and log in with the configured TTYD_PASSWORD.
+# ==============================================================================
+
+services:
+  holygravity:
+    image: ${HOLYGRAVITY_IMAGE:-holygravity:local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ${HOLYGRAVITY_CONTAINER_NAME:-holygravity}
+    hostname: holygravity
+    restart: unless-stopped
+    shm_size: 2g
+    network_mode: bridge
+    ports:
+      # The browser terminal is loopback-only by default. Basic auth is only
+      # base64-encoded, so keep it on loopback or put TLS/reverse-proxy auth in
+      # front before widening this binding.
+      - "127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681"
+      # --- Uncomment dev ports as needed (#24) ---
+      # - "127.0.0.1:3000:3000"  # Dev server (Next.js, Express)
+      # - "127.0.0.1:5173:5173"  # Vite dev
+      # - "127.0.0.1:4321:4321"  # Astro dev
+      # - "127.0.0.1:4173:4173"  # Vite preview
+      # - "127.0.0.1:8000:8000"  # Generic HTTP server
+      # - "127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}"  # App web port
+    volumes:
+      - ${HOLYGRAVITY_WORKSPACE:-./workspace}:/workspace
+      # agy OAuth token, settings, and agent state.
+      - ${HOLYGRAVITY_AGENT_DIR:-./data/agent}:/home/dev/.gemini
+      # Dedicated terminal/tmux state.
+      - ${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}:/home/dev/.local/state
+    environment:
+      - TZ=${TZ:-UTC}
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      # Required. There is no default password; compose refuses to start
+      # without it. Set it in .env (never commit .env).
+      - TTYD_PASSWORD=${TTYD_PASSWORD:?TTYD_PASSWORD must be set; copy .env.example to .env}
+      - NODE_OPTIONS=${NODE_OPTIONS:-}
+      - AGY_CLI_DISABLE_AUTO_UPDATE=true

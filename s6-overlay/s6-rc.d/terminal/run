@@ -1,0 +1,27 @@
+#!/command/with-contenv sh
+# shellcheck shell=sh
+# HolyGravity browser terminal: ttyd 1.7.7 behind HTTP Basic auth.
+# Serves a login shell as the non-root dev user. s6 restarts it on crash.
+set -eu
+
+if [ -z "${TTYD_PASSWORD:-}" ]; then
+  echo "[terminal] ERROR: TTYD_PASSWORD is required; there is no default password." >&2
+  exit 1
+fi
+
+export HOME=/home/dev
+export TERM=xterm-256color
+cd /workspace || exit 1
+
+# -W writable, -O reject cross-origin websockets, -m 4 cap clients,
+# -d 1 suppresses the notice log that would print the base64 credential.
+exec /command/s6-setuidgid dev /usr/local/bin/ttyd \
+  -p 7681 \
+  -i 0.0.0.0 \
+  -W \
+  -O \
+  -m 4 \
+  -w /workspace \
+  -d 1 \
+  -c ":${TTYD_PASSWORD}" \
+  bash -l

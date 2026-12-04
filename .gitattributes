@@ -1,0 +1,7 @@
+* text=auto
+Dockerfile text eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+s6-overlay/** text eol=lf
+config/*.conf text eol=lf

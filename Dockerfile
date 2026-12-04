@@ -232,14 +232,30 @@ RUN set -eux; \
     printf '[build] agy --version: %s\n' "$agy_version"; \
     printf '%s\n' "$agy_version" | grep -Fq "1.5.24"
 
-# Terminal service definitions and entrypoint.
-COPY s6-overlay/s6-rc.d/terminal/type /etc/s6-overlay/s6-rc.d/terminal/type
-COPY s6-overlay/s6-rc.d/terminal/run /etc/s6-overlay/s6-rc.d/terminal/run
+# Terminal service definitions and entrypoint. Three long-running services:
+#   terminal-shell  — ttyd on loopback 7682 serving bash at /shell
+#   terminal-agy    — ttyd on loopback 7683 serving tmux+agy at /agy
+#   terminal-router — aiohttp basic-auth router on the public port 7681
+COPY s6-overlay/s6-rc.d/terminal-shell/type /etc/s6-overlay/s6-rc.d/terminal-shell/type
+COPY s6-overlay/s6-rc.d/terminal-shell/run /etc/s6-overlay/s6-rc.d/terminal-shell/run
+COPY s6-overlay/s6-rc.d/terminal-agy/type /etc/s6-overlay/s6-rc.d/terminal-agy/type
+COPY s6-overlay/s6-rc.d/terminal-agy/run /etc/s6-overlay/s6-rc.d/terminal-agy/run
+COPY s6-overlay/s6-rc.d/terminal-router/type /etc/s6-overlay/s6-rc.d/terminal-router/type
+COPY s6-overlay/s6-rc.d/terminal-router/run /etc/s6-overlay/s6-rc.d/terminal-router/run
+COPY s6-overlay/s6-rc.d/terminal-router/dependencies.d/terminal-shell /etc/s6-overlay/s6-rc.d/terminal-router/dependencies.d/terminal-shell
+COPY s6-overlay/s6-rc.d/terminal-router/dependencies.d/terminal-agy /etc/s6-overlay/s6-rc.d/terminal-router/dependencies.d/terminal-agy
+COPY scripts/terminal-router.py /usr/local/bin/terminal-router.py
 COPY scripts/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY config/tmux.conf /usr/local/share/holygravity/tmux.conf
 
-RUN chmod 0755 /etc/s6-overlay/s6-rc.d/terminal/run /usr/local/bin/entrypoint.sh \
-    && touch /etc/s6-overlay/user-bundles.d/user/contents.d/terminal
+RUN chmod 0755 /etc/s6-overlay/s6-rc.d/terminal-shell/run \
+      /etc/s6-overlay/s6-rc.d/terminal-agy/run \
+      /etc/s6-overlay/s6-rc.d/terminal-router/run \
+      /usr/local/bin/terminal-router.py \
+      /usr/local/bin/entrypoint.sh \
+    && touch /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-shell \
+             /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-agy \
+             /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-router
 
 # The only long-running web surface is the loopback-published browser terminal.
 EXPOSE 7681

@@ -12,6 +12,7 @@ DEV_HOME="/home/dev"
 WORKSPACE_DIR="/workspace"
 TERMINAL_STATE_DIR="$DEV_HOME/.local/state"
 AGENT_STATE_DIR="$DEV_HOME/.gemini"
+AGENT_CLI_DIR="$AGENT_STATE_DIR/antigravity-cli"
 TMUX_CONF_SRC="/usr/local/share/holygravity/tmux.conf"
 TMUX_CONF_DST="$DEV_HOME/.tmux.conf"
 
@@ -76,8 +77,17 @@ fi
 # ---------- Directories ----------
 prepare_dir "$WORKSPACE_DIR"
 prepare_dir "$AGENT_STATE_DIR"
+prepare_dir "$AGENT_CLI_DIR"
 prepare_dir "$DEV_HOME/.local"
 prepare_dir "$TERMINAL_STATE_DIR"
+
+# Agent state includes the OAuth token; keep the directories traversable and
+# deterministically owned. The token itself is created by agy (mode 0600) and
+# is never created or rewritten here. Directory mode 0755 matches agy's own
+# default and keeps host bind mounts usable by the mapped PUID/PGID.
+for state_dir in "$AGENT_STATE_DIR" "$AGENT_CLI_DIR" "$TERMINAL_STATE_DIR"; do
+    chmod 0755 "$state_dir" 2>/dev/null || true
+done
 
 # ---------- Terminal configuration ----------
 if [ ! -e "$TMUX_CONF_DST" ]; then

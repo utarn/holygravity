@@ -1,6 +1,7 @@
 * text=auto
 Dockerfile text eol=lf
 *.sh text eol=lf
+*.py text eol=lf
 scripts/holygravity-chromium text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf

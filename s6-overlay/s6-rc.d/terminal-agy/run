@@ -1,0 +1,32 @@
+#!/command/with-contenv sh
+# shellcheck shell=sh
+# HolyGravity Antigravity endpoint: ttyd 1.7.7 serving the agy TUI inside a
+# tmux session named "agy". `tmux new -A` attaches to the existing session so
+# browser reconnects resume the same conversation. The public router exposes
+# this at /agy on port 7681; this instance only listens on loopback.
+set -eu
+
+if [ -z "${TTYD_PASSWORD:-}" ]; then
+  echo "[terminal-agy] ERROR: TTYD_PASSWORD is required; there is no default password." >&2
+  exit 1
+fi
+
+export HOME=/home/dev
+export TERM=xterm-256color
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
+cd /workspace || exit 1
+
+# A single tmux session avoids the upstream concurrent-token race: only one
+# agy process owns ~/.gemini/antigravity-cli/antigravity-oauth-token.
+exec /command/s6-setuidgid dev /usr/local/bin/ttyd \
+  -p 7683 \
+  -i 127.0.0.1 \
+  -W \
+  -O \
+  -m 4 \
+  -w /workspace \
+  -d 1 \
+  -c ":${TTYD_PASSWORD}" \
+  -b /agy \
+  tmux new -A -s agy agy

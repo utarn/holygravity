@@ -1,0 +1,194 @@
+name: Publish image to registry2.zarimpun.com/ddmt/holygravity
+
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+      && format('Publish image ({0})', inputs.version || github.sha)
+      || format('Publish image ({0})', github.ref_name) }}
+
+# Publishes registry2.zarimpun.com/ddmt/holygravity as a linux/amd64 image.
+#
+# Image layout:
+#   registry2.zarimpun.com/ddmt/holygravity:latest        promoted for main and version releases
+#   registry2.zarimpun.com/ddmt/holygravity:<version>     immutable version tag
+#   registry2.zarimpun.com/ddmt/holygravity:v<version>    immutable version tag, v-prefixed
+#   registry2.zarimpun.com/ddmt/holygravity:sha-<commit>  immutable per-commit tag
+#
+# Builds run natively on the dedicated self-hosted x86_64 runner. The image is
+# built locally, the release verification suite must pass, and only then are the
+# pre-computed tags pushed. No emulation and no multi-platform manifest.
+#
+# Required repository secrets (rotated separately in #27):
+#   REGISTRY_USERNAME  registry2.zarimpun.com account with push access.
+#   REGISTRY_PASSWORD  password or access token for that account.
+#
+# The release gate starts fixed host ports, so runs are serialized, not
+# cancelled out from under each other.
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, X.Y.Z (optional leading v)"
+        required: false
+        default: ""
+        type: string
+      publish_latest:
+        description: "Also move :latest"
+        required: true
+        default: true
+        type: boolean
+
+concurrency:
+  group: holygravity-registry-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: registry2.zarimpun.com
+  IMAGE_NAME: registry2.zarimpun.com/ddmt/holygravity
+  LOCAL_IMAGE: holygravity:publish-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  publish:
+    name: build, verify, and push linux/amd64
+    runs-on: holygravity-linux
+    timeout-minutes: 90
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify native linux/amd64
+        shell: bash
+        run: test "$(uname -m)" = x86_64
+
+      - name: Isolate Docker credentials
+        shell: bash
+        run: echo "DOCKER_CONFIG=${RUNNER_TEMP}/docker-config" >> "$GITHUB_ENV"
+
+      - name: Run tag and gate unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          node --test tests/*.test.mjs
+          taskset -c 0-3 bash tests/release_verify_unit.sh
+
+      - name: Compute image tags
+        id: tags
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH_LATEST: ${{ inputs.publish_latest }}
+        run: |
+          set -euo pipefail
+          node scripts/compute-image-tags.mjs
+
+      - name: Print tag plan
+        shell: bash
+        env:
+          TAGS: ${{ steps.tags.outputs.tags }}
+          VERSION: ${{ steps.tags.outputs.version }}
+          PRIMARY_TAG: ${{ steps.tags.outputs.primary_tag }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Registry publish plan"
+            echo
+            echo "- Image: \`${IMAGE_NAME}\`"
+            echo "- Tags: \`${TAGS}\`"
+            echo "- Version: \`${VERSION:-none}\`"
+            echo "- Primary tag: \`${PRIMARY_TAG}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build local linux/amd64 image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx build --platform linux/amd64 --load -t "$LOCAL_IMAGE" .
+
+      - name: Verify release gate before push
+        shell: bash
+        run: |
+          set -euo pipefail
+          throwaway_password="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          TTYD_PASSWORD="$throwaway_password" \
+            PUID="$(id -u)" \
+            PGID="$(id -g)" \
+            HOLYGRAVITY_SKIP_BUILD=1 \
+            bash scripts/release-verify.sh "$LOCAL_IMAGE"
+
+      - name: Upload release evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-evidence/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Log in to the internal registry
+        shell: bash
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${REGISTRY_USERNAME:?missing REGISTRY_USERNAME secret}"
+          : "${REGISTRY_PASSWORD:?missing REGISTRY_PASSWORD secret}"
+          printf '%s' "$REGISTRY_PASSWORD" | docker login "$REGISTRY" \
+            --username "$REGISTRY_USERNAME" --password-stdin
+
+      - name: Tag and push every computed tag
+        shell: bash
+        env:
+          TAGS: ${{ steps.tags.outputs.tags }}
+          PRIMARY_TAG: ${{ steps.tags.outputs.primary_tag }}
+        run: |
+          set -euo pipefail
+          IFS=',' read -r -a tag_list <<< "$TAGS"
+          for tag in "${tag_list[@]}"; do
+            if [ -z "$tag" ]; then
+              echo "::error::empty tag in computed tag list '$TAGS'"
+              exit 1
+            fi
+            docker tag "$LOCAL_IMAGE" "${IMAGE_NAME}:${tag}"
+          done
+          for tag in "${tag_list[@]}"; do
+            docker push "${IMAGE_NAME}:${tag}"
+          done
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE_NAME}:${PRIMARY_TAG}")"
+          if [ -z "$digest" ]; then
+            echo "::error::could not resolve a pushed digest for ${PRIMARY_TAG}"
+            exit 1
+          fi
+          {
+            echo "### Published image"
+            echo
+            echo "- Registry: \`${REGISTRY}\`"
+            echo "- Image: \`${IMAGE_NAME}\`"
+            echo "- Tags: \`${TAGS}\`"
+            echo "- Primary tag: \`${PRIMARY_TAG}\`"
+            echo "- Digest: \`${digest}\`"
+            echo "- Platform: \`linux/amd64\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "pushed ${IMAGE_NAME}: ${TAGS}"
+          echo "digest: ${digest}"

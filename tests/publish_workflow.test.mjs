@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const workflowPath = fileURLToPath(
+    new URL('../.github/workflows/publish-image.yml', import.meta.url),
+);
+const actionlintPath = fileURLToPath(
+    new URL('../.github/actionlint.yaml', import.meta.url),
+);
+const workflow = readFileSync(workflowPath, 'utf8');
+const actionlintConfig = readFileSync(actionlintPath, 'utf8');
+
+function indexOfOrFail(needle) {
+    const index = workflow.indexOf(needle);
+    assert.notEqual(index, -1, `workflow is missing '${needle}'`);
+    return index;
+}
+
+test('the workflow targets the dedicated scalar runner label', () => {
+    assert.match(workflow, /^ {4}runs-on: holygravity-linux$/m);
+    assert.doesNotMatch(workflow, /runs-on: \[/);
+    assert.doesNotMatch(workflow, /runs-on: self-hosted/);
+    assert.equal((workflow.match(/^ {4}runs-on: /gm) ?? []).length, 1);
+});
+
+test('the actionlint config declares the custom runner label', () => {
+    assert.match(actionlintConfig, /^self-hosted-runner:$/m);
+    assert.match(actionlintConfig, /^ {4}- holygravity-linux$/m);
+});
+
+test('the workflow is serialized on a fixed host', () => {
+    assert.match(workflow, /^concurrency:$/m);
+    assert.match(workflow, /^ {2}group: holygravity-registry-publish$/m);
+    assert.match(workflow, /^ {2}cancel-in-progress: false$/m);
+    assert.match(workflow, /^ {4}timeout-minutes: 90$/m);
+});
+
+test('the workflow declares reads-only permissions', () => {
+    assert.match(workflow, /^permissions:\n {2}contents: read$/m);
+    assert.match(workflow, /^ {4}permissions:\n {6}contents: read$/m);
+});
+
+test('the triggers cover main, version tags, and workflow_dispatch', () => {
+    assert.match(workflow, /^on:\n {2}push:\n {4}branches:\n {6}- main\n {4}tags:\n {6}- "v\*\.\*\.\*"$/m);
+    assert.match(workflow, /^ {2}workflow_dispatch:$/m);
+    assert.match(workflow, /^ {6}version:$/m);
+    assert.match(workflow, /^ {6}publish_latest:$/m);
+    assert.match(workflow, /^ {8}type: boolean$/m);
+});
+
+test('checkout is complete and does not persist credentials', () => {
+    assert.match(workflow, /^ {10}fetch-depth: 0$/m);
+    assert.match(workflow, /^ {10}persist-credentials: false$/m);
+});
+
+test('the workflow verifies the native x86_64 host', () => {
+    assert.match(workflow, /run: test "\$\(uname -m\)" = x86_64/);
+    assert.doesNotMatch(workflow, /qemu/i);
+    assert.doesNotMatch(workflow, /binfmt/i);
+});
+
+test('tags come from the compute script', () => {
+    assert.match(workflow, /node scripts\/compute-image-tags\.mjs/);
+    assert.match(workflow, /steps\.tags\.outputs\.tags/);
+    assert.match(workflow, /steps\.tags\.outputs\.primary_tag/);
+    assert.match(workflow, /steps\.tags\.outputs\.version/);
+});
+
+test('the workflow targets registry2.zarimpun.com/ddmt/holygravity', () => {
+    assert.match(workflow, /^ {2}REGISTRY: registry2\.zarimpun\.com$/m);
+    assert.match(workflow, /^ {2}IMAGE_NAME: registry2\.zarimpun\.com\/ddmt\/holygravity$/m);
+    assert.match(workflow, /docker login "\$REGISTRY"/);
+});
+
+test('the unit tests and the gate self-test run first', () => {
+    const nodeTest = indexOfOrFail('node --test tests/*.test.mjs');
+    const gateUnit = indexOfOrFail('tests/release_verify_unit.sh');
+    const build = indexOfOrFail('docker buildx build');
+    assert.ok(nodeTest < gateUnit, 'node tests should precede the gate self-test');
+    assert.ok(gateUnit < build, 'the gate self-test should precede the build');
+    assert.match(workflow, /taskset -c 0-3 bash tests\/release_verify_unit\.sh/);
+});
+
+test('the release gate runs on the local image before any push', () => {
+    const gate = indexOfOrFail('scripts/release-verify.sh');
+    const push = indexOfOrFail('docker push');
+    assert.ok(gate < push, 'release-verify.sh must run before docker push');
+    assert.match(
+        workflow,
+        /HOLYGRAVITY_SKIP_BUILD=1\s*\\?\n?\s*bash scripts\/release-verify\.sh "\$LOCAL_IMAGE"/,
+    );
+    assert.match(workflow, /PUID="\$\(id -u\)"/);
+    assert.match(workflow, /PGID="\$\(id -g\)"/);
+    assert.match(workflow, /TTYD_PASSWORD="\$throwaway_password"/);
+    assert.match(workflow, /head -c 32 \/dev\/urandom/);
+});
+
+test('release evidence is uploaded as an artifact even when the gate fails', () => {
+    assert.match(workflow, /^ {8}if: always\(\)$/m);
+    assert.match(workflow, /^ {10}path: release-evidence\/$/m);
+    assert.match(workflow, /actions\/upload-artifact@[0-9a-f]{40}/);
+});
+
+test('the build is linux/amd64 only with no emulation', () => {
+    assert.match(workflow, /docker buildx build --platform linux\/amd64 --load -t "\$LOCAL_IMAGE" \./);
+    assert.doesNotMatch(workflow, /arm64/i);
+    assert.doesNotMatch(workflow, /platforms:/);
+    assert.doesNotMatch(workflow, /--platform linux\/amd64,linux\/amd64/);
+});
+
+test('Docker credentials are isolated and never printed', () => {
+    assert.match(workflow, /DOCKER_CONFIG=\$\{RUNNER_TEMP\}\/docker-config/);
+    assert.match(workflow, /secrets\.REGISTRY_USERNAME/);
+    assert.match(workflow, /secrets\.REGISTRY_PASSWORD/);
+    assert.match(workflow, /--password-stdin/);
+    assert.match(workflow, /printf '%s' "\$REGISTRY_PASSWORD" \| docker login/);
+    assert.doesNotMatch(workflow, /set -x/);
+    assert.doesNotMatch(workflow, /echo[^\n]*REGISTRY_PASSWORD/);
+    assert.doesNotMatch(workflow, /echo[^\n]*REGISTRY_USERNAME/);
+});
+
+test('every computed tag is tagged and pushed and failures are fatal', () => {
+    assert.match(workflow, /read -r -a tag_list <<< "\$TAGS"/);
+    assert.match(workflow, /docker tag "\$LOCAL_IMAGE" "\$\{IMAGE_NAME\}:\$\{tag\}"/);
+    assert.match(workflow, /docker push "\$\{IMAGE_NAME\}:\$\{tag\}"/);
+    assert.match(workflow, /set -euo pipefail/);
+    assert.match(workflow, /docker inspect --format '\{\{index \.RepoDigests 0\}\}'/);
+    assert.match(workflow, /GITHUB_STEP_SUMMARY/);
+});

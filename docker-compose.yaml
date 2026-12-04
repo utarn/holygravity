@@ -7,6 +7,11 @@
 #
 # Open http://localhost:7681 and log in with the configured TTYD_PASSWORD.
 #
+# This is the quick file. docker-compose.full.yaml is the same stack with every
+# option documented inline; keep the two in sync (tests/compose_contract_smoke.sh
+# checks that ports, mounts, environment, restart, shm_size, and network mode
+# agree).
+#
 # All published ports bind 127.0.0.1 by default. On Linux set PUID/PGID to
 # `id -u`/`id -g` so files in the bind mounts are owned by your host user.
 # Do not use host networking, SYS_ADMIN, or SYS_PTRACE.

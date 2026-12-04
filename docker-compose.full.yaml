@@ -1,0 +1,174 @@
+# ==============================================================================
+# HolyGravity — Full Configuration
+#
+# Usage (run from the repository root):
+#   cp .env.example .env          # then set TTYD_PASSWORD
+#   docker compose -f docker-compose.full.yaml up -d --build
+#
+# Open http://127.0.0.1:7681 and log in with TTYD_PASSWORD (empty username).
+#
+# This file documents every option inline. docker-compose.yaml is the same
+# stack with only the essentials; the two must agree on the published terminal
+# port, the three bind mounts, the active environment, the restart policy,
+# shm_size, and network mode. tests/compose_contract_smoke.sh enforces that
+# parity, so change both files together.
+#
+# Every host path is overridable through .env (or the process environment);
+# every published port is loopback-bound by default. Never add host networking,
+# SYS_ADMIN, SYS_PTRACE, or seccomp=unconfined — see the security stance below.
+# ==============================================================================
+
+services:
+  holygravity:
+    # Prebuilt tag used by Compose. Override HOLYGRAVITY_IMAGE to pin a
+    # published image or a tag built elsewhere.
+    image: ${HOLYGRAVITY_IMAGE:-holygravity:local}
+
+    # Local build definition, used by `up --build` and `build`. The build
+    # context is the repository root (Dockerfile sits beside this file), so run
+    # Compose from the root; .dockerignore excludes tests/, docs/, and runtime
+    # data from the context.
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    # Stable container name. Override HOLYGRAVITY_CONTAINER_NAME when running a
+    # second instance (e.g. a smoke test) beside the normal stack.
+    container_name: ${HOLYGRAVITY_CONTAINER_NAME:-holygravity}
+
+    # Hostname inside the container. Also used by docs and `docker exec` hints.
+    hostname: holygravity
+
+    # Bring the stack back after a host reboot / Docker restart, but respect an
+    # explicit `docker compose stop`.
+    restart: unless-stopped
+
+    # Chromium and other browser workloads need more than Docker's default
+    # 64 MB /dev/shm. 2 GB keeps headless Chromium from crashing without
+    # requiring SYS_ADMIN or a writable host shm mount.
+    shm_size: 2g
+
+    # Use Docker's default bridge network. Do NOT switch to `host`: it would
+    # bypass loopback-only port publishing and the container's network
+    # isolation. Keep the explicit `bridge` value so the intent is enforceable.
+    network_mode: bridge
+
+    # Reach services on the Docker host (e.g. an Ollama or dev server) at
+    # host.docker.internal. Docker Desktop provides this on macOS/Windows;
+    # host-gateway is what Linux needs and is harmless where it already
+    # resolves. Never use host networking to get the same effect.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    # --------------------------------------------------------------------------
+    # Ports
+    #
+    # Every published port binds 127.0.0.1 by default. Basic auth on the
+    # terminal is only base64-encoded, not encrypted, so widening a binding
+    # without TLS / a reverse proxy in front exposes the credential. Prefer a
+    # tunnel (SSH, Tailscale, Cloudflare Tunnel) over binding 0.0.0.0.
+    # --------------------------------------------------------------------------
+    ports:
+      # Browser terminal (ttyd + basic-auth router) on port 7681. Override the
+      # host side with HOLYGRAVITY_TERMINAL_PORT; the container side is fixed.
+      - "127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681"
+
+      # --- Dev-app port template (uncomment only what you need) ---------------
+      # Each mapping follows the same rule: host 127.0.0.1 only. A dev server
+      # started in the container is then reachable from the host at the same
+      # port. If you need remote access, do not widen these bindings — put TLS
+      # and authentication (a reverse proxy or a tunnel) in front of them.
+      #
+      # Next.js / Express / generic Node dev server
+      # - "127.0.0.1:3000:3000"
+      # Vite dev server
+      # - "127.0.0.1:5173:5173"
+      # Astro dev server
+      # - "127.0.0.1:4321:4321"
+      # Vite preview server
+      # - "127.0.0.1:4173:4173"
+      # Django / Flask / `python3 -m http.server` / `http-server`
+      # - "127.0.0.1:8000:8000"
+      # Arbitrary web app on an overridable port (both sides use the variable,
+      # so HOLYGRAVITY_WEB_PORT must match the port the app listens on).
+      # - "127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}"
+
+    # --------------------------------------------------------------------------
+    # Volumes
+    #
+    # Defaults are relative to the repository root, so run Compose from there.
+    # Each source is overridable in .env. On startup the entrypoint chowns only
+    # the mount roots to PUID:PGID; it never rewrites the contents of your
+    # project trees or agent state.
+    # --------------------------------------------------------------------------
+    volumes:
+      # Workspace projects and code. This is the only place user project files
+      # should live; it is the container's working directory.
+      - ${HOLYGRAVITY_WORKSPACE:-./workspace}:/workspace
+
+      # agy agent state: Google OAuth token, CLI settings, conversation data,
+      # and project history. Persist it so login survives down/up and
+      # --force-recreate. Treat the host directory as a credential store
+      # (chmod 700 ./data/agent; the token itself is written 0600 by agy).
+      - ${HOLYGRAVITY_AGENT_DIR:-./data/agent}:/home/dev/.gemini
+
+      # Dedicated terminal state (tmux/shell history) kept separate from the
+      # agent state so it can be deleted or backed up independently.
+      - ${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}:/home/dev/.local/state
+
+    # --------------------------------------------------------------------------
+    # Environment
+    #
+    # Active values below are the required contract; they match
+    # docker-compose.yaml. Optional automation auth is commented out.
+    # --------------------------------------------------------------------------
+    environment:
+      # Required. There is no default password and no password ships with the
+      # image; Compose refuses to start when this is unset. Set it in .env
+      # (never commit .env). Use a long random value, e.g. `openssl rand -base64 24`.
+      - TTYD_PASSWORD=${TTYD_PASSWORD:?TTYD_PASSWORD must be set; copy .env.example to .env}
+
+      # Container timezone. Override TZ in .env (e.g. America/New_York).
+      - TZ=${TZ:-UTC}
+
+      # Host UID/GID used for bind-mount ownership. On Linux set these to
+      # `id -u` / `id -g` so files created in the container are owned by your
+      # host user. 0 (root) is rejected and replaced with 1000.
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+
+      # Node.js runtime options (optional), e.g. --max-old-space-size=4096.
+      - NODE_OPTIONS=${NODE_OPTIONS:-}
+
+      # Keep the pinned agy binary pinned: never auto-update it at runtime.
+      - AGY_CLI_DISABLE_AUTO_UPDATE=true
+
+      # --- Optional automation auth (uncomment ONE mode; never commit secrets) --
+      # Browser OAuth through /agy is the default and needs no variables here.
+      # For automation, choose one of the following instead:
+      #
+      # Gemini API key: also set the provider to "gemini" in
+      # ~/.gemini/antigravity-cli/settings.json (see docs/antigravity-auth.md).
+      # - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      #
+      # Application Default Credentials: set AGY_ADC_AUTH=true and point
+      # GOOGLE_APPLICATION_CREDENTIALS at a service-account file mounted
+      # read-only into the container (add a volume such as
+      # ./secrets/gcp.json:/run/secrets/gcp.json:ro). See docs/antigravity-auth.md.
+      # - AGY_ADC_AUTH=true
+      # - GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/gcp.json
+
+    # --------------------------------------------------------------------------
+    # Security stance (intentional; do not "fix" with capabilities)
+    #
+    # cap_add and security_opt are deliberately absent: this service declares
+    # no SYS_ADMIN, no SYS_PTRACE, and no seccomp=unconfined. That is the
+    # intended posture, not an omission. Chromium does not need them here:
+    # shm_size: 2g above gives it enough shared memory, and every Chromium
+    # launch uses the image's CHROMIUM_FLAGS="--no-sandbox
+    # --disable-gpu --disable-dev-shm-usage" (see scripts/holygravity-chromium
+    # and scripts/profile.d-toolchains.sh). agy's own sandbox may degrade to
+    # request-review inside the container; that is expected and does not
+    # require added capabilities. The only published surface is the
+    # loopback-bound terminal port.
+    # --------------------------------------------------------------------------

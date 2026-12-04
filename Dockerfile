@@ -123,6 +123,21 @@ ARG UV_VERSION=0.13.10
 ARG TYPESCRIPT_VERSION=7.0.2
 ARG TSX_VERSION=4.23.15
 
+# --- Pinned developer CLI, browser, and package versions (HolyClaude v1.7.5) --
+ARG CHROMIUM_DEBIAN_VERSION=156.0.8078.129-1~deb12u1
+ARG CHROMIUM_PACKAGE_SHA256=8c973a18ae01920bc33dc20fdb73e27d027a7b1ad75eaa7227c615ea0718d535
+ARG CHROMIUM_COMMON_PACKAGE_SHA256=37017e68fd4bff23ff07f014f9dc2823a326d39ee7473997e4f88c2f1a0d81c6
+ARG CHROMIUM_SANDBOX_PACKAGE_SHA256=662a2ecf267adbe80d4f7c7fbe2eb9b0bae0325fd315fa8aac998d92142fefba
+ARG FZF_VERSION=0.74.5
+ARG FZF_ARCHIVE_SHA256=d47d7f882972c7d674dbbba998ffa4116e68379616ffac7695d0671e9a722c5f
+ARG GITHUB_CLI_VERSION=2.103.3
+ARG GITHUB_CLI_PACKAGE_SHA256=e3bafef96328d1a67de3a968bdfe1cc2ffd58cf6aba8b5e201356897ed06bb3d
+ARG GLAB_VERSION=1.112.0
+ARG GLAB_SHA256=f1c52907558b665f2032b615787d353cd06e54240b501a81f9489bfc8f6a8ebf
+ARG BRIGHTDATA_CLI_VERSION=0.4.1
+ARG NPM_VERSION=12.2.2
+ARG PLAYWRIGHT_VERSION=1.64.1
+
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
@@ -134,6 +149,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
     FLUTTER_SUPPRESS_ANALYTICS=true \
     DART_SUPPRESS_ANALYTICS=true \
+    CHROMIUM_FLAGS="--no-sandbox --disable-gpu --disable-dev-shm-usage" \
+    CHROME_PATH=/usr/bin/chromium \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
+    NODE_PATH=/usr/local/lib/node_modules \
     PATH="/home/dev/.local/bin:/usr/local/go/bin:/usr/local/cargo/bin:/opt/flutter/bin:${PATH}"
 
 # Pinned Python 3.14.10 (including development headers) from the official image.
@@ -171,6 +190,34 @@ COPY scripts/profile.d-toolchains.sh /etc/profile.d/holygravity-toolchains.sh
 RUN bash /tmp/install-language-toolchains.sh \
     && rm -f /tmp/install-language-toolchains.sh \
     && chmod 0644 /etc/profile.d/holygravity-toolchains.sh
+
+# Pinned developer CLI/package layer: search/filter/terminal tools, monitoring
+# utilities, database clients, Chromium + Playwright, gh/glab/bdata, npm
+# deployment/ORM globals, and the slim Python set. Media/document extras are
+# intentionally absent. Every download is pinned and checksum-verified.
+COPY scripts/install-developer-tools.sh /tmp/install-developer-tools.sh
+COPY scripts/holygravity-chromium /usr/local/bin/holygravity-chromium
+RUN bash /tmp/install-developer-tools.sh \
+    && rm -f /tmp/install-developer-tools.sh
+
+# Assert the developer tooling is visible to the non-root dev user in both
+# non-login (s6/`docker exec`) and login (ttyd `bash -l`) environments.
+RUN set -eux; \
+    runuser -u dev -- env HOME=/home/dev bash -ec 'for cmd in gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node playwright chromium htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf; do command -v "$cmd" >/dev/null; done'; \
+    runuser -u dev -- env HOME=/home/dev bash -lec 'for cmd in gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node playwright chromium htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf; do command -v "$cmd" >/dev/null; done'; \
+    runuser -u dev -- env HOME=/home/dev bash -lec 'gh --version; glab --version; bdata --version; brightdata --version; rg --version; fd --version; bat --version; fzf --version; tmux -V; psql --version; redis-cli --version; sqlite3 --version; mysql --version; node --version; playwright --version; chromium --version'
+
+# Negative assertion: media/document extras are absent from this image.
+RUN set -eux; \
+    for cmd in pandoc ffmpeg vips marp; do ! command -v "$cmd"; done; \
+    for pkg in pandoc ffmpeg libvips42 libvips-dev imagemagick xvfb; do \
+      if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed'; then \
+        echo "excluded package is installed: $pkg" >&2; \
+        exit 1; \
+      fi; \
+    done; \
+    ! ldconfig -p | grep -q 'libvips'; \
+    runuser -u dev -- env HOME=/home/dev python3 -c 'import importlib.util, sys; forbidden = ["reportlab", "weasyprint", "cairosvg", "fpdf", "fitz", "img2pdf", "xlsxwriter", "xlrd", "matplotlib", "seaborn", "pptx", "openpyxl", "docx"]; present = [name for name in forbidden if importlib.util.find_spec(name) is not None]; print("excluded python modules present:", present); sys.exit(1 if present else 0)'
 
 # Assert the toolchains are visible to the non-root dev user in both non-login
 # (s6/`docker exec`) and login (ttyd `bash -l`) environments.

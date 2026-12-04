@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# HolyGravity — developer CLI, Chromium/Playwright, and package smoke check
+#
+# Starts the already-built image via Compose (plus a throwaway TTYD_PASSWORD)
+# and asserts, as the non-root `dev` user:
+#   - every developer CLI is on PATH in non-login and login shells
+#   - gh/glab/bdata, ripgrep/fd/bat/fzf/tmux report their versions
+#   - psql/redis-cli/sqlite3/mysql load their version and help output
+#   - Chromium launches headless and is driven by Node and Python Playwright
+#   - media/document extras and their Python modules are absent
+#
+# Build the image first, then run with a 4-vCPU cap:
+#   taskset -c 0-3 docker buildx build --platform linux/amd64 \
+#     --resource cpu-quota=400000 --resource cpu-period=100000 \
+#     --load -t holygravity:local .
+#   taskset -c 0-3 tests/developer_tools_smoke.sh
+#
+# Every container, network, and temporary directory created here is removed.
+# ==============================================================================
+set -Eeuo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+COMPOSE_FILE="${HOLYGRAVITY_COMPOSE_FILE:-$REPO_ROOT/docker-compose.yaml}"
+PROJECT="${HOLYGRAVITY_SMOKE_PROJECT:-holygravity-devtools-$$}"
+PORT="${HOLYGRAVITY_SMOKE_PORT:-17683}"
+PASSWORD="${HOLYGRAVITY_SMOKE_PASSWORD:-smoke-$(date +%s)-$$-$$}"
+TIMEOUT="${HOLYGRAVITY_SMOKE_TIMEOUT:-300}"
+CPU_MASK="${HOLYGRAVITY_CPU_MASK:-0-3}"
+IMAGE="${HOLYGRAVITY_IMAGE:-holygravity:local}"
+SERVICE="holygravity"
+# CLI state (gh/glab/bdata) goes to a container-only home so the test never
+# writes root/other-UID-owned files into the bind-mounted state directories.
+DEVTOOLS_HOME="/tmp/hg-devtools-home"
+
+TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/holygravity-devtools.XXXXXX")"
+WORKSPACE_DIR="$TMP_ROOT/workspace"
+AGENT_DIR="$TMP_ROOT/agent"
+TERMINAL_DIR="$TMP_ROOT/terminal"
+CONTAINER_ID=""
+mkdir -p "$WORKSPACE_DIR" "$AGENT_DIR" "$TERMINAL_DIR"
+
+export TTYD_PASSWORD="$PASSWORD"
+export HOLYGRAVITY_TERMINAL_PORT="$PORT"
+export HOLYGRAVITY_WORKSPACE="$WORKSPACE_DIR"
+export HOLYGRAVITY_AGENT_DIR="$AGENT_DIR"
+export HOLYGRAVITY_TERMINAL_STATE="$TERMINAL_DIR"
+export HOLYGRAVITY_CONTAINER_NAME="holygravity-devtools-$$"
+export HOLYGRAVITY_IMAGE="$IMAGE"
+export COMPOSE_PROJECT_NAME="$PROJECT"
+
+run_capped() {
+    if command -v taskset >/dev/null 2>&1; then
+        taskset -c "$CPU_MASK" "$@"
+    else
+        "$@"
+    fi
+}
+
+compose() {
+    run_capped docker compose -p "$PROJECT" -f "$COMPOSE_FILE" "$@"
+}
+
+dev_exec() {
+    compose exec -T -u dev \
+        -e HOME="$DEVTOOLS_HOME" \
+        -e XDG_CONFIG_HOME="$DEVTOOLS_HOME/.config" \
+        -e XDG_STATE_HOME="$DEVTOOLS_HOME/.local/state" \
+        "$SERVICE" "$@"
+}
+
+fail() {
+    printf '[devtools] FAIL: %s\n' "$*" >&2
+    printf '[devtools] --- docker compose logs ---\n' >&2
+    compose logs --no-color --tail 100 >&2 || true
+    exit 1
+}
+
+cleanup() {
+    local status=$?
+    trap - EXIT
+    set +e
+    if [ -n "$CONTAINER_ID" ]; then
+        docker rm -f "$CONTAINER_ID" >/dev/null 2>&1 || true
+    fi
+    compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+    rm -rf "$TMP_ROOT"
+    exit "$status"
+}
+trap cleanup EXIT
+
+check_exact() {
+    # $1 = label, $2 = expected, $3 = actual
+    printf '[devtools] %-20s %s\n' "$1" "$3"
+    [ "$3" = "$2" ] || fail "$1 expected '$2', got '$3'"
+}
+
+check_contains() {
+    # $1 = label, $2 = expected substring, $3 = actual
+    printf '[devtools] %-20s %s\n' "$1" "$3"
+    case "$3" in
+        *"$2"*) ;;
+        *) fail "$1 expected to contain '$2', got '$3'" ;;
+    esac
+}
+
+check_nonempty() {
+    # $1 = label, $2 = actual
+    printf '[devtools] %-20s %s\n' "$1" "$2"
+    [ -n "$2" ] || fail "$1 returned nothing"
+}
+
+docker image inspect "$IMAGE" >/dev/null 2>&1 \
+    || fail "image '$IMAGE' not found; build it first (see tests/developer_tools_smoke.sh header)"
+
+printf '[devtools] starting %s (project=%s port=%s)\n' "$IMAGE" "$PROJECT" "$PORT"
+compose up -d --no-build
+
+CONTAINER_ID="$(compose ps -q "$SERVICE")"
+[ -n "$CONTAINER_ID" ] || fail "compose did not start a container"
+
+URL="http://127.0.0.1:${PORT}/"
+deadline=$((SECONDS + TIMEOUT))
+while :; do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$URL" || true)"
+    if [ "$code" = "401" ] || [ "$code" = "403" ]; then
+        break
+    fi
+    running="$(docker inspect -f '{{.State.Running}}' "$CONTAINER_ID" 2>/dev/null || echo false)"
+    [ "$running" = "true" ] || fail "container exited before the terminal responded"
+    [ "$SECONDS" -lt "$deadline" ] || fail "terminal did not respond within ${TIMEOUT}s (last HTTP ${code:-none})"
+    sleep 2
+done
+printf '[devtools] terminal is up (HTTP %s unauthenticated)\n' "$code"
+
+dev_exec mkdir -p "$DEVTOOLS_HOME/.config" "$DEVTOOLS_HOME/.local/state" \
+    || fail "could not prepare the container-only CLI home"
+
+# ---------- Identity and PATH ----------
+who="$(dev_exec whoami | tr -d '\r')"
+[ "$who" = "dev" ] || fail "whoami is '$who', expected 'dev'"
+printf '[devtools] %-20s %s\n' "whoami" "$who"
+
+PATHTools="gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node playwright chromium"
+MonitoringTools="htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf"
+# shellcheck disable=SC2016
+dev_exec bash -c "for cmd in $PATHTools $MonitoringTools; do command -v \"\$cmd\" >/dev/null || { echo \"missing \$cmd\" >&2; exit 1; }; done" \
+    || fail "one or more developer commands are missing from the non-login PATH"
+# shellcheck disable=SC2016
+dev_exec bash -lc "for cmd in $PATHTools $MonitoringTools; do command -v \"\$cmd\" >/dev/null || { echo \"missing \$cmd\" >&2; exit 1; }; done" \
+    || fail "one or more developer commands are missing from the login PATH"
+
+# ---------- Versions ----------
+check_contains "gh --version" "2.103.3" "$(dev_exec gh --version | head -n 1 | tr -d '\r')"
+check_contains "glab --version" "1.112.0" "$(dev_exec glab --version | head -n 1 | tr -d '\r')"
+check_nonempty "bdata --version" "$(dev_exec bdata --version | tr -d '\r')"
+check_nonempty "brightdata --version" "$(dev_exec brightdata --version | tr -d '\r')"
+check_contains "rg --version" "ripgrep" "$(dev_exec rg --version | head -n 1 | tr -d '\r')"
+check_contains "fd --version" "fd" "$(dev_exec fd --version | tr -d '\r')"
+check_contains "bat --version" "bat" "$(dev_exec bat --version | head -n 1 | tr -d '\r')"
+check_contains "fzf --version" "0.74.5" "$(dev_exec fzf --version | tr -d '\r')"
+check_contains "tmux -V" "tmux" "$(dev_exec tmux -V | tr -d '\r')"
+check_exact "node --version" "v26.13.1" "$(dev_exec node --version | tr -d '\r')"
+check_contains "playwright --version" "1.64.1" "$(dev_exec playwright --version | tr -d '\r')"
+
+# ---------- Database clients ----------
+check_contains "psql --version" "PostgreSQL" "$(dev_exec psql --version | tr -d '\r')"
+check_contains "redis-cli --version" "redis-cli" "$(dev_exec redis-cli --version | tr -d '\r')"
+check_nonempty "sqlite3 --version" "$(dev_exec sqlite3 --version | tr -d '\r')"
+check_nonempty "mysql --version" "$(dev_exec mysql --version | tr -d '\r')"
+
+# The clients must load their help output, not just report a version.
+dev_exec psql --help >/dev/null || fail "psql --help failed"
+dev_exec redis-cli --help >/dev/null || fail "redis-cli --help failed"
+dev_exec sqlite3 :memory: '.help' >/dev/null || fail "sqlite3 .help failed"
+dev_exec mysql --help >/dev/null || fail "mysql --help failed"
+printf '[devtools] %-20s %s\n' "database help" "psql/redis-cli/sqlite3/mysql OK"
+
+# ---------- Chromium ----------
+check_contains "chromium --version" "Chromium 156.0.8078.129" "$(dev_exec chromium --version | tr -d '\r')"
+dev_exec test -r /usr/lib/chromium/chromium || fail "dev cannot read /usr/lib/chromium/chromium"
+dev_exec test -x /usr/lib/chromium/chromium || fail "dev cannot execute /usr/lib/chromium/chromium"
+printf '[devtools] %-20s %s\n' "in-container env" \
+    "$(dev_exec printenv CHROME_PATH NODE_PATH | tr '\n' ' ' | tr -d '\r')"
+[ "$(dev_exec printenv CHROME_PATH | tr -d '\r')" = "/usr/bin/chromium" ] \
+    || fail "CHROME_PATH is not /usr/bin/chromium"
+[ "$(dev_exec printenv NODE_PATH | tr -d '\r')" = "/usr/local/lib/node_modules" ] \
+    || fail "NODE_PATH is not /usr/local/lib/node_modules"
+
+# ---------- Node Playwright headless ----------
+compose exec -T -u dev -e HOME="$DEVTOOLS_HOME" "$SERVICE" tee /tmp/hg-playwright-node.cjs >/dev/null <<'NODE'
+const { chromium } = require('playwright');
+
+(async () => {
+  const browser = await chromium.launch({
+    executablePath: '/usr/bin/chromium',
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  const page = await browser.newPage();
+  await page.setContent('<html><body><h1>HolyGravity</h1></body></html>');
+  const text = await page.textContent('h1');
+  await browser.close();
+  if (text !== 'HolyGravity') {
+    throw new Error(`unexpected text: ${text}`);
+  }
+  console.log(`node-playwright-ok:${text}`);
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
+NODE
+
+node_playwright_out="$(
+    compose exec -T -u dev -e HOME="$DEVTOOLS_HOME" \
+        -e NODE_PATH=/usr/local/lib/node_modules \
+        "$SERVICE" node /tmp/hg-playwright-node.cjs 2>&1 | tr -d '\r'
+)"
+printf '[devtools] %-20s %s\n' "node playwright" "$node_playwright_out"
+printf '%s\n' "$node_playwright_out" | grep -q 'node-playwright-ok:HolyGravity' \
+    || fail "Node Playwright headless test failed"
+
+# ---------- Python Playwright headless ----------
+compose exec -T -u dev -e HOME="$DEVTOOLS_HOME" "$SERVICE" tee /tmp/hg-playwright-python.py >/dev/null <<'PY'
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch(
+        executable_path="/usr/bin/chromium",
+        headless=True,
+        args=["--no-sandbox", "--disable-dev-shm-usage"],
+    )
+    page = browser.new_page()
+    page.set_content("<html><body><h1>HolyGravity</h1></body></html>")
+    text = page.text_content("h1")
+    browser.close()
+
+assert text == "HolyGravity", text
+print(f"python-playwright-ok:{text}")
+PY
+
+python_playwright_out="$(dev_exec python3 /tmp/hg-playwright-python.py 2>&1 | tr -d '\r')"
+printf '[devtools] %-20s %s\n' "python playwright" "$python_playwright_out"
+printf '%s\n' "$python_playwright_out" | grep -q 'python-playwright-ok:HolyGravity' \
+    || fail "Python Playwright headless test failed"
+
+dev_exec rm -f /tmp/hg-playwright-node.cjs /tmp/hg-playwright-python.py || true
+
+# ---------- Negative checks: no media/document extras ----------
+for cmd in pandoc ffmpeg vips marp; do
+    if dev_exec bash -c "command -v $cmd >/dev/null 2>&1"; then
+        fail "excluded command '$cmd' is present"
+    fi
+done
+for pkg in pandoc ffmpeg libvips42 libvips-dev imagemagick xvfb; do
+    if dev_exec bash -c "dpkg-query -W -f='\${Status}' $pkg 2>/dev/null | grep -q 'install ok installed'"; then
+        fail "excluded package '$pkg' is installed"
+    fi
+done
+if dev_exec bash -c 'ldconfig -p | grep -q libvips'; then
+    fail "libvips is present in the shared library cache"
+fi
+
+excluded_python_out="$(dev_exec python3 -c 'import importlib.util; forbidden = ["reportlab", "weasyprint", "cairosvg", "fpdf", "fitz", "img2pdf", "xlsxwriter", "xlrd", "matplotlib", "seaborn", "pptx", "openpyxl", "docx"]; present = [name for name in forbidden if importlib.util.find_spec(name) is not None]; print("excluded-python:" + (",".join(present) if present else "none")); raise SystemExit(1 if present else 0)' 2>&1 | tr -d '\r')"
+printf '[devtools] %-20s %s\n' "excluded python" "$excluded_python_out"
+printf '%s\n' "$excluded_python_out" | grep -q 'excluded-python:none' \
+    || fail "an excluded Python module is importable"
+printf '[devtools] %-20s %s\n' "excluded commands" "pandoc/ffmpeg/vips/marp absent"
+
+printf '[devtools] PASS: gh=2.103.3 glab=1.112.0 chromium=156.0.8078.129 playwright=1.64.1 (node+python)\n'

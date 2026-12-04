@@ -4,8 +4,18 @@
 #
 # Runs as PID 1 before s6-overlay. It prepares UID/GID mapping, bind-mount
 # directories, and terminal configuration, then hands off to /init.
+#
+# The entrypoint (and s6-supervise) may run as root because remapping the user
+# requires it. Every user-facing process — both ttyd instances, the terminal
+# router, tmux, agy, and login shells — is launched with s6-setuidgid dev.
 # ==============================================================================
 set -Eeuo pipefail
+
+# Files created by the entrypoint and inherited by services default to
+# 0755/0644. The s6 service scripts set the same umask before exec'ing ttyd, so
+# shells/tmux/agy started in the terminal create host-visible files as
+# PUID:PGID with predictable modes.
+umask 0022
 
 DEV_USER="dev"
 DEV_HOME="/home/dev"
@@ -17,29 +27,56 @@ TMUX_CONF_SRC="/usr/local/share/holygravity/tmux.conf"
 TMUX_CONF_DST="$DEV_HOME/.tmux.conf"
 
 log() { printf '[entrypoint] %s\n' "$*"; }
+warn() { printf '[entrypoint] WARNING: %s\n' "$*" >&2; }
 
 is_root() { [ "$(id -u)" -eq 0 ]; }
 
 normalize_id() {
     # $1 = value, $2 = label, $3 = fallback
+    # Rejects 0 (root) and malformed values. Docker Compose defaults PUID/PGID
+    # to 1000, so a missing value is replaced silently; an explicit invalid
+    # value is replaced with a warning so the container still starts as dev.
     local value="${1:-}"
     local label="$2"
     local fallback="$3"
     if ! [[ "$value" =~ ^[0-9]+$ ]] || [ "$value" -lt 1 ] || [ "$value" -gt 4294967294 ]; then
-        printf '[entrypoint] WARNING: invalid %s %s - using %s\n' "$label" "'${value:-<unset>}'" "$fallback" >&2
+        warn "invalid ${label} '${value:-<unset>}' (must be 1..4294967294); using ${fallback}"
         printf '%s\n' "$fallback"
         return
     fi
     printf '%s\n' "$value"
 }
 
+writable_by_dev() {
+    # Test writability as the runtime user, not as the (possibly root)
+    # entrypoint. Returns 0 when the directory is writable by dev.
+    local path="$1"
+    if is_root; then
+        runuser -u "$DEV_USER" -- test -w "$path" 2>/dev/null
+    else
+        test -w "$path"
+    fi
+}
+
 prepare_dir() {
     # Prepare a runtime state directory with the mapped ownership when root.
+    # Only the mount/directory root is chowned: user project trees and agent
+    # state contents are never recursively rewritten.
     local path="$1"
-    mkdir -p "$path"
-    if is_root; then
-        chown "$PUID:$PGID" "$path"
+    if ! mkdir -p "$path" 2>/dev/null; then
+        if [ ! -d "$path" ]; then
+            warn "cannot create ${path} (PUID=${PUID} PGID=${PGID}); mount it or create it on the host"
+            return 0
+        fi
     fi
+    if is_root; then
+        chown "$PUID:$PGID" "$path" 2>/dev/null \
+            || warn "could not chown ${path} to ${PUID}:${PGID}"
+    fi
+    if ! writable_by_dev "$path"; then
+        warn "${path} is not writable by ${DEV_USER} (PUID=${PUID} PGID=${PGID}); fix host ownership/permissions (e.g. chown ${PUID}:${PGID} on the host bind-mount root) or set PUID/PGID in .env to match the host owner"
+    fi
+    return 0
 }
 
 if [ -z "${TTYD_PASSWORD:-}" ]; then
@@ -57,7 +94,6 @@ PUID="$(normalize_id "${PUID:-1000}" PUID 1000)"
 PGID="$(normalize_id "${PGID:-1000}" PGID 1000)"
 
 # ---------- Foundational UID/GID remapping ----------
-# Full ownership repair of user-provided trees is tracked separately (#23).
 if is_root; then
     current_uid="$(id -u "$DEV_USER")"
     current_gid="$(id -g "$DEV_USER")"
@@ -69,16 +105,20 @@ if is_root; then
         log "Changing ${DEV_USER} UID from ${current_uid} to ${PUID}"
         usermod -o -u "$PUID" "$DEV_USER"
     fi
-    chown "$PUID:$PGID" "$DEV_HOME"
+    # Home directory root only; never recurse into user data.
+    chown "$PUID:$PGID" "$DEV_HOME" 2>/dev/null \
+        || warn "could not chown ${DEV_HOME} to ${PUID}:${PGID}"
 else
-    log "Non-root startup; skipping UID/GID remapping and ownership repair"
+    log "Non-root startup as $(id -un) (uid=$(id -u), gid=$(id -g)); skipping UID/GID remapping and verifying writability"
 fi
 
 # ---------- Directories ----------
+# Bind-mount roots are chowned (root only), never their contents.
 prepare_dir "$WORKSPACE_DIR"
 prepare_dir "$AGENT_STATE_DIR"
 prepare_dir "$AGENT_CLI_DIR"
 prepare_dir "$DEV_HOME/.local"
+prepare_dir "$DEV_HOME/.local/bin"
 prepare_dir "$TERMINAL_STATE_DIR"
 
 # Agent state includes the OAuth token; keep the directories traversable and
@@ -91,12 +131,16 @@ done
 
 # ---------- Terminal configuration ----------
 if [ ! -e "$TMUX_CONF_DST" ]; then
-    install -m 0644 "$TMUX_CONF_SRC" "$TMUX_CONF_DST"
-    if is_root; then
-        chown "$PUID:$PGID" "$TMUX_CONF_DST"
+    if install -m 0644 "$TMUX_CONF_SRC" "$TMUX_CONF_DST"; then
+        if is_root; then
+            chown "$PUID:$PGID" "$TMUX_CONF_DST"
+        fi
+        log "Seeded tmux configuration at $TMUX_CONF_DST"
+    else
+        warn "could not seed ${TMUX_CONF_DST}; tmux will use its built-in defaults"
     fi
-    log "Seeded tmux configuration at $TMUX_CONF_DST"
 fi
 
+log "Runtime user ${DEV_USER} is uid=$(id -u "$DEV_USER") gid=$(id -g "$DEV_USER") (PUID=${PUID} PGID=${PGID})"
 log "Starting s6-overlay..."
 exec /init "$@"

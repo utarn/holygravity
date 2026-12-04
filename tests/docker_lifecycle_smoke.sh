@@ -33,6 +33,10 @@ CONTAINER_ID=""
 mkdir -p "$WORKSPACE_DIR" "$AGENT_DIR" "$TERMINAL_DIR"
 
 export TTYD_PASSWORD="$PASSWORD"
+# Match the container's dev user to the host user so bind-mounted state written
+# by the test is host-owned and cleans up without permission errors.
+export PUID="${PUID:-$(id -u)}"
+export PGID="${PGID:-$(id -g)}"
 export HOLYGRAVITY_TERMINAL_PORT="$PORT"
 export HOLYGRAVITY_WORKSPACE="$WORKSPACE_DIR"
 export HOLYGRAVITY_AGENT_DIR="$AGENT_DIR"

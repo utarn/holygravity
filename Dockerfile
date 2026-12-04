@@ -232,6 +232,16 @@ RUN set -eux; \
     printf '[build] agy --version: %s\n' "$agy_version"; \
     printf '%s\n' "$agy_version" | grep -Fq "1.5.24"
 
+# Runtime-UID-independent toolchain writability (#23). The runtime dev user is
+# remapped to PUID:PGID, so its UID normally differs from this build's 1000.
+# Flutter rewrites bin/cache (engine.stamp/engine.realm) on every invocation and
+# Cargo writes its registry into CARGO_HOME. Keep those image-owned paths
+# writable by any runtime UID once, instead of recursively chowning multi-GB
+# trees on every container start. The system safe.directory exception lets git
+# use the Flutter SDK checkout after the ownership change.
+RUN git config --system --add safe.directory /opt/flutter \
+    && chmod -R a+rwX /opt/flutter/bin/cache /usr/local/cargo
+
 # Terminal service definitions and entrypoint. Three long-running services:
 #   terminal-shell  — ttyd on loopback 7682 serving bash at /shell
 #   terminal-agy    — ttyd on loopback 7683 serving tmux+agy at /agy

@@ -6,6 +6,10 @@
 #   docker compose up -d --build
 #
 # Open http://localhost:7681 and log in with the configured TTYD_PASSWORD.
+#
+# All published ports bind 127.0.0.1 by default. On Linux set PUID/PGID to
+# `id -u`/`id -g` so files in the bind mounts are owned by your host user.
+# Do not use host networking, SYS_ADMIN, or SYS_PTRACE.
 # ==============================================================================
 
 services:
@@ -19,6 +23,11 @@ services:
     restart: unless-stopped
     shm_size: 2g
     network_mode: bridge
+    # Reach host services at host.docker.internal. Docker Desktop provides this
+    # automatically on macOS/Windows; the host-gateway mapping is what Linux
+    # needs and is harmless where it already resolves. Never use host networking.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       # The browser terminal is loopback-only by default. Basic auth is only
       # base64-encoded, so keep it on loopback or put TLS/reverse-proxy auth in
@@ -32,6 +41,9 @@ services:
       # - "127.0.0.1:8000:8000"  # Generic HTTP server
       # - "127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}"  # App web port
     volumes:
+      # Run Compose from the repository root; these defaults are relative to it.
+      # Every host path is overridable (HOLYGRAVITY_* in .env) and each mount
+      # root is chowned to PUID:PGID at startup without touching its contents.
       - ${HOLYGRAVITY_WORKSPACE:-./workspace}:/workspace
       # agy OAuth token, settings, and agent state.
       - ${HOLYGRAVITY_AGENT_DIR:-./data/agent}:/home/dev/.gemini

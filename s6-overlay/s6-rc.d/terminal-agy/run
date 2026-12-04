@@ -11,6 +11,10 @@ if [ -z "${TTYD_PASSWORD:-}" ]; then
   exit 1
 fi
 
+# Files created through the terminal inherit this umask. They are still owned
+# by the mapped PUID/PGID because ttyd, tmux, and agy run as dev.
+umask 0022
+
 export HOME=/home/dev
 export TERM=xterm-256color
 export LANG=C.UTF-8

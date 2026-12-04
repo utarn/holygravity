@@ -123,7 +123,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker buildx build --platform linux/amd64 --load -t "$LOCAL_IMAGE" .
+          docker buildx build --platform linux/amd64 --load -t "$LOCAL_IMAGE" . --resource cpu-quota=400000 --resource cpu-period=100000
 
       - name: Verify release gate before push
         shell: bash

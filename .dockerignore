@@ -13,6 +13,7 @@ LICENSE
 # Runtime data that must never enter the build context
 data/
 workspace/
+release-evidence/
 *.log
 *.pid
 

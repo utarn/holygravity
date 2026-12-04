@@ -30,3 +30,6 @@ docker-compose.override.yaml
 docker-compose.override.yml
 *.pid
 *.log
+
+# Release verification evidence (reports and suite logs)
+release-evidence/

@@ -319,3 +319,4 @@ volumes:
   # Scoped to the Compose project (`<project>_postgres_data`) so smoke tests
   # never collide with your development database.
   postgres_data:
+  gemini:

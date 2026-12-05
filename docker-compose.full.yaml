@@ -15,7 +15,7 @@
 # `docker buildx` inside the container can create sibling containers on the
 # host daemon. docker-compose.yaml is the same stack without the Docker socket
 # mount; the two must agree on both services (holygravity and postgres), the
-# published terminal port, the three core bind mounts, the Postgres named volume,
+# published terminal port, the two core bind mounts, the Postgres named volume,
 # the active environment, the restart policies, shm_size, bridge network, and
 # healthcheck. tests/compose_contract_smoke.sh enforces that parity, so change
 # both files together.
@@ -127,10 +127,11 @@ services:
       - ${HOLYGRAVITY_WORKSPACE:-./workspace}:/workspace
 
       # agy agent state: Google OAuth token, CLI settings, conversation data,
-      # and project history. Persist it so login survives down/up and
-      # --force-recreate. Treat the host directory as a credential store
-      # (chmod 700 ./data/agent; the token itself is written 0600 by agy).
-      - ${HOLYGRAVITY_AGENT_DIR:-./data/agent}:/home/dev/.gemini
+      # and project history. Persisted in a Docker named volume so login
+      # survives down/up and --force-recreate. A host bind mount is intentionally
+      # not used: Docker Desktop could not open such credential directories on
+      # Windows ("Access is denied").
+      - agent_state:/home/dev/.gemini
 
       # Dedicated terminal state (tmux/shell history) kept separate from the
       # agent state so it can be deleted or backed up independently.
@@ -311,3 +312,6 @@ volumes:
   # Scoped to the Compose project (`<project>_postgres_data`) so smoke tests
   # never collide with your development database.
   postgres_data:
+  # Agent state (agy OAuth token, settings, project history). Docker-managed so
+  # it works without host file sharing; scoped to the Compose project.
+  agent_state:

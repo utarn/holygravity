@@ -184,7 +184,7 @@ usage: setup.ps1 [options]
     }
 
     function New-MountRoot {
-        param([string]$RepoRoot, [string]$Relative, [bool]$Credential)
+        param([string]$RepoRoot, [string]$Relative)
         if ([System.IO.Path]::IsPathRooted($Relative)) {
             $path = $Relative
         } else {
@@ -192,45 +192,30 @@ usage: setup.ps1 [options]
             $path = Join-Path $RepoRoot $cleaned
         }
         New-Item -ItemType Directory -Force -Path $path | Out-Null
-        if ($Credential) {
-            $resolvedRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
-            $resolvedTarget = (Resolve-Path -LiteralPath $path).Path
-            if ($resolvedTarget -eq $resolvedRoot) {
-                throw "refusing to use the repository root as a credential mount ($Relative)"
-            }
-            if ($env:OS -eq 'Windows_NT') {
-                try {
-                    # Never make these roots a protected DACL. Docker Desktop's
-                    # bind-mount backend opens the source in a context that the
-                    # owner-only ACL does not cover, so a protected DACL makes
-                    # CreateFile fail with "Access is denied". Re-enable
-                    # inheritance to restore the profile's SYSTEM and
-                    # Administrators ACEs (this also repairs roots created by an
-                    # older setup run), then give the current user explicit full
-                    # control. The profile directory keeps the roots private.
-                    & icacls $path /inheritance:e *> $null
-                    if ($LASTEXITCODE -ne 0) {
-                        Write-Warn "could not re-enable inheritance on $path (icacls exit $LASTEXITCODE)"
-                    }
-                    & icacls $path /grant:r "$($env:USERNAME):(OI)(CI)F" *> $null
-                    if ($LASTEXITCODE -ne 0) {
-                        Write-Warn "could not grant $($env:USERNAME) full control on $path (icacls exit $LASTEXITCODE)"
-                    }
-                } catch {
-                    # Best effort: Docker Desktop maps permissions through its VM.
-                }
-            } else {
-                $chmod = Get-Command chmod -ErrorAction SilentlyContinue
-                if ($chmod) {
-                    try {
-                        & chmod 700 $path
-                    } catch {
-                        # Best effort.
-                    }
-                }
-            }
-        }
         Write-Info "  $path"
+    }
+
+    # Agent state moved from a host bind mount to the `agent_state` named
+    # volume. If a previous install left an agy OAuth token on the host, copy
+    # it into the volume once so the login survives.
+    function Copy-LegacyAgentToken {
+        param([string]$AgentDir, [string]$Container)
+        $legacy = Join-Path (Join-Path $AgentDir 'antigravity-cli') 'antigravity-oauth-token'
+        if (-not (Test-Path -LiteralPath $legacy)) {
+            return
+        }
+        & docker exec $Container test -e /home/dev/.gemini/antigravity-cli/antigravity-oauth-token *> $null
+        if ($LASTEXITCODE -eq 0) {
+            return
+        }
+        & docker exec -u 0 $Container mkdir -p /home/dev/.gemini/antigravity-cli *> $null
+        & docker cp $legacy "${Container}:/home/dev/.gemini/antigravity-cli/antigravity-oauth-token" *> $null
+        if ($LASTEXITCODE -eq 0) {
+            & docker exec -u 0 $Container chown -R dev:dev /home/dev/.gemini/antigravity-cli *> $null
+            Write-Info 'Migrated the existing agy OAuth token into the agent_state volume'
+        } else {
+            Write-Warn "Could not migrate $legacy into the agent_state volume; re-authenticate via /agy"
+        }
     }
 
     $exitCode = 0
@@ -356,12 +341,11 @@ usage: setup.ps1 [options]
         }
 
         Write-Info 'Creating bind-mount roots:'
-        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_WORKSPACE' -Default './workspace') -Credential $false
-        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_AGENT_DIR' -Default './data/agent') -Credential $true
-        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_TERMINAL_STATE' -Default './data/terminal') -Credential $false
-        # The gh/glab/bdata CLI configs are intentionally not persisted for
-        # now: their host bind mounts failed on Windows ("Access is denied")
-        # and are not required by the Antigravity workflow.
+        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_WORKSPACE' -Default './workspace')
+        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_TERMINAL_STATE' -Default './data/terminal')
+        # Agent state, and the gh/glab/bdata CLI configs, live in Docker-managed
+        # storage: host bind mounts for credential directories failed on Windows
+        # ("Access is denied").
 
         $composeFile = 'docker-compose.yaml'
         if ($SetupCompose -eq 'full') {
@@ -392,6 +376,12 @@ usage: setup.ps1 [options]
                 }
             }
             & docker compose -f $composeFile ps
+            $legacyAgentDir = Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_AGENT_DIR' -Default './data/agent'
+            if (-not [System.IO.Path]::IsPathRooted($legacyAgentDir)) {
+                $legacyAgentDir = Join-Path $repoRoot ($legacyAgentDir -replace '^\./', '')
+            }
+            $containerName = Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_CONTAINER_NAME' -Default 'holygravity'
+            Copy-LegacyAgentToken -AgentDir $legacyAgentDir -Container $containerName
         }
 
         $port = Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_TERMINAL_PORT' -Default '7681'

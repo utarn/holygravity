@@ -52,9 +52,8 @@ cp .env.example .env
 openssl rand -base64 24
 
 # 4. Create the bind-mount roots (Docker can create them, but this keeps
-#    ownership predictable and lets you lock down credential directories).
-mkdir -p workspace data/agent data/terminal
-chmod 700 data/agent
+#    ownership predictable).
+mkdir -p workspace data/terminal
 
 # 5. Build and start.
 docker compose up -d --build
@@ -195,7 +194,7 @@ Use the built-in `agy` CLI; do not extract its OAuth token for another client.
 
 Two Compose files ship the same stack (`holygravity` plus the companion `postgres`
 database service on a shared user-defined `holygravity` bridge network). Both publish
-only `127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`, declare the same three core
+only `127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`, declare the same two core
 bind mounts, PostgreSQL persistent volume (`postgres_data:/var/lib/postgresql`),
 active environment (including `DATABASE_URL` and `PG*` variables pointing at
 `postgres:5432`, and `HOLYGRAVITY_PUBLISHED_PORTS`), restart policy, and `shm_size`.
@@ -246,22 +245,29 @@ the dev ports you uncommented so the entrypoint updates
 
 ## Persistence and backup
 
-Three host directories are bind-mounted into `holygravity`, and one named Docker volume
-persists PostgreSQL data. Bind-mount defaults are relative to the repository root, so
-run Compose from there; every path is overridable.
+Two host directories are bind-mounted into `holygravity`, and two named Docker
+volumes persist agent state and PostgreSQL data. Bind-mount defaults are relative
+to the repository root, so run Compose from there; every path is overridable.
 
 | Host default / volume | Container path | Contents |
 | --- | --- | --- |
 | `./workspace` (`HOLYGRAVITY_WORKSPACE`) | `/workspace` | Your projects; the container's working directory. |
-| `./data/agent` (`HOLYGRAVITY_AGENT_DIR`) | `/home/dev/.gemini` | OAuth token, CLI settings, auto-seeded skills, conversation and project state. |
 | `./data/terminal` (`HOLYGRAVITY_TERMINAL_STATE`) | `/home/dev/.local/state` | Terminal/tmux history, independent of agent state. |
+| Named volume `agent_state` | `/home/dev/.gemini` | OAuth token, CLI settings, auto-seeded skills, conversation and project state. Docker-managed so host file sharing is never involved. |
 | Named volume `postgres_data` | `/var/lib/postgresql` (`postgres` service) | PostgreSQL 19 data directory (`/var/lib/postgresql/19/docker`). |
 
-Back up `./data/agent` to preserve the login, and `./workspace` for your work. A
-restored `./data/agent` is a credential move, so treat it as a secret: keep it
-`chmod 700` on the host, never commit it (`.gitignore` covers `data/` and
-`workspace/`), and avoid copying it to untrusted machines. The OAuth token inside
-is written with mode `0600`; `agy` is the only writer.
+Back up the `agent_state` volume to preserve the login, and `./workspace` for
+your work:
+
+```bash
+docker volume ls | grep agent_state   # usually <project>_agent_state
+docker run --rm -v "${COMPOSE_PROJECT_NAME:-holygravity}_agent_state:/state" \
+  -v "$PWD:/backup" alpine tar czf /backup/agent-state.tgz -C /state .
+```
+
+A restored `agent_state` archive is a credential move, so treat it as a secret
+and avoid copying it to untrusted machines. The OAuth token inside is written
+with mode `0600`; `agy` is the only writer.
 
 ## Security posture
 

@@ -288,7 +288,6 @@ compose_suites=(
 )
 mount_vars=(
     HOLYGRAVITY_WORKSPACE
-    HOLYGRAVITY_AGENT_DIR
     HOLYGRAVITY_TERMINAL_STATE
 )
 for suite in "${compose_suites[@]}"; do

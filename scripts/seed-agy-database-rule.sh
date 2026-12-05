@@ -129,8 +129,8 @@ if [ -L "$target" ]; then
     exit 0
 fi
 
-if [ -f "$target" ] && ! grep -qF "$MARKER" "$target"; then
-    warn "preserving user-managed rule at ${target} (managed marker not found)"
+if [ -f "$target" ] && ! head -n1 "$target" | grep -qxF "$MARKER"; then
+    warn "preserving user-managed rule at ${target} (managed marker not found on first line)"
     exit 0
 fi
 
@@ -140,7 +140,7 @@ body="$(cat <<'RULE'
 <!-- managed-by: holygravity -->
 # Companion PostgreSQL database
 
-The companion PostgreSQL database is available on the private Compose network.
+The companion PostgreSQL database is available to this container.
 
 | Setting | Value |
 | --- | --- |
@@ -165,15 +165,25 @@ psql -c 'select 1'
 - Point ORMs at `DATABASE_URL`, or point the `PG*` variables at the existing instance.
 - Do not start or install another PostgreSQL server or change the existing credentials.
 - Use your project's migrations to manage schema changes.
-- The database is internal (`postgres:5432`) and is not published to the host.
+- The database is not published to the host by default (it is at %s:%s).
 RULE
 )"
 
-# Render the four table cells with printf rather than ${body//...}: bash 5.2's
+# Render the injected values with printf rather than ${body//...}: bash 5.2's
 # patsub_replacement treats "&" in the replacement as the matched text, which
 # would corrupt values containing an ampersand.
+#
+# Escape "|" so a value cannot break the Markdown table. The replacement is a
+# literal backslash-pipe (no "&"), so the bash 5.2 patsub_replacement quirk does
+# not apply here.
+PGHOST_CELL="${PGHOST//|/\\|}"
+PGPORT_CELL="${PGPORT//|/\\|}"
+PGDATABASE_CELL="${PGDATABASE//|/\\|}"
+PGUSER_CELL="${PGUSER//|/\\|}"
 # shellcheck disable=SC2059 # the rule body is the trusted format string (literal text + %s cells)
-printf -v body "$body" "$PGHOST" "$PGPORT" "$PGDATABASE" "$PGUSER"
+printf -v body "$body" \
+    "$PGHOST_CELL" "$PGPORT_CELL" "$PGDATABASE_CELL" "$PGUSER_CELL" \
+    "$PGHOST" "$PGPORT"
 
 if [ -f "$target" ] && printf '%s\n' "$body" | cmp -s - "$target"; then
     log "unchanged ${target}"

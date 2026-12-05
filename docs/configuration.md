@@ -64,11 +64,12 @@ setup.
 
 When the companion database is configured, HolyGravity writes
 `~/.gemini/config/rules/holygravity-postgresql.md` at startup from the active `PG*`
-and `DATABASE_URL` values. The file lives inside the agent-state mount
+values (`DATABASE_URL` enables generation when `PGHOST` is unset). The file lives
+inside the agent-state mount
 (`HOLYGRAVITY_AGENT_DIR`), is marked `<!-- managed-by: holygravity -->`, and is
-rewritten each start; a user-authored file at that path without the marker is
-preserved. The password is never written: the rule tells `agy` to read
-`$PGPASSWORD` or `$DATABASE_URL` instead.
+kept current each start (rewritten only when the values change); a user-authored
+file at that path without the marker is preserved. The password is never written:
+the rule tells `agy` to read `$PGPASSWORD` or `$DATABASE_URL` instead.
 
 ### Optional automation authentication
 

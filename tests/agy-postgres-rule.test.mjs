@@ -78,6 +78,10 @@ test('writes a managed rule with literal connection details and no secrets', () 
     assert.ok(content.includes('$DATABASE_URL'), 'rule should name the DATABASE_URL variable');
     assert.ok(!content.includes('s3cr3t-pa$$'), 'rule must not contain the password value');
     assert.ok(!content.includes(databaseUrl), 'rule must not contain the DATABASE_URL value');
+    assert.ok(!res.stdout.includes('s3cr3t-pa$$'), 'stdout must not contain the password value');
+    assert.ok(!res.stderr.includes('s3cr3t-pa$$'), 'stderr must not contain the password value');
+    assert.ok(!res.stdout.includes(databaseUrl), 'stdout must not contain the DATABASE_URL value');
+    assert.ok(!res.stderr.includes(databaseUrl), 'stderr must not contain the DATABASE_URL value');
     assert.equal(statSync(target).mode & 0o777, 0o644);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -104,6 +108,14 @@ test('honors overridden connection values', () => {
     assert.ok(content.includes('| Port | 6543 |'));
     assert.ok(content.includes('| User | appuser |'));
     assert.ok(content.includes('| Database | appdb |'));
+    assert.ok(
+      content.includes('it is at db.internal:6543'),
+      'closing bullet must reflect the overridden host and port',
+    );
+    assert.ok(
+      !content.includes('postgres:5432'),
+      'literal default endpoint must not appear when host/port are overridden',
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -148,6 +160,29 @@ test('renders connection values containing an ampersand literally', () => {
     assert.equal(res.status, 0, res.stderr);
     const content = readFileSync(join(destDir, ruleName), 'utf8');
     assert.ok(content.includes('| Host | a&b |'), 'ampersand must not be treated as a replacement token');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('escapes pipe characters so table cells stay intact', () => {
+  const root = makeTempDir();
+  try {
+    const destDir = join(root, 'rules');
+    const res = runRule(
+      ['--dest-dir', destDir],
+      cleanEnv({
+        PGHOST: 'postgres',
+        PGPORT: '5432',
+        PGUSER: 'a|b',
+        PGDATABASE: 'holygravity',
+      }),
+    );
+
+    assert.equal(res.status, 0, res.stderr);
+    const content = readFileSync(join(destDir, ruleName), 'utf8');
+    assert.ok(content.includes('| User | a\\|b |'), 'pipe must be escaped in the cell');
+    assert.ok(!content.includes('| User | a|b |'), 'a raw pipe must not split the table cell');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -199,6 +234,33 @@ test('is idempotent and reports unchanged on the second run', () => {
   }
 });
 
+test('regenerates the managed rule when the connection values change', () => {
+  const root = makeTempDir();
+  try {
+    const destDir = join(root, 'rules');
+    const first = runRule(
+      ['--dest-dir', destDir],
+      cleanEnv({ PGHOST: 'postgres', PGPORT: '5432', PGUSER: 'holygravity', PGDATABASE: 'holygravity' }),
+    );
+    assert.equal(first.status, 0, first.stderr);
+    assert.match(first.stdout, /wrote/);
+
+    const second = runRule(
+      ['--dest-dir', destDir],
+      cleanEnv({ PGHOST: 'db.internal', PGPORT: '5432', PGUSER: 'holygravity', PGDATABASE: 'holygravity' }),
+    );
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(second.stdout, /wrote/);
+    assert.doesNotMatch(second.stdout, /unchanged/);
+
+    const content = readFileSync(join(destDir, ruleName), 'utf8');
+    assert.ok(content.includes('| Host | db.internal |'), 'file must be regenerated with the new host');
+    assert.ok(!content.includes('| Host | postgres |'), 'old host must be gone');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('preserves a user-authored file without the managed marker', () => {
   const root = makeTempDir();
   try {
@@ -215,6 +277,28 @@ test('preserves a user-authored file without the managed marker', () => {
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stderr, /WARNING:.*preserv/i);
     assert.equal(readFileSync(target, 'utf8'), '# my own postgres rule\n');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('preserves a user-authored file whose prose mentions the marker', () => {
+  const root = makeTempDir();
+  try {
+    const destDir = join(root, 'rules');
+    mkdirSync(destDir, { recursive: true });
+    const target = join(destDir, ruleName);
+    const userContent = `# my own postgres rule\n\nThis file mentions ${marker} in prose but does not start with it.\n`;
+    writeFileSync(target, userContent, 'utf8');
+
+    const res = runRule(
+      ['--dest-dir', destDir],
+      cleanEnv({ PGHOST: 'postgres', PGPORT: '5432', PGUSER: 'holygravity', PGDATABASE: 'holygravity' }),
+    );
+
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /WARNING:.*preserv/i);
+    assert.equal(readFileSync(target, 'utf8'), userContent);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

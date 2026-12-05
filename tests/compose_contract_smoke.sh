@@ -564,7 +564,8 @@ for path in sys.argv[1:]:
 # .env.example must only carry placeholders / empty optional values.
 env_example = sys.argv[3]
 allowed_placeholders = {
-    "TTYD_PASSWORD": {"", "replace-with-a-long-random-password"},
+    # `mdmt` is the documented public default, not a real secret.
+    "TTYD_PASSWORD": {"", "replace-with-a-long-random-password", "mdmt"},
     "POSTGRES_PASSWORD": {"", "replace-with-a-postgres-password"},
     "GEMINI_API_KEY": {""},
     "GOOGLE_APPLICATION_CREDENTIALS": {""},

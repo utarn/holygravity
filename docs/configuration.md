@@ -15,7 +15,7 @@ relative to it.
 
 | Variable | Default | Meaning / override |
 | --- | --- | --- |
-| `TTYD_PASSWORD` | none (required) | HTTP Basic auth password for every terminal path. There is no default and no password ships with the image; Compose refuses to start when it is unset. Set a long random value, e.g. `openssl rand -base64 24`. |
+| `TTYD_PASSWORD` | `mdmt` | HTTP Basic auth password for every terminal path. Compose falls back to `mdmt` when it is unset; change it to a long random value, e.g. `openssl rand -base64 24`, on any shared or non-loopback host. |
 | `PUID` | `1000` | Host UID mapped onto the container `dev` user for bind-mount ownership. On Linux set it to `id -u`. `0` is rejected and replaced with `1000`. |
 | `PGID` | `1000` | Host GID mapped onto `dev`. On Linux set it to `id -g`. `0` is rejected and replaced with `1000`. |
 | `TZ` | `UTC` | Container timezone (for example `America/New_York`). |

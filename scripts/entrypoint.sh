@@ -134,7 +134,7 @@ prepare_docker_socket() {
 }
 
 if [ -z "${TTYD_PASSWORD:-}" ]; then
-    log "ERROR: TTYD_PASSWORD is required; there is no default password."
+    log "ERROR: TTYD_PASSWORD is empty; Compose defaults it to mdmt."
     log "Set TTYD_PASSWORD in the environment (see .env.example) and restart."
     exit 1
 fi

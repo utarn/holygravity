@@ -2,7 +2,7 @@
 # HolyGravity — Full Configuration
 #
 # Usage (run from the repository root):
-#   cp .env.example .env          # then set TTYD_PASSWORD (and POSTGRES_PASSWORD)
+#   cp .env.example .env          # optional: override the defaults (TTYD_PASSWORD=mdmt)
 #   docker compose -f docker-compose.full.yaml up -d --build
 #
 # Open http://127.0.0.1:7681 and log in with TTYD_PASSWORD (empty username).
@@ -166,10 +166,10 @@ services:
     # docker-compose.yaml. Optional automation auth is commented out.
     # --------------------------------------------------------------------------
     environment:
-      # Required. There is no default password and no password ships with the
-      # image; Compose refuses to start when this is unset. Set it in .env
-      # (never commit .env). Use a long random value, e.g. `openssl rand -base64 24`.
-      - TTYD_PASSWORD=${TTYD_PASSWORD:?TTYD_PASSWORD must be set; copy .env.example to .env}
+      # Defaults to `mdmt` when unset. Override it in .env (never commit .env)
+      # with a long random value, e.g. `openssl rand -base64 24`, on any shared
+      # or non-loopback host.
+      - TTYD_PASSWORD=${TTYD_PASSWORD:-mdmt}
 
       # Container timezone. Override TZ in .env (e.g. America/New_York).
       - TZ=${TZ:-UTC}

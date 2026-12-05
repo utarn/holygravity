@@ -71,8 +71,8 @@ def _password() -> bytes:
     value = os.environ.get("TTYD_PASSWORD")
     if not value:
         raise SystemExit(
-            "[terminal-router] ERROR: TTYD_PASSWORD is required; "
-            "there is no default password."
+            "[terminal-router] ERROR: TTYD_PASSWORD is empty; "
+            "Compose defaults it to mdmt."
         )
     return value.encode("utf-8")
 

@@ -2,7 +2,7 @@
 # HolyGravity — Quick Start
 #
 # Run from the repository root:
-#   cp .env.example .env    # then set TTYD_PASSWORD (and POSTGRES_PASSWORD)
+#   cp .env.example .env    # optional: override the defaults (TTYD_PASSWORD=mdmt)
 #   docker compose up -d --build
 #
 # Open http://localhost:7681 and log in with the configured TTYD_PASSWORD.
@@ -73,9 +73,9 @@ services:
       - TZ=${TZ:-UTC}
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
-      # Required. There is no default password; compose refuses to start
-      # without it. Set it in .env (never commit .env).
-      - TTYD_PASSWORD=${TTYD_PASSWORD:?TTYD_PASSWORD must be set; copy .env.example to .env}
+      # Defaults to `mdmt` when unset. Override it in .env (never commit .env)
+      # with a long random value on any shared or non-loopback host.
+      - TTYD_PASSWORD=${TTYD_PASSWORD:-mdmt}
       - NODE_OPTIONS=${NODE_OPTIONS:-}
       - AGY_CLI_DISABLE_AUTO_UPDATE=true
       # Comma- or space-separated list of published dev ports (e.g. 3000,5173,8000

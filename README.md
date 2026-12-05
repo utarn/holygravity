@@ -26,8 +26,8 @@ cd holygravity
 # 2. Create your local configuration.
 cp .env.example .env
 
-# 3. Set a long random terminal password (required; there is no default).
-#    Put the value on the TTYD_PASSWORD line in .env.
+# 3. Optional but recommended: replace the default terminal password (`mdmt`)
+#    on the TTYD_PASSWORD line in .env with a long random value.
 openssl rand -base64 24
 
 # 4. Create the bind-mount roots (Docker can create them, but this keeps
@@ -39,7 +39,7 @@ chmod 700 data/agent data/gh data/glab data/bdata
 docker compose up -d --build
 
 # 6. Open the browser terminal and log in with an empty username and the
-#    TTYD_PASSWORD you set.
+#    TTYD_PASSWORD you configured (the Compose default is `mdmt`).
 xdg-open http://127.0.0.1:7681   # or open the URL in any browser
 ```
 
@@ -228,8 +228,10 @@ is written with mode `0600`; `agy` is the only writer.
 
 ## Security posture
 
-- **Required password, no default.** Compose refuses to start unless
-  `TTYD_PASSWORD` is set. The image ships no password.
+- **Default terminal password.** Compose falls back to `TTYD_PASSWORD=mdmt`
+  when the variable is unset, so `docker compose up` works out of the box.
+  Override it in `.env` on any shared or non-loopback host — the default is
+  public and must not be treated as a secret.
 - **Basic auth is not encryption.** Credentials and terminal traffic are only
   base64-encoded. Keep the port on loopback, or terminate TLS in front.
 - **Loopback by default.** The only published port is `127.0.0.1:7681`; the inner

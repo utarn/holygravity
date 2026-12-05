@@ -9,6 +9,7 @@
 #   - /shell and /agy both return 200 with auth
 #   - Playwright (in-container Node) opens /agy over the router, establishes the
 #     ttyd WebSocket, and leaves a tmux session named `agy` running the agy TUI
+#     with --dangerously-skip-permissions
 #   - reconnecting to /agy resumes the same tmux session
 #   - fresh agy shows the headless Google OAuth login screen
 #   - tmux 3.8 truecolor/hyperlinks/extended-keys/mouse/scrollback settings are in effect
@@ -354,6 +355,13 @@ printf '[agy-session] tmux pane command: %s\n' "$pane_command"
 case "$pane_command" in
     agy|antigravity) ;;
     *) fail "tmux pane command is '${pane_command}', expected agy" ;;
+esac
+
+pane_start_command="$(tmux_exec list-panes -t agy -F '#{pane_start_command}' | tr -d '\r')"
+printf '[agy-session] tmux pane start command: %s\n' "$pane_start_command"
+case "$pane_start_command" in
+    *--dangerously-skip-permissions*) ;;
+    *) fail "tmux pane start command is '${pane_start_command}', expected --dangerously-skip-permissions" ;;
 esac
 
 session_marker="$(tmux_exec list-sessions -F '#{session_name}:#{session_id}:#{session_created}' \

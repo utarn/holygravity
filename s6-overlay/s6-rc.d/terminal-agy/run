@@ -28,6 +28,9 @@ cd /workspace || exit 1
 
 # A single tmux session avoids the upstream concurrent-token race: only one
 # agy process owns ~/.gemini/antigravity-cli/antigravity-oauth-token.
+# Always start agy with --dangerously-skip-permissions so tool permission
+# requests are auto-approved inside this container (the /agy session is the
+# user's sandboxed coding environment).
 exec /command/s6-setuidgid dev /usr/local/bin/ttyd \
   -p 7683 \
   -i 127.0.0.1 \
@@ -38,4 +41,4 @@ exec /command/s6-setuidgid dev /usr/local/bin/ttyd \
   -d 1 \
   -c ":${TTYD_PASSWORD}" \
   -b /agy \
-  tmux new -A -s agy agy
+  tmux new -A -s agy agy --dangerously-skip-permissions

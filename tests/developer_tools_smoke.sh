@@ -161,6 +161,11 @@ dev_exec bash -c "for cmd in $PATHTools $MonitoringTools; do command -v \"\$cmd\
 dev_exec bash -lc "for cmd in $PATHTools $MonitoringTools; do command -v \"\$cmd\" >/dev/null || { echo \"missing \$cmd\" >&2; exit 1; }; done" \
     || fail "one or more developer commands are missing from the login PATH"
 
+alias_line="$(dev_exec bash -lc 'alias agyy' | tr -d '\r')"
+[ "$alias_line" = "alias agyy='agy --dangerously-skip-permissions'" ] \
+    || fail "login shell agyy alias is '${alias_line}', expected agy --dangerously-skip-permissions"
+printf '[devtools] %-20s %s\n' "agyy alias" "$alias_line"
+
 # ---------- Versions ----------
 check_contains "docker --version" "29.10.1" "$(dev_exec docker --version | head -n 1 | tr -d '\r')"
 check_contains "docker compose" "5.8.1" "$(dev_exec docker compose version | head -n 1 | tr -d '\r')"

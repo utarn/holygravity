@@ -202,6 +202,11 @@ COPY --from=artifacts /usr/local/share/man/man1/tmux.1 /usr/local/share/man/man1
 RUN ln -sfn agy /home/dev/.local/bin/antigravity \
     && chown -R dev:dev /home/dev/.local
 
+# Login-shell aliases. `agyy` runs agy with tool permission prompts
+# auto-approved, matching the /agy session's launch flag.
+COPY --chmod=0644 scripts/profile.d-aliases.sh /etc/profile.d/holygravity-aliases.sh
+RUN runuser -u dev -- env HOME=/home/dev bash -lec 'alias agyy >/dev/null'
+
 # Pinned language/compiler toolchains (Go, Rust, .NET, Flutter/Dart, C/C++,
 # TypeScript, uv) and the login-shell PATH. Every archive is SHA-256 verified.
 COPY --chmod=0755 scripts/download.sh /usr/local/bin/download.sh
@@ -329,7 +334,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # s6-overlay runs as PID 1; the entrypoint prepares the filesystem first.
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
-ARG HOLYGRAVITY_VERSION=1.0.1
+ARG HOLYGRAVITY_VERSION=1.0.2
 COPY VERSION /usr/local/share/holygravity/VERSION
 ENV HOLYGRAVITY_VERSION=${HOLYGRAVITY_VERSION}
 LABEL org.opencontainers.image.title="HolyGravity" \

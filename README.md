@@ -28,7 +28,8 @@ mounts, and exposes exactly one authenticated port.
 
 - `agy` 1.5.24 is installed and pinned; runtime auto-update is disabled.
 - Two terminals share one authenticated port: `/shell` (a login shell) and `/agy`
-  (the Antigravity TUI in a persistent tmux session).
+  (the Antigravity TUI in a persistent tmux session, started with
+  `--dangerously-skip-permissions` so tool requests are auto-approved).
 - The image is `linux/amd64` only. Native on Linux x86_64; emulated or virtualized
   elsewhere (see the [platform matrix](#platform-support-matrix)).
 
@@ -294,7 +295,7 @@ is written with mode `0600`; `agy` is the only writer.
 
 Images are published as `registry2.zarimpun.com/ddmt/holygravity` for
 `linux/amd64` by `.github/workflows/publish-image.yml`. The image and application
-version lives in [VERSION](VERSION) (currently `1.0.1`).
+version lives in [VERSION](VERSION) (currently `1.0.2`).
 
 | Tag | When |
 | --- | --- |
@@ -440,7 +441,7 @@ with `TTYD_PASSWORD`.
 
 ```text
 .
-├── VERSION                    # HolyGravity image and application version (1.0.1)
+├── VERSION                    # HolyGravity image and application version (1.0.2)
 ├── Dockerfile                 # amd64 build; pinned downloads and checksums
 ├── Dockerfile.debian-dev      # reusable Debian build base (deps + tmux 3.8)
 ├── docker-compose.yaml        # quick stack

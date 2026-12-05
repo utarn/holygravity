@@ -123,6 +123,7 @@ services:
     # project trees, agent state, or CLI configs.
     # --------------------------------------------------------------------------
     volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
       # Workspace projects and code. This is the only place user project files
       # should live; it is the container's working directory.
       - ${HOLYGRAVITY_WORKSPACE:-./workspace}:/workspace

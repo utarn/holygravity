@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const setupSh = join(root, 'scripts/setup.sh');
+
+function read(relativePath) {
+  return readFileSync(join(root, relativePath), 'utf8');
+}
+
+function envValue(envText, key) {
+  const line = envText
+    .split('\n')
+    .filter((entry) => entry.startsWith(`${key}=`))
+    .pop();
+  assert.ok(line, `.env missing ${key}`);
+  return line.slice(key.length + 1).trim();
+}
+
+function fixtureRepo(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'holygravity-setup-'));
+  for (const file of ['.env.example', 'docker-compose.yaml', 'VERSION']) {
+    cpSync(join(root, file), join(dir, file));
+  }
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function runSetup(dir, args = [], env = {}) {
+  return execFileSync('bash', [setupSh, ...args], {
+    cwd: dir,
+    env: { ...process.env, ...env },
+    encoding: 'utf8',
+    stdio: 'pipe',
+  });
+}
+
+test('setup.sh exposes the documented setup contract', () => {
+  const script = read('scripts/setup.sh');
+  for (const needle of [
+    '.env.example',
+    'docker compose',
+    'VERSION',
+    'registry2.zarimpun.com/ddmt/holygravity',
+    'TTYD_PASSWORD',
+    'POSTGRES_PASSWORD',
+    'HOLYGRAVITY_SETUP_DIR',
+    'HOLYGRAVITY_SETUP_REF',
+    'HOLYGRAVITY_SETUP_START',
+    'HOLYGRAVITY_SETUP_BUILD',
+    'HOLYGRAVITY_SETUP_COMPOSE',
+    'chmod 700',
+  ]) {
+    assert.ok(script.includes(needle), `setup.sh missing ${needle}`);
+  }
+  execFileSync('bash', ['-n', setupSh]);
+});
+
+test('setup.sh --no-start writes generated secrets and creates mount roots', (t) => {
+  const dir = fixtureRepo(t);
+  const output = runSetup(dir, ['--no-start']);
+  const envText = readFileSync(join(dir, '.env'), 'utf8');
+  const version = read('VERSION').trim();
+
+  const terminalPassword = envValue(envText, 'TTYD_PASSWORD');
+  assert.notEqual(terminalPassword, 'mdmt');
+  assert.match(terminalPassword, /^[A-Za-z0-9_-]{24,}$/);
+
+  const postgresPassword = envValue(envText, 'POSTGRES_PASSWORD');
+  assert.notEqual(postgresPassword, 'replace-with-a-postgres-password');
+  assert.match(postgresPassword, /^[0-9a-f]{48}$/);
+
+  assert.equal(
+    envValue(envText, 'HOLYGRAVITY_IMAGE'),
+    `registry2.zarimpun.com/ddmt/holygravity:${version}`,
+  );
+
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
+  const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
+  const expectedUid = uid === 0 || uid >= 65536 ? 1000 : String(uid);
+  const expectedGid = gid === 0 || gid >= 65536 ? 1000 : String(gid);
+  assert.equal(envValue(envText, 'PUID'), expectedUid);
+  assert.equal(envValue(envText, 'PGID'), expectedGid);
+
+  for (const dirName of [
+    'workspace',
+    'data/agent',
+    'data/terminal',
+    'data/gh',
+    'data/glab',
+    'data/bdata',
+  ]) {
+    assert.ok(existsSync(join(dir, dirName)), `${dirName} missing`);
+  }
+  for (const dirName of ['data/agent', 'data/gh', 'data/glab', 'data/bdata']) {
+    assert.equal(
+      statSync(join(dir, dirName)).mode & 0o777,
+      0o700,
+      `${dirName} should be 0700`,
+    );
+  }
+
+  assert.match(output, /http:\/\/127\.0\.0\.1:7681/);
+  assert.ok(output.includes(terminalPassword));
+});
+
+test('setup.sh preserves an existing CRLF .env and paths with spaces', (t) => {
+  const dir = fixtureRepo(t);
+  const original = [
+    'TTYD_PASSWORD=keep-this-password',
+    'POSTGRES_PASSWORD=keep-this-postgres',
+    'HOLYGRAVITY_WORKSPACE=./work space',
+    'HOLYGRAVITY_AGENT_DIR=./agent area',
+    '',
+  ].join('\r\n');
+  writeFileSync(join(dir, '.env'), original);
+
+  runSetup(dir, ['--no-start']);
+  runSetup(dir, ['--no-start']);
+
+  const envText = readFileSync(join(dir, '.env'), 'utf8');
+  assert.equal(envValue(envText, 'TTYD_PASSWORD'), 'keep-this-password');
+  assert.equal(envValue(envText, 'POSTGRES_PASSWORD'), 'keep-this-postgres');
+  assert.ok(existsSync(join(dir, 'work space')));
+  assert.ok(existsSync(join(dir, 'agent area')));
+  assert.equal(statSync(join(dir, 'agent area')).mode & 0o777, 0o700);
+});
+
+test('setup.sh --no-start does not require a working Docker', (t) => {
+  const dir = fixtureRepo(t);
+  const fakeBin = mkdtempSync(join(tmpdir(), 'holygravity-nodocker-'));
+  t.after(() => rmSync(fakeBin, { recursive: true, force: true }));
+  writeFileSync(join(fakeBin, 'docker'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+
+  runSetup(dir, ['--no-start'], { PATH: `${fakeBin}:${process.env.PATH}` });
+});

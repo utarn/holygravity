@@ -1,0 +1,291 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# HolyGravity — automatic setup
+#
+# Locates (or shallow-clones) the repository, writes a .env with generated
+# secrets, creates the bind-mount roots, pulls the published image (falling
+# back to a local build), and starts the Compose stack.
+#
+# Usage:
+#   setup.sh [--dir DIR] [--ref REF] [--no-start] [--build] [--full] [--help]
+#
+# The same settings can be given as environment variables:
+#   HOLYGRAVITY_SETUP_DIR, HOLYGRAVITY_SETUP_REF, HOLYGRAVITY_SETUP_START,
+#   HOLYGRAVITY_SETUP_BUILD, HOLYGRAVITY_SETUP_COMPOSE
+#
+# Typical one-liner:
+#   curl -fsSL \
+#     https://raw.githubusercontent.com/utarn/holygravity/main/scripts/setup.sh \
+#     | bash
+# ==============================================================================
+set -Eeuo pipefail
+
+REPO_URL="https://github.com/utarn/holygravity.git"
+IMAGE_REPO="registry2.zarimpun.com/ddmt/holygravity"
+
+SETUP_DIR="${HOLYGRAVITY_SETUP_DIR:-./holygravity}"
+SETUP_REF="${HOLYGRAVITY_SETUP_REF:-main}"
+SETUP_START="${HOLYGRAVITY_SETUP_START:-1}"
+SETUP_BUILD="${HOLYGRAVITY_SETUP_BUILD:-0}"
+SETUP_COMPOSE="${HOLYGRAVITY_SETUP_COMPOSE:-quick}"
+
+info() { printf '[holygravity-setup] %s\n' "$*"; }
+warn() { printf '[holygravity-setup] WARNING: %s\n' "$*" >&2; }
+die() {
+  printf '[holygravity-setup] ERROR: %s\n' "$*" >&2
+  exit 1
+}
+
+usage() {
+  cat <<'USAGE'
+usage: setup.sh [options]
+
+  --dir DIR    Clone destination when not already in a checkout
+               (default: ./holygravity, env HOLYGRAVITY_SETUP_DIR)
+  --ref REF    Branch or tag to clone (default: main,
+               env HOLYGRAVITY_SETUP_REF)
+  --no-start   Configure only; do not pull/build/start
+               (env HOLYGRAVITY_SETUP_START=0)
+  --build      Build locally instead of pulling the published image
+               (env HOLYGRAVITY_SETUP_BUILD=1)
+  --full       Use docker-compose.full.yaml
+               (env HOLYGRAVITY_SETUP_COMPOSE=full)
+  --help       Show this help
+USAGE
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dir)
+      [ "$#" -ge 2 ] || die "--dir needs a value"
+      SETUP_DIR="$2"
+      shift 2
+      ;;
+    --ref)
+      [ "$#" -ge 2 ] || die "--ref needs a value"
+      SETUP_REF="$2"
+      shift 2
+      ;;
+    --no-start)
+      SETUP_START=0
+      shift
+      ;;
+    --build)
+      SETUP_BUILD=1
+      shift
+      ;;
+    --full)
+      SETUP_COMPOSE=full
+      shift
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      die "unknown argument: $1 (try --help)"
+      ;;
+  esac
+done
+
+find_repo_root() {
+  if [ -f docker-compose.yaml ] && [ -f .env.example ]; then
+    pwd
+    return 0
+  fi
+
+  local source_path="${BASH_SOURCE[0]:-}"
+  if [ -n "$source_path" ] && [ -f "$source_path" ]; then
+    local candidate
+    candidate="$(cd "$(dirname "$source_path")/.." 2>/dev/null && pwd)" || candidate=""
+    if [ -n "$candidate" ] && [ -f "$candidate/docker-compose.yaml" ] &&
+      [ -f "$candidate/.env.example" ]; then
+      printf '%s\n' "$candidate"
+    fi
+  fi
+}
+
+generate_base64url_secret() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -base64 24 | tr '+/' '-_' | tr -d '=\n'
+  else
+    head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n'
+  fi
+}
+
+generate_hex_secret() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 24
+  else
+    od -An -tx1 -N24 /dev/urandom | tr -d ' \n'
+  fi
+}
+
+resolve_host_uid() {
+  local uid
+  uid="$(id -u 2>/dev/null || true)"
+  case "$uid" in
+    '' | *[!0-9]*) uid=1000 ;;
+  esac
+  if [ "$uid" -eq 0 ] || [ "$uid" -ge 65536 ]; then
+    uid=1000
+  fi
+  printf '%s\n' "$uid"
+}
+
+resolve_host_gid() {
+  local gid
+  gid="$(id -g 2>/dev/null || true)"
+  case "$gid" in
+    '' | *[!0-9]*) gid=1000 ;;
+  esac
+  if [ "$gid" -eq 0 ] || [ "$gid" -ge 65536 ]; then
+    gid=1000
+  fi
+  printf '%s\n' "$gid"
+}
+
+# Read KEY from an env file without executing it.
+env_get() {
+  local file="$1" key="$2" default="$3" line value
+  line="$(grep -E "^[[:space:]]*${key}=" "$file" 2>/dev/null | tail -n 1 || true)"
+  if [ -z "$line" ]; then
+    printf '%s' "$default"
+    return 0
+  fi
+  value="${line#*=}"
+  value="${value%$'\r'}"
+  case "$value" in
+    \"*\") value="${value#\"}" && value="${value%\"}" ;;
+    \'*\') value="${value#\'}" && value="${value%\'}" ;;
+  esac
+  printf '%s' "$value"
+}
+
+# Set KEY=VALUE in an env file without executing it. Replaces the first
+# matching line or appends.
+env_set() {
+  local file="$1" key="$2" value="$3" tmp
+  tmp="$(mktemp "${TMPDIR:-/tmp}/holygravity-env.XXXXXX")"
+  awk -v k="$key" -v v="$value" '
+    BEGIN { done = 0 }
+    $0 ~ "^[[:space:]]*" k "=" && done == 0 { print k "=" v; done = 1; next }
+    { print }
+  ' "$file" >"$tmp"
+  mv "$tmp" "$file"
+}
+
+ensure_dir() {
+  local repo_root="$1" value="$2" mode="$3" target
+  case "$value" in
+    /*) target="$value" ;;
+    *) target="$repo_root/${value#./}" ;;
+  esac
+  mkdir -p "$target"
+  if [ "$mode" = "700" ]; then
+    chmod 700 "$target"
+  fi
+  info "  $target"
+}
+
+repo_root="$(find_repo_root)"
+
+if [ -z "$repo_root" ]; then
+  command -v git >/dev/null 2>&1 ||
+    die "git is required to clone the repository. Install it, or run setup.sh from a checkout."
+
+  target="$SETUP_DIR"
+  if [ -e "$target/.git" ]; then
+    origin="$(git -C "$target" remote get-url origin 2>/dev/null || true)"
+    case "$origin" in
+      *holygravity*) ;;
+      *) die "$target is a git checkout but not HolyGravity (origin: ${origin:-none}). Set HOLYGRAVITY_SETUP_DIR." ;;
+    esac
+    info "Using existing checkout: $target"
+  elif [ -e "$target" ] && [ -n "$(ls -A "$target" 2>/dev/null || true)" ]; then
+    die "$target exists and is not a HolyGravity checkout. Set HOLYGRAVITY_SETUP_DIR to an empty or new directory."
+  else
+    info "Cloning $REPO_URL ($SETUP_REF) into $target"
+    git clone --depth 1 --branch "$SETUP_REF" "$REPO_URL" "$target" ||
+      die "git clone failed"
+  fi
+  repo_root="$(cd "$target" && pwd)"
+fi
+
+cd "$repo_root"
+info "Repository root: $repo_root"
+
+if [ "$SETUP_START" = "1" ]; then
+  command -v docker >/dev/null 2>&1 ||
+    die "Docker is not installed. Install Docker Engine or Docker Desktop: https://docs.docker.com/engine/install/"
+  docker compose version >/dev/null 2>&1 ||
+    die "Docker Compose v2 is required. Install it: https://docs.docker.com/compose/install/"
+  docker info >/dev/null 2>&1 ||
+    die "The Docker daemon is not reachable. Start Docker Desktop or the docker service."
+fi
+
+version="$(tr -d '[:space:]' <VERSION)"
+[ -n "$version" ] || die "VERSION is empty"
+image="$IMAGE_REPO:$version"
+
+created_env=0
+if [ ! -f .env ]; then
+  cp .env.example .env
+  created_env=1
+fi
+
+if [ "$created_env" = "1" ]; then
+  ttyd_password="$(generate_base64url_secret)"
+  postgres_password="$(generate_hex_secret)"
+  env_set .env TTYD_PASSWORD "$ttyd_password"
+  env_set .env POSTGRES_PASSWORD "$postgres_password"
+  env_set .env PUID "$(resolve_host_uid)"
+  env_set .env PGID "$(resolve_host_gid)"
+  env_set .env HOLYGRAVITY_IMAGE "$image"
+  info "Wrote .env with generated TTYD_PASSWORD and POSTGRES_PASSWORD"
+else
+  existing_password="$(env_get .env TTYD_PASSWORD mdmt)"
+  case "$existing_password" in
+    '' | mdmt)
+      warn "Existing .env uses the public default TTYD_PASSWORD. Change it before exposing the terminal."
+      ;;
+  esac
+  info "Using existing .env (left unchanged)"
+fi
+
+info "Creating bind-mount roots:"
+ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_WORKSPACE ./workspace)" 755
+ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_AGENT_DIR ./data/agent)" 700
+ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_TERMINAL_STATE ./data/terminal)" 755
+ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_GH_CONFIG_DIR ./data/gh)" 700
+ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_GLAB_CONFIG_DIR ./data/glab)" 700
+ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_BDATA_CONFIG_DIR ./data/bdata)" 700
+
+compose_file="docker-compose.yaml"
+if [ "$SETUP_COMPOSE" = "full" ]; then
+  compose_file="docker-compose.full.yaml"
+fi
+
+if [ "$SETUP_START" = "1" ]; then
+  if [ "$SETUP_BUILD" = "1" ]; then
+    info "Building the image locally"
+    docker compose -f "$compose_file" up -d --build
+  else
+    info "Pulling $image"
+    if docker compose -f "$compose_file" pull holygravity; then
+      docker compose -f "$compose_file" up -d
+    else
+      warn "Pull failed; building the image locally instead."
+      docker compose -f "$compose_file" up -d --build
+    fi
+  fi
+  docker compose -f "$compose_file" ps || true
+fi
+
+port="$(env_get .env HOLYGRAVITY_TERMINAL_PORT 7681)"
+password="$(env_get .env TTYD_PASSWORD mdmt)"
+
+printf '\n[holygravity-setup] HolyGravity is ready.\n'
+printf '  URL:      http://127.0.0.1:%s\n' "$port"
+printf '  Password: %s\n' "$password"
+printf '\nNext: open http://127.0.0.1:%s/agy and choose "1. Google OAuth".\n' "$port"

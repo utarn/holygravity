@@ -68,6 +68,7 @@ test('setup.sh exposes the documented setup contract', () => {
     'HOLYGRAVITY_SETUP_START',
     'HOLYGRAVITY_SETUP_BUILD',
     'HOLYGRAVITY_SETUP_COMPOSE',
+    'chmod 700',
   ]) {
     assert.ok(script.includes(needle), `setup.sh missing ${needle}`);
   }
@@ -100,8 +101,22 @@ test('setup.sh --no-start writes generated secrets and creates mount roots', (t)
   assert.equal(envValue(envText, 'PUID'), expectedUid);
   assert.equal(envValue(envText, 'PGID'), expectedGid);
 
-  for (const dirName of ['workspace']) {
+  for (const dirName of [
+    'workspace',
+    'data/agent',
+    'data/terminal',
+    'data/gh',
+    'data/glab',
+    'data/bdata',
+  ]) {
     assert.ok(existsSync(join(dir, dirName)), `${dirName} missing`);
+  }
+  for (const dirName of ['data/agent', 'data/gh', 'data/glab', 'data/bdata']) {
+    assert.equal(
+      statSync(join(dir, dirName)).mode & 0o777,
+      0o700,
+      `${dirName} should be 0700`,
+    );
   }
 
   assert.match(output, /http:\/\/127\.0\.0\.1:7681/);
@@ -114,6 +129,7 @@ test('setup.sh preserves an existing CRLF .env and paths with spaces', (t) => {
     'TTYD_PASSWORD=keep-this-password',
     'POSTGRES_PASSWORD=keep-this-postgres',
     'HOLYGRAVITY_WORKSPACE=./work space',
+    'HOLYGRAVITY_AGENT_DIR=./agent area',
     '',
   ].join('\r\n');
   writeFileSync(join(dir, '.env'), original);
@@ -125,6 +141,8 @@ test('setup.sh preserves an existing CRLF .env and paths with spaces', (t) => {
   assert.equal(envValue(envText, 'TTYD_PASSWORD'), 'keep-this-password');
   assert.equal(envValue(envText, 'POSTGRES_PASSWORD'), 'keep-this-postgres');
   assert.ok(existsSync(join(dir, 'work space')));
+  assert.ok(existsSync(join(dir, 'agent area')));
+  assert.equal(statSync(join(dir, 'agent area')).mode & 0o777, 0o700);
 });
 
 test('setup.sh --no-start does not require a working Docker', (t) => {
@@ -159,10 +177,27 @@ test('setup.ps1 exists and exposes the documented setup contract', () => {
     'HOLYGRAVITY_SETUP_START',
     'HOLYGRAVITY_SETUP_BUILD',
     'HOLYGRAVITY_SETUP_COMPOSE',
+    'icacls',
   ]) {
     assert.ok(script.includes(needle), `setup.ps1 missing ${needle}`);
   }
   assert.ok(!script.includes('??'), 'setup.ps1 must stay PS 5.1 compatible');
+  // Docker Desktop's bind-mount backend opens the source in a context that the
+  // profile's user/SYSTEM/Administrators ACEs do not cover. Without an
+  // Everyone ACE on the mount root, container create fails with "Access is
+  // denied".
+  assert.ok(
+    !/icacls[^\n]*\/inheritance:r/.test(script),
+    'setup.ps1 must not create a protected DACL on bind-mount roots',
+  );
+  assert.ok(
+    script.includes('/inheritance:e'),
+    'setup.ps1 must restore inherited ACEs on bind-mount roots',
+  );
+  assert.ok(
+    /\*S-1-1-0:\(OI\)\(CI\)F/.test(script) || script.includes('Everyone:(OI)(CI)F'),
+    'setup.ps1 must grant Everyone full control on bind-mount roots',
+  );
 });
 
 test('setup.ps1 parses when pwsh is available', (t) => {
@@ -204,6 +239,8 @@ test('setup.ps1 -NoStart configures a fixture checkout when pwsh is available', 
     `registry2.zarimpun.com/ddmt/holygravity:${read('VERSION').trim()}`,
   );
   assert.ok(existsSync(join(dir, 'workspace')));
+  assert.ok(existsSync(join(dir, 'data/agent')));
+  assert.equal(statSync(join(dir, 'data/agent')).mode & 0o777, 0o700);
 });
 
 test('setup.ps1 writes .env into the checkout, not the process working directory', (t) => {
@@ -265,6 +302,7 @@ test('setup.ps1 preserves an existing CRLF .env and paths with spaces when pwsh 
       'TTYD_PASSWORD=keep-this-password',
       'POSTGRES_PASSWORD=keep-this-postgres',
       'HOLYGRAVITY_WORKSPACE=./work space',
+      'HOLYGRAVITY_AGENT_DIR=./agent area',
       '',
     ].join('\r\n'),
   );
@@ -280,6 +318,8 @@ test('setup.ps1 preserves an existing CRLF .env and paths with spaces when pwsh 
   assert.equal(envValue(envText, 'TTYD_PASSWORD'), 'keep-this-password');
   assert.equal(envValue(envText, 'POSTGRES_PASSWORD'), 'keep-this-postgres');
   assert.ok(existsSync(join(dir, 'work space')));
+  assert.ok(existsSync(join(dir, 'agent area')));
+  assert.equal(statSync(join(dir, 'agent area')).mode & 0o777, 0o700);
 });
 
 test('README puts both one-liners above the manual quick start', () => {
@@ -331,6 +371,7 @@ test('setup.sh treats empty .env values as Compose defaults and never chmods the
     [
       'TTYD_PASSWORD=',
       'POSTGRES_PASSWORD=',
+      'HOLYGRAVITY_AGENT_DIR=',
       'HOLYGRAVITY_TERMINAL_PORT=',
       '',
     ].join('\n'),
@@ -339,9 +380,19 @@ test('setup.sh treats empty .env values as Compose defaults and never chmods the
   const output = runSetup(dir, ['--no-start']);
 
   assert.equal(statSync(dir).mode & 0o777, 0o755, 'repo root must not be chmodded');
-  assert.ok(existsSync(join(dir, 'workspace')), 'default workspace dir must be created');
+  assert.ok(existsSync(join(dir, 'data/agent')), 'default agent dir must be created');
+  assert.equal(statSync(join(dir, 'data/agent')).mode & 0o777, 0o700);
   assert.match(output, /http:\/\/127\.0\.0\.1:7681/);
   assert.match(output, /Password: mdmt/);
+});
+
+test('setup.sh refuses to use the repository root as a credential mount', (t) => {
+  const dir = fixtureRepo(t);
+  chmodSync(dir, 0o755);
+  writeFileSync(join(dir, '.env'), 'HOLYGRAVITY_AGENT_DIR=.\n');
+
+  assert.throws(() => runSetup(dir, ['--no-start']), /repository root|credential/i);
+  assert.equal(statSync(dir).mode & 0o777, 0o755);
 });
 
 test('setup.sh parses inline comments and trailing whitespace like Compose', (t) => {
@@ -350,7 +401,9 @@ test('setup.sh parses inline comments and trailing whitespace like Compose', (t)
     join(dir, '.env'),
     [
       'TTYD_PASSWORD=keep-this-password   # old value',
-      'HOLYGRAVITY_WORKSPACE="./work space"   # projects',
+      'HOLYGRAVITY_WORKSPACE=./work space   # projects',
+      'HOLYGRAVITY_AGENT_DIR=./agent   # creds',
+      'HOLYGRAVITY_GH_CONFIG_DIR="./gh dir"   # gh',
       '',
     ].join('\n'),
   );
@@ -358,6 +411,10 @@ test('setup.sh parses inline comments and trailing whitespace like Compose', (t)
   const output = runSetup(dir, ['--no-start']);
 
   assert.ok(existsSync(join(dir, 'work space')));
+  assert.ok(existsSync(join(dir, 'agent')));
+  assert.ok(!existsSync(join(dir, 'agent   # creds')));
+  assert.ok(existsSync(join(dir, 'gh dir')));
+  assert.equal(statSync(join(dir, 'agent')).mode & 0o777, 0o700);
   assert.match(output, /Password: keep-this-password/);
 });
 
@@ -387,6 +444,7 @@ test('setup.ps1 treats empty .env values as Compose defaults and never chmods th
     [
       'TTYD_PASSWORD=',
       'POSTGRES_PASSWORD=',
+      'HOLYGRAVITY_AGENT_DIR=',
       'HOLYGRAVITY_TERMINAL_PORT=',
       '',
     ].join('\n'),
@@ -399,7 +457,8 @@ test('setup.ps1 treats empty .env values as Compose defaults and never chmods th
   );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(statSync(dir).mode & 0o777, 0o755, 'repo root must not be chmodded');
-  assert.ok(existsSync(join(dir, 'workspace')));
+  assert.ok(existsSync(join(dir, 'data/agent')));
+  assert.equal(statSync(join(dir, 'data/agent')).mode & 0o777, 0o700);
   assert.match(result.stdout, /URL:.*7681/);
   assert.match(result.stdout, /Password: mdmt/);
 });
@@ -414,7 +473,9 @@ test('setup.ps1 parses inline comments and trailing whitespace like Compose when
     join(dir, '.env'),
     [
       'TTYD_PASSWORD=keep-this-password   # old value',
-      'HOLYGRAVITY_WORKSPACE="./work space"   # projects',
+      'HOLYGRAVITY_WORKSPACE=./work space   # projects',
+      'HOLYGRAVITY_AGENT_DIR=./agent   # creds',
+      'HOLYGRAVITY_GH_CONFIG_DIR="./gh dir"   # gh',
       '',
     ].join('\n'),
   );
@@ -426,6 +487,10 @@ test('setup.ps1 parses inline comments and trailing whitespace like Compose when
   );
   assert.equal(result.status, 0, result.stderr);
   assert.ok(existsSync(join(dir, 'work space')));
+  assert.ok(existsSync(join(dir, 'agent')));
+  assert.ok(!existsSync(join(dir, 'agent   # creds')));
+  assert.ok(existsSync(join(dir, 'gh dir')));
+  assert.equal(statSync(join(dir, 'agent')).mode & 0o777, 0o700);
 });
 
 test('setup.ps1 refuses to run as root unless HOLYGRAVITY_SETUP_ALLOW_ROOT=1 when pwsh is available', (t) => {

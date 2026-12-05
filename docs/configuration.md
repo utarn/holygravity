@@ -37,13 +37,20 @@ relative to it.
 | Variable | Default | Meaning / override |
 | --- | --- | --- |
 | `HOLYGRAVITY_WORKSPACE` | `./workspace` | Host directory mounted at `/workspace`; your projects and the container working directory. Absolute or relative. |
+| `HOLYGRAVITY_AGENT_DIR` | `./data/agent` | Host directory mounted at `/home/dev/.gemini`; OAuth token, CLI settings, and agent state. Treat it as a credential store (`chmod 700`). |
+| `HOLYGRAVITY_TERMINAL_STATE` | `./data/terminal` | Host directory mounted at `/home/dev/.local/state`; terminal/tmux state kept separate from agent state. |
+| `HOLYGRAVITY_GH_CONFIG_DIR` | `./data/gh` | Host directory mounted at `/home/dev/.config/gh`; persisted GitHub CLI (`gh`) auth and config. Treat as a credential store (`chmod 700`). |
+| `HOLYGRAVITY_GLAB_CONFIG_DIR` | `./data/glab` | Host directory mounted at `/home/dev/.config/glab-cli`; persisted GitLab CLI (`glab`) auth and config. Treat as a credential store (`chmod 700`). |
+| `HOLYGRAVITY_BDATA_CONFIG_DIR` | `./data/bdata` | Host directory mounted at `/home/dev/.config/brightdata-cli`; persisted Bright Data CLI (`bdata`/`brightdata`) credentials and scraper config. Treat as a credential store (`chmod 700`). |
 | `HOLYGRAVITY_DOCKER_SOCKET` | `/var/run/docker.sock` | Host Docker daemon socket mounted into `/var/run/docker.sock` by `docker-compose.full.yaml` (not mounted by `docker-compose.yaml`). Override for rootless Docker or a custom socket path. |
 
-Agent state (the agy OAuth token, settings, and conversation/project data) is
-stored in the Docker named volume `agent_state` mounted at `/home/dev/.gemini`,
-and terminal/tmux state in `terminal_state` at `/home/dev/.local/state`. They are
-not host bind mounts: Docker Desktop could not open host directories under
-`./data` on Windows (`Access is denied`).
+On Linux, the credential roots (`data/agent`, `data/gh`, `data/glab`,
+`data/bdata`) are set to `chmod 700`. On Windows, `setup.ps1` instead grants
+`Everyone` full control (inherited) on every bind-mount root: Docker Desktop's
+file-sharing backend opens the source in a context that the profile's
+user/SYSTEM/Administrators ACEs do not cover, so a narrower ACL makes container
+creation fail with `Access is denied`. Keep the checkout under a single-user
+profile on a workstation.
 
 ### Companion PostgreSQL database
 
@@ -68,8 +75,8 @@ setup.
 When the companion database is configured, HolyGravity writes
 `~/.gemini/config/rules/holygravity-postgresql.md` at startup from the active `PG*`
 values (`DATABASE_URL` enables generation when `PGHOST` is unset). The file lives
-inside the agent-state volume (`agent_state`), is marked
-`<!-- managed-by: holygravity -->`, and is
+inside the agent-state mount
+(`HOLYGRAVITY_AGENT_DIR`), is marked `<!-- managed-by: holygravity -->`, and is
 kept current each start (rewritten only when the values change); a user-authored
 file at that path without the marker is preserved. The password is never written:
 the rule tells `agy` to read `$PGPASSWORD` or `$DATABASE_URL` instead.
@@ -121,20 +128,23 @@ is.
 
 ## Mounts
 
-The `holygravity` service uses the workspace host bind mount in both Compose files
-(on startup the entrypoint chowns only the mount root to `PUID:PGID`; it never
+The `holygravity` service uses six core host bind mounts in both Compose files
+(on startup the entrypoint chowns only each mount root to `PUID:PGID`; it never
 recursively rewrites contents), `docker-compose.full.yaml` additionally mounts
 the host Docker daemon socket for Docker-out-of-Docker container creation, and
-agent state, terminal state, and PostgreSQL data use Docker-managed named volumes.
-Named volumes stay inside Docker's storage, so they work on Linux, macOS, and
-Windows without host file-sharing or ACL setup:
+the companion `postgres` service uses a Docker-managed named volume so database
+files stay owned by the container's `postgres` user across Linux, macOS, and
+Windows:
 
 | Mapping | Contents and notes |
 | --- | --- |
 | `${HOLYGRAVITY_WORKSPACE:-./workspace}:/workspace` | Projects and code. The only place user files should live. |
+| `${HOLYGRAVITY_AGENT_DIR:-./data/agent}:/home/dev/.gemini` | OAuth token (`antigravity-cli/antigravity-oauth-token`, mode `0600`), settings, conversation and project state. Survives `down`/`up` and `--force-recreate`. |
+| `${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}:/home/dev/.local/state` | Terminal and tmux state, kept separate so it can be deleted or backed up independently. |
+| `${HOLYGRAVITY_GH_CONFIG_DIR:-./data/gh}:/home/dev/.config/gh` | GitHub CLI (`gh`) auth and config. Survives `down`/`up` and `--force-recreate`. |
+| `${HOLYGRAVITY_GLAB_CONFIG_DIR:-./data/glab}:/home/dev/.config/glab-cli` | GitLab CLI (`glab`) auth and config. Survives `down`/`up` and `--force-recreate`. |
+| `${HOLYGRAVITY_BDATA_CONFIG_DIR:-./data/bdata}:/home/dev/.config/brightdata-cli` | Bright Data CLI (`bdata`/`brightdata`) credentials (`credentials.json`, `scrapers.json`). Survives `down`/`up` and `--force-recreate`. |
 | `${HOLYGRAVITY_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock` | `docker-compose.full.yaml` only. Host Docker daemon socket (Docker-out-of-Docker) so `docker`, `docker compose`, and `docker buildx` inside the container can create sibling containers on the host daemon. The entrypoint adds `dev` to the socket's GID group automatically. Grants host-root-equivalent control over the Docker daemon; use `docker-compose.yaml` if you do not want Docker socket access. |
-| `agent_state:/home/dev/.gemini` | Agent state: OAuth token (`antigravity-cli/antigravity-oauth-token`, mode `0600`), settings, conversation and project state. Docker-managed; survives `down`/`up` and `--force-recreate`, removed only with `down -v`. |
-| `terminal_state:/home/dev/.local/state` | Terminal and tmux state, kept separate so it can be deleted or backed up independently. Docker-managed. |
 | `postgres_data:/var/lib/postgresql` | Persistent PostgreSQL 19 data volume (`PGDATA=/var/lib/postgresql/19/docker`, per the official PostgreSQL 18+ Docker Hub layout). Survives `docker compose down`/`up` (removed only with `down -v`). |
 
 Optional ADC adds a read-only file mount, which is commented out in the Compose

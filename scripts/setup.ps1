@@ -184,7 +184,7 @@ usage: setup.ps1 [options]
     }
 
     function New-MountRoot {
-        param([string]$RepoRoot, [string]$Relative)
+        param([string]$RepoRoot, [string]$Relative, [bool]$Credential)
         if ([System.IO.Path]::IsPathRooted($Relative)) {
             $path = $Relative
         } else {
@@ -192,30 +192,45 @@ usage: setup.ps1 [options]
             $path = Join-Path $RepoRoot $cleaned
         }
         New-Item -ItemType Directory -Force -Path $path | Out-Null
+        if ($Credential) {
+            $resolvedRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+            $resolvedTarget = (Resolve-Path -LiteralPath $path).Path
+            if ($resolvedTarget -eq $resolvedRoot) {
+                throw "refusing to use the repository root as a credential mount ($Relative)"
+            }
+        }
+        if ($env:OS -eq 'Windows_NT') {
+            try {
+                # Docker Desktop's bind-mount backend opens the source in a
+                # context that the profile's user/SYSTEM/Administrators ACEs do
+                # not cover, so CreateFile fails with "Access is denied" unless
+                # Everyone can open it. Grant Everyone full control with
+                # inheritance on every mount root; this also repairs roots an
+                # older setup run created. The grant uses the well-known
+                # Everyone SID so it works on localized Windows installs.
+                & icacls $path /inheritance:e *> $null
+                & icacls $path /grant "*S-1-1-0:(OI)(CI)F" *> $null
+                if ($LASTEXITCODE -ne 0) {
+                    & icacls $path /grant "Everyone:(OI)(CI)F" *> $null
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Warn "could not grant Everyone access on $path; Docker Desktop may report Access is denied"
+                    }
+                }
+                & icacls $path /grant:r "$($env:USERNAME):(OI)(CI)F" *> $null
+            } catch {
+                # Best effort: Docker Desktop maps permissions through its VM.
+            }
+        } elseif ($Credential) {
+            $chmod = Get-Command chmod -ErrorAction SilentlyContinue
+            if ($chmod) {
+                try {
+                    & chmod 700 $path
+                } catch {
+                    # Best effort.
+                }
+            }
+        }
         Write-Info "  $path"
-    }
-
-    # Agent state moved from a host bind mount to the `agent_state` named
-    # volume. If a previous install left an agy OAuth token on the host, copy
-    # it into the volume once so the login survives.
-    function Copy-LegacyAgentToken {
-        param([string]$AgentDir, [string]$Container)
-        $legacy = Join-Path (Join-Path $AgentDir 'antigravity-cli') 'antigravity-oauth-token'
-        if (-not (Test-Path -LiteralPath $legacy)) {
-            return
-        }
-        & docker exec $Container test -e /home/dev/.gemini/antigravity-cli/antigravity-oauth-token *> $null
-        if ($LASTEXITCODE -eq 0) {
-            return
-        }
-        & docker exec -u 0 $Container mkdir -p /home/dev/.gemini/antigravity-cli *> $null
-        & docker cp $legacy "${Container}:/home/dev/.gemini/antigravity-cli/antigravity-oauth-token" *> $null
-        if ($LASTEXITCODE -eq 0) {
-            & docker exec -u 0 $Container chown -R dev:dev /home/dev/.gemini/antigravity-cli *> $null
-            Write-Info 'Migrated the existing agy OAuth token into the agent_state volume'
-        } else {
-            Write-Warn "Could not migrate $legacy into the agent_state volume; re-authenticate via /agy"
-        }
     }
 
     $exitCode = 0
@@ -340,11 +355,13 @@ usage: setup.ps1 [options]
             Write-Info 'Using existing .env (left unchanged)'
         }
 
-        Write-Info 'Creating the workspace mount root:'
-        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_WORKSPACE' -Default './workspace')
-        # Agent/terminal state, and the gh/glab/bdata CLI configs, live in
-        # Docker-managed storage: host bind mounts under ./data failed on
-        # Windows ("Access is denied").
+        Write-Info 'Creating bind-mount roots:'
+        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_WORKSPACE' -Default './workspace') -Credential $false
+        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_AGENT_DIR' -Default './data/agent') -Credential $true
+        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_TERMINAL_STATE' -Default './data/terminal') -Credential $false
+        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_GH_CONFIG_DIR' -Default './data/gh') -Credential $true
+        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_GLAB_CONFIG_DIR' -Default './data/glab') -Credential $true
+        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_BDATA_CONFIG_DIR' -Default './data/bdata') -Credential $true
 
         $composeFile = 'docker-compose.yaml'
         if ($SetupCompose -eq 'full') {
@@ -375,12 +392,6 @@ usage: setup.ps1 [options]
                 }
             }
             & docker compose -f $composeFile ps
-            $legacyAgentDir = Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_AGENT_DIR' -Default './data/agent'
-            if (-not [System.IO.Path]::IsPathRooted($legacyAgentDir)) {
-                $legacyAgentDir = Join-Path $repoRoot ($legacyAgentDir -replace '^\./', '')
-            }
-            $containerName = Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_CONTAINER_NAME' -Default 'holygravity'
-            Copy-LegacyAgentToken -AgentDir $legacyAgentDir -Container $containerName
         }
 
         $port = Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_TERMINAL_PORT' -Default '7681'

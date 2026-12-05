@@ -13,8 +13,8 @@
 # This is the quick file. docker-compose.full.yaml is the same stack with every
 # option documented inline plus the host Docker socket mount for creating
 # containers from inside HolyGravity; keep the shared contract in sync
-# (tests/compose_contract_smoke.sh checks that services, ports, the workspace
-# bind mount, environment, restart, shm_size, network, healthcheck, and
+# (tests/compose_contract_smoke.sh checks that services, ports, the six core
+# bind mounts, environment, restart, shm_size, network, healthcheck, and
 # volumes agree).
 #
 # All published ports bind 127.0.0.1 by default. On Linux set PUID/PGID to
@@ -61,19 +61,14 @@ services:
       # Every host path is overridable (HOLYGRAVITY_* in .env) and each mount
       # root is chowned to PUID:PGID at startup without touching its contents.
       - ${HOLYGRAVITY_WORKSPACE:-./workspace}:/workspace
-      # agy OAuth token, settings, and agent state live in a Docker named volume.
-      # Host bind mounts for credential stores failed on Windows with
-      # "Access is denied" (Docker Desktop cannot open them), so keep this state
-      # in a volume managed by Docker instead.
-      - agent_state:/home/dev/.gemini
-      # Dedicated terminal/tmux state in a Docker named volume. Host bind
-      # mounts under ./data failed on Windows with "Access is denied", so only
-      # the workspace is shared from the host.
-      - terminal_state:/home/dev/.local/state
-      # The gh/glab/bdata CLI configs are intentionally not persisted for now:
-      # their host directories triggered Docker Desktop's "Access is denied" on
-      # Windows, and the Antigravity workflow does not need them. Their config
-      # stays in the container layer.
+      # agy OAuth token, settings, and agent state.
+      - ${HOLYGRAVITY_AGENT_DIR:-./data/agent}:/home/dev/.gemini
+      # Dedicated terminal/tmux state.
+      - ${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}:/home/dev/.local/state
+      # Persisted CLI auth/config for gh, glab, and Bright Data CLI.
+      - ${HOLYGRAVITY_GH_CONFIG_DIR:-./data/gh}:/home/dev/.config/gh
+      - ${HOLYGRAVITY_GLAB_CONFIG_DIR:-./data/glab}:/home/dev/.config/glab-cli
+      - ${HOLYGRAVITY_BDATA_CONFIG_DIR:-./data/bdata}:/home/dev/.config/brightdata-cli
     environment:
       - TZ=${TZ:-UTC}
       - PUID=${PUID:-1000}
@@ -131,5 +126,3 @@ networks:
 
 volumes:
   postgres_data:
-  agent_state:
-  terminal_state:

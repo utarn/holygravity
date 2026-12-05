@@ -101,10 +101,10 @@ authoritative.** Do not delete it while the session is running.
 
 `docker-compose.yaml` mounts agent state and terminal state separately:
 
-| Source (default)                          | Container path          |
+| Host directory (default)                  | Container path          |
 | ----------------------------------------- | ----------------------- |
-| Docker named volume `agent_state`         | `/home/dev/.gemini`     |
-| Docker named volume `terminal_state`      | `/home/dev/.local/state` |
+| `${HOLYGRAVITY_AGENT_DIR:-./data/agent}`   | `/home/dev/.gemini`     |
+| `${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}` | `/home/dev/.local/state` |
 | `${HOLYGRAVITY_WORKSPACE:-./workspace}`    | `/workspace`            |
 
 Therefore the token and settings survive all of these:
@@ -115,21 +115,13 @@ docker compose up -d
 docker compose up -d --force-recreate
 ```
 
-Host ownership follows `PUID`/`PGID`. The token inside the `agent_state` volume
-is `0600`.
+Host ownership follows `PUID`/`PGID`. Protect `./data/agent` on the host like
+any credential directory (`chmod 700 ./data/agent`); the token inside is
+`0600`.
 
-The volume is Docker-managed so credential state never depends on host file
-sharing (Docker Desktop could not open host credential directories on Windows).
-Back up `agent_state` if you want to preserve the login:
-
-```bash
-docker volume ls | grep agent_state   # usually <project>_agent_state
-docker run --rm -v "${COMPOSE_PROJECT_NAME:-holygravity}_agent_state:/state" \
-  -v "$PWD:/backup" alpine tar czf /backup/agent-state.tgz -C /state .
-```
-
-Restoring that archive elsewhere is equivalent to moving the credential, so
-treat it as a secret.
+Back up `./data/agent` if you want to preserve the login. Restoring it to
+another machine is equivalent to moving the credential, so treat it as a
+secret.
 
 ## Alternatives to browser OAuth
 

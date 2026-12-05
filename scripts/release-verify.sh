@@ -361,6 +361,11 @@ GATE_PROJECT=""
 GATE_CONTAINER_NAME=""
 GATE_PORT=""
 GATE_WORKSPACE=""
+GATE_AGENT=""
+GATE_TERMINAL=""
+GATE_GH=""
+GATE_GLAB=""
+GATE_BDATA=""
 CONTAINER_ID=""
 REPORT_FILE=""
 LOG_DIR=""
@@ -705,6 +710,11 @@ gate_compose() {
         HOLYGRAVITY_IMAGE="$IMAGE_TAG" \
         HOLYGRAVITY_TERMINAL_PORT="$GATE_PORT" \
         HOLYGRAVITY_WORKSPACE="$GATE_WORKSPACE" \
+        HOLYGRAVITY_AGENT_DIR="$GATE_AGENT" \
+        HOLYGRAVITY_TERMINAL_STATE="$GATE_TERMINAL" \
+        HOLYGRAVITY_GH_CONFIG_DIR="$GATE_GH" \
+        HOLYGRAVITY_GLAB_CONFIG_DIR="$GATE_GLAB" \
+        HOLYGRAVITY_BDATA_CONFIG_DIR="$GATE_BDATA" \
         HOLYGRAVITY_CONTAINER_NAME="$GATE_CONTAINER_NAME" \
         docker compose -p "$GATE_PROJECT" --project-directory "$REPO_ROOT" \
         -f "$QUICK_FILE" "$@"
@@ -782,7 +792,8 @@ wait_for_healthy() {
 
 start_gate_stack() {
     GATE_PORT="$(find_free_port)" || die "could not allocate a host port"
-    mkdir -p "$GATE_WORKSPACE" \
+    mkdir -p "$GATE_WORKSPACE" "$GATE_AGENT" "$GATE_TERMINAL" \
+        "$GATE_GH" "$GATE_GLAB" "$GATE_BDATA" \
         || die "could not create temporary bind-mount directories"
     if [ "$HOST_UID" -eq 0 ]; then
         chown -R "$PUID:$PGID" "$TMP_ROOT" >/dev/null 2>&1 || true
@@ -1337,6 +1348,11 @@ main() {
     GATE_PROJECT="holygravity-release-verify-$$"
     GATE_CONTAINER_NAME="holygravity-release-verify-$$"
     GATE_WORKSPACE="$TMP_ROOT/workspace"
+    GATE_AGENT="$TMP_ROOT/agent"
+    GATE_TERMINAL="$TMP_ROOT/terminal"
+    GATE_GH="$TMP_ROOT/gh"
+    GATE_GLAB="$TMP_ROOT/glab"
+    GATE_BDATA="$TMP_ROOT/bdata"
     PROJECTS_TO_CLEAN=()
     trap cleanup EXIT
     trap 'exit 130' INT

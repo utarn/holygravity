@@ -6,7 +6,7 @@
 # project:
 #   - `docker compose -f <file> config -q` validates for both files
 #   - quick/full parity: both services (`holygravity` and `postgres`), terminal
-#     port mapping, the workspace bind mount, the Postgres named volume
+#     port mapping, the six bind mounts, the Postgres named volume
 #     (`/var/lib/postgresql`), the active environments, restart, shm_size,
 #     user-defined bridge network, extra_hosts, depends_on, and healthcheck
 #   - every published port is loopback-only; no host networking, SYS_ADMIN,
@@ -67,7 +67,8 @@ REACH_CONTAINER_ID=""
 TOUCHED_REACH=0
 
 : > "$EMPTY_ENV"
-mkdir -p "$REACH_DIR/workspace"
+mkdir -p "$REACH_DIR/workspace" "$REACH_DIR/agent" "$REACH_DIR/terminal" \
+    "$REACH_DIR/gh" "$REACH_DIR/glab" "$REACH_DIR/bdata"
 
 run_capped() {
     if command -v taskset >/dev/null 2>&1; then
@@ -90,6 +91,11 @@ reach_compose() {
         HOLYGRAVITY_TERMINAL_PORT="$REACH_PORT" \
         HOLYGRAVITY_PUBLISHED_PORTS="${REACH_DEV_PORT}:${CONTAINER_DEV_PORT}" \
         HOLYGRAVITY_WORKSPACE="$REACH_DIR/workspace" \
+        HOLYGRAVITY_AGENT_DIR="$REACH_DIR/agent" \
+        HOLYGRAVITY_TERMINAL_STATE="$REACH_DIR/terminal" \
+        HOLYGRAVITY_GH_CONFIG_DIR="$REACH_DIR/gh" \
+        HOLYGRAVITY_GLAB_CONFIG_DIR="$REACH_DIR/glab" \
+        HOLYGRAVITY_BDATA_CONFIG_DIR="$REACH_DIR/bdata" \
         docker compose --project-directory "$REACH_DIR" \
         -p "$REACH_PROJECT" -f "$REACH_FILE" "$@"
 }
@@ -127,6 +133,11 @@ compose_config() {
     shift
     run_capped env \
         -u HOLYGRAVITY_WORKSPACE \
+        -u HOLYGRAVITY_AGENT_DIR \
+        -u HOLYGRAVITY_TERMINAL_STATE \
+        -u HOLYGRAVITY_GH_CONFIG_DIR \
+        -u HOLYGRAVITY_GLAB_CONFIG_DIR \
+        -u HOLYGRAVITY_BDATA_CONFIG_DIR \
         -u HOLYGRAVITY_DOCKER_SOCKET \
         -u HOLYGRAVITY_TERMINAL_PORT \
         -u HOLYGRAVITY_WEB_PORT \
@@ -254,6 +265,17 @@ for label, service in (("quick", quick), ("full", full)):
 # --- Bind mounts (holygravity) -----------------------------------------------
 expected_volumes = {
     "/workspace": os.path.abspath(os.path.join(repo_root, "workspace")),
+    "/home/dev/.gemini": os.path.abspath(os.path.join(repo_root, "data", "agent")),
+    "/home/dev/.local/state": os.path.abspath(
+        os.path.join(repo_root, "data", "terminal")
+    ),
+    "/home/dev/.config/gh": os.path.abspath(os.path.join(repo_root, "data", "gh")),
+    "/home/dev/.config/glab-cli": os.path.abspath(
+        os.path.join(repo_root, "data", "glab")
+    ),
+    "/home/dev/.config/brightdata-cli": os.path.abspath(
+        os.path.join(repo_root, "data", "bdata")
+    ),
 }
 full_expected_volumes = {
     **expected_volumes,
@@ -272,9 +294,7 @@ for label, service, expected_map in (
     ("full", full, full_expected_volumes),
 ):
     by_target = {
-        volume.get("target"): volume
-        for volume in service.get("volumes") or []
-        if volume.get("type") == "bind"
+        volume.get("target"): volume for volume in service.get("volumes") or []
     }
     if len(by_target) != len(expected_map):
         error(f"{label}: expected {len(expected_map)} bind mounts, got {len(by_target)}")
@@ -289,29 +309,6 @@ for label, service, expected_map in (
             error(
                 f"{label}: {target} source {volume.get('source')!r}, "
                 f"expected default {source!r}"
-            )
-
-# Agent state is a Docker named volume so Windows never has to share the
-# Agent and terminal state are Docker named volumes so Windows never has to
-# share those host directories with Docker Desktop.
-for label, service in (("quick", quick), ("full", full)):
-    for target, source in (
-        ("/home/dev/.gemini", "agent_state"),
-        ("/home/dev/.local/state", "terminal_state"),
-    ):
-        mounts_for_target = [
-            volume
-            for volume in service.get("volumes") or []
-            if volume.get("target") == target
-        ]
-        if len(mounts_for_target) != 1:
-            error(f"{label}: expected exactly one {target} mount, got {mounts_for_target}")
-            continue
-        mount = mounts_for_target[0]
-        if mount.get("type") != "volume" or mount.get("source") != source:
-            error(
-                f"{label}: {target} must be named volume {source}, "
-                f"got type={mount.get('type')!r} source={mount.get('source')!r}"
             )
 
 # --- Active environment (holygravity) ----------------------------------------
@@ -423,10 +420,6 @@ for label, doc in (("quick", quick_doc), ("full", full_doc)):
         error(f"{label}: top-level network holygravity driver is {net.get('driver')!r}, expected 'bridge'")
     if "postgres_data" not in (doc.get("volumes") or {}):
         error(f"{label}: top-level named volume postgres_data is missing")
-    if "agent_state" not in (doc.get("volumes") or {}):
-        error(f"{label}: top-level named volume agent_state is missing")
-    if "terminal_state" not in (doc.get("volumes") or {}):
-        error(f"{label}: top-level named volume terminal_state is missing")
 
 # --- Forbidden security posture (all services) -------------------------------
 raw = json.dumps({"quick": quick_doc, "full": full_doc})
@@ -459,7 +452,7 @@ if errors:
 
 print(
     "[compose-contract] parity: terminal=127.0.0.1:7681->7681 "
-    "mounts=1(quick)+docker.sock(full) env=13 keys "
+    "mounts=6(quick)+docker.sock(full) env=13 keys "
     "postgres=19.0-trixie(postgres_data:/var/lib/postgresql,shm=256m,pg_isready) "
     "restart=unless-stopped shm=2g network=bridge(holygravity) extra_hosts=host-gateway"
 )
@@ -505,6 +498,11 @@ check_full_annotations() {
         'HOLYGRAVITY_WEB_PORT'
         'HOLYGRAVITY_PUBLISHED_PORTS'
         'HOLYGRAVITY_WORKSPACE'
+        'HOLYGRAVITY_AGENT_DIR'
+        'HOLYGRAVITY_TERMINAL_STATE'
+        'HOLYGRAVITY_GH_CONFIG_DIR'
+        'HOLYGRAVITY_GLAB_CONFIG_DIR'
+        'HOLYGRAVITY_BDATA_CONFIG_DIR'
         'HOLYGRAVITY_DOCKER_SOCKET'
         '/var/run/docker.sock'
         'HOLYGRAVITY_IMAGE'

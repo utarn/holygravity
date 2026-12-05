@@ -52,8 +52,9 @@ cp .env.example .env
 openssl rand -base64 24
 
 # 4. Create the bind-mount roots (Docker can create them, but this keeps
-#    ownership predictable).
-mkdir -p workspace
+#    ownership predictable and lets you lock down credential directories).
+mkdir -p workspace data/agent data/terminal data/gh data/glab data/bdata
+chmod 700 data/agent data/gh data/glab data/bdata
 
 # 5. Build and start.
 docker compose up -d --build
@@ -156,9 +157,9 @@ mismatch fails the build closed.
 | Flutter / Dart | 3.50.2 | Linux x64 SDK. |
 | uv | 0.13.13 | Python package manager. |
 | TypeScript | 7.0.2 | `tsc`; `tsx` 4.23.15 is also installed. |
-| GitHub CLI (`gh`) | 2.106.1 | Config stays in the container layer (not persisted yet). |
-| GitLab CLI (`glab`) | 1.135.0 | Config stays in the container layer (not persisted yet). |
-| Bright Data CLI (`bdata`, `brightdata`) | 0.4.2 | Config stays in the container layer (not persisted yet). |
+| GitHub CLI (`gh`) | 2.106.1 | Persisted at `/home/dev/.config/gh`. |
+| GitLab CLI (`glab`) | 1.135.0 | Persisted at `/home/dev/.config/glab-cli`. |
+| Bright Data CLI (`bdata`, `brightdata`) | 0.4.2 | Persisted at `/home/dev/.config/brightdata-cli`. |
 | Chromium | 156.0.8078.129-1~deb12u1 | Debian security build, driven by Playwright. |
 | Playwright | 1.65.2 | Node and Python bindings; uses the system Chromium. |
 | fzf | 0.75.0 | |
@@ -194,8 +195,8 @@ Use the built-in `agy` CLI; do not extract its OAuth token for another client.
 
 Two Compose files ship the same stack (`holygravity` plus the companion `postgres`
 database service on a shared user-defined `holygravity` bridge network). Both publish
-only `127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`, declare the same workspace
-bind mount, PostgreSQL persistent volume (`postgres_data:/var/lib/postgresql`),
+only `127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`, declare the same six core
+bind mounts, PostgreSQL persistent volume (`postgres_data:/var/lib/postgresql`),
 active environment (including `DATABASE_URL` and `PG*` variables pointing at
 `postgres:5432`, and `HOLYGRAVITY_PUBLISHED_PORTS`), restart policy, and `shm_size`.
 `docker-compose.full.yaml` additionally mounts the host Docker daemon socket
@@ -245,30 +246,25 @@ the dev ports you uncommented so the entrypoint updates
 
 ## Persistence and backup
 
-The workspace directory is bind-mounted into `holygravity`, and three named Docker
-volumes persist agent state, terminal state, and PostgreSQL data. Bind-mount
-defaults are relative to the repository root, so run Compose from there; the path
-is overridable.
+Six host directories are bind-mounted into `holygravity`, and one named Docker volume
+persists PostgreSQL data. Bind-mount defaults are relative to the repository root, so
+run Compose from there; every path is overridable.
 
 | Host default / volume | Container path | Contents |
 | --- | --- | --- |
 | `./workspace` (`HOLYGRAVITY_WORKSPACE`) | `/workspace` | Your projects; the container's working directory. |
-| Named volume `agent_state` | `/home/dev/.gemini` | OAuth token, CLI settings, auto-seeded skills, conversation and project state. Docker-managed so host file sharing is never involved. |
-| Named volume `terminal_state` | `/home/dev/.local/state` | Terminal/tmux history, independent of agent state. Docker-managed. |
+| `./data/agent` (`HOLYGRAVITY_AGENT_DIR`) | `/home/dev/.gemini` | OAuth token, CLI settings, auto-seeded skills, conversation and project state. |
+| `./data/terminal` (`HOLYGRAVITY_TERMINAL_STATE`) | `/home/dev/.local/state` | Terminal/tmux history, independent of agent state. |
+| `./data/gh` (`HOLYGRAVITY_GH_CONFIG_DIR`) | `/home/dev/.config/gh` | GitHub CLI (`gh`) authentication and configuration. |
+| `./data/glab` (`HOLYGRAVITY_GLAB_CONFIG_DIR`) | `/home/dev/.config/glab-cli` | GitLab CLI (`glab`) authentication and configuration. |
+| `./data/bdata` (`HOLYGRAVITY_BDATA_CONFIG_DIR`) | `/home/dev/.config/brightdata-cli` | Bright Data CLI (`bdata`/`brightdata`) credentials and scraper catalog. |
 | Named volume `postgres_data` | `/var/lib/postgresql` (`postgres` service) | PostgreSQL 19 data directory (`/var/lib/postgresql/19/docker`). |
 
-Back up the `agent_state` volume to preserve the login, and `./workspace` for
-your work:
-
-```bash
-docker volume ls | grep agent_state   # usually <project>_agent_state
-docker run --rm -v "${COMPOSE_PROJECT_NAME:-holygravity}_agent_state:/state" \
-  -v "$PWD:/backup" alpine tar czf /backup/agent-state.tgz -C /state .
-```
-
-A restored `agent_state` archive is a credential move, so treat it as a secret
-and avoid copying it to untrusted machines. The OAuth token inside is written
-with mode `0600`; `agy` is the only writer.
+Back up `./data/agent` to preserve the login, and `./workspace` for your work. A
+restored `./data/agent` is a credential move, so treat it as a secret: keep it
+`chmod 700` on the host, never commit it (`.gitignore` covers `data/` and
+`workspace/`), and avoid copying it to untrusted machines. The OAuth token inside
+is written with mode `0600`; `agy` is the only writer.
 
 ## Security posture
 
@@ -384,6 +380,11 @@ Do not edit repository files with an editor that writes CRLF.
 - Never mount user files read-only and expect to write them; use a read-only mount
   only for inputs such as a service-account file.
 - Root-owned files usually mean the container ran with a mismatched `PUID`/`PGID`.
+- **Windows:** `setup.ps1` grants `Everyone` full control (inherited) on each
+  bind-mount root. Docker Desktop's file-sharing backend opens the source in a
+  context that the profile's user/SYSTEM/Administrators ACEs do not cover, so a
+  narrower ACL makes container creation fail with `Access is denied`. Keep the
+  checkout under a single-user profile on a workstation.
 
 ### Terminal rendering
 

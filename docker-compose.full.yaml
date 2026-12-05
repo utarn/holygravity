@@ -15,7 +15,7 @@
 # `docker buildx` inside the container can create sibling containers on the
 # host daemon. docker-compose.yaml is the same stack without the Docker socket
 # mount; the two must agree on both services (holygravity and postgres), the
-# published terminal port, the workspace bind mount, the Postgres named volume,
+# published terminal port, the six core bind mounts, the Postgres named volume,
 # the active environment, the restart policies, shm_size, bridge network, and
 # healthcheck. tests/compose_contract_smoke.sh enforces that parity, so change
 # both files together.
@@ -127,22 +127,26 @@ services:
       - ${HOLYGRAVITY_WORKSPACE:-./workspace}:/workspace
 
       # agy agent state: Google OAuth token, CLI settings, conversation data,
-      # and project history. Persisted in a Docker named volume so login
-      # survives down/up and --force-recreate. A host bind mount is intentionally
-      # not used: Docker Desktop could not open such credential directories on
-      # Windows ("Access is denied").
-      - agent_state:/home/dev/.gemini
+      # and project history. Persist it so login survives down/up and
+      # --force-recreate. Treat the host directory as a credential store
+      # (chmod 700 ./data/agent; the token itself is written 0600 by agy).
+      - ${HOLYGRAVITY_AGENT_DIR:-./data/agent}:/home/dev/.gemini
 
       # Dedicated terminal state (tmux/shell history) kept separate from the
-      # agent state so it can be deleted or backed up independently. Stored in a
-      # Docker named volume because host bind mounts under ./data failed on
-      # Windows with "Access is denied".
-      - terminal_state:/home/dev/.local/state
+      # agent state so it can be deleted or backed up independently.
+      - ${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}:/home/dev/.local/state
 
-      # The gh/glab/bdata CLI configs are intentionally not bind-mounted for
-      # now: their host directories triggered Docker Desktop's "Access is
-      # denied" on Windows, and the Antigravity workflow does not need them.
-      # Their config stays in the container layer.
+      # GitHub CLI (`gh`) auth tokens and configuration. Treat as a credential
+      # store (`chmod 700 ./data/gh`).
+      - ${HOLYGRAVITY_GH_CONFIG_DIR:-./data/gh}:/home/dev/.config/gh
+
+      # GitLab CLI (`glab`) auth tokens and configuration. Treat as a credential
+      # store (`chmod 700 ./data/glab`).
+      - ${HOLYGRAVITY_GLAB_CONFIG_DIR:-./data/glab}:/home/dev/.config/glab-cli
+
+      # Bright Data CLI (`bdata` / `brightdata`) credentials (`credentials.json`,
+      # `scrapers.json`). Treat as a credential store (`chmod 700 ./data/bdata`).
+      - ${HOLYGRAVITY_BDATA_CONFIG_DIR:-./data/bdata}:/home/dev/.config/brightdata-cli
 
       # Host Docker daemon socket (Docker-out-of-Docker). Allows `docker`,
       # `docker compose`, and `docker buildx` inside the container to build
@@ -314,8 +318,3 @@ volumes:
   # Scoped to the Compose project (`<project>_postgres_data`) so smoke tests
   # never collide with your development database.
   postgres_data:
-  # Agent state (agy OAuth token, settings, project history). Docker-managed so
-  # it works without host file sharing; scoped to the Compose project.
-  agent_state:
-  # Terminal/tmux state. Docker-managed so host file sharing is never involved.
-  terminal_state:

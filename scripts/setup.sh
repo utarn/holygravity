@@ -207,39 +207,21 @@ env_set() {
 }
 
 ensure_dir() {
-  local repo_root="$1" value="$2" target
+  local repo_root="$1" value="$2" mode="$3" target canonical resolved
   case "$value" in
     /*) target="$value" ;;
     *) target="$repo_root/${value#./}" ;;
   esac
   mkdir -p "$target"
-  info "  $target"
-}
-
-# Agent state moved from a host bind mount to the `agent_state` named volume.
-# If a previous install left an agy OAuth token on the host, copy it into the
-# volume once so the login survives.
-migrate_legacy_agent_token() {
-  local repo_root="$1" agent_dir legacy container
-  agent_dir="$(env_get .env HOLYGRAVITY_AGENT_DIR ./data/agent)"
-  case "$agent_dir" in
-    /*) legacy="$agent_dir/antigravity-cli/antigravity-oauth-token" ;;
-    *) legacy="$repo_root/${agent_dir#./}/antigravity-cli/antigravity-oauth-token" ;;
-  esac
-  [ -f "$legacy" ] || return 0
-  container="$(env_get .env HOLYGRAVITY_CONTAINER_NAME holygravity)"
-  docker exec "$container" test -e /home/dev/.gemini/antigravity-cli/antigravity-oauth-token \
-    >/dev/null 2>&1 && return 0
-  docker exec -u 0 "$container" mkdir -p /home/dev/.gemini/antigravity-cli \
-    >/dev/null 2>&1 || true
-  if docker cp "$legacy" \
-    "$container:/home/dev/.gemini/antigravity-cli/antigravity-oauth-token" >/dev/null 2>&1; then
-    docker exec -u 0 "$container" chown -R dev:dev /home/dev/.gemini/antigravity-cli \
-      >/dev/null 2>&1 || true
-    info 'Migrated the existing agy OAuth token into the agent_state volume'
-  else
-    warn "Could not migrate $legacy into the agent_state volume; re-authenticate via /agy"
+  if [ "$mode" = "700" ]; then
+    canonical="$(cd "$repo_root" 2>/dev/null && pwd -P)" || canonical=""
+    resolved="$(cd "$target" 2>/dev/null && pwd -P)" || resolved=""
+    if [ -n "$resolved" ] && [ "$resolved" = "$canonical" ]; then
+      die "refusing to use the repository root as a credential mount ($value)"
+    fi
+    chmod 700 "$target"
   fi
+  info "  $target"
 }
 
 repo_root="$(find_repo_root)"
@@ -312,10 +294,13 @@ else
   info "Using existing .env (left unchanged)"
 fi
 
-info "Creating the workspace mount root:"
-ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_WORKSPACE ./workspace)"
-# Agent/terminal state, and the gh/glab/bdata CLI configs, live in Docker-managed
-# storage: host bind mounts under ./data failed on Windows ("Access is denied").
+info "Creating bind-mount roots:"
+ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_WORKSPACE ./workspace)" 755
+ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_AGENT_DIR ./data/agent)" 700
+ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_TERMINAL_STATE ./data/terminal)" 755
+ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_GH_CONFIG_DIR ./data/gh)" 700
+ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_GLAB_CONFIG_DIR ./data/glab)" 700
+ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_BDATA_CONFIG_DIR ./data/bdata)" 700
 
 compose_file="docker-compose.yaml"
 if [ "$SETUP_COMPOSE" = "full" ]; then
@@ -336,7 +321,6 @@ if [ "$SETUP_START" = "1" ]; then
     fi
   fi
   docker compose -f "$compose_file" ps || true
-  migrate_legacy_agent_token "$repo_root"
 fi
 
 port="$(env_get .env HOLYGRAVITY_TERMINAL_PORT 7681)"

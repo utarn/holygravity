@@ -312,12 +312,10 @@ else
   info "Using existing .env (left unchanged)"
 fi
 
-info "Creating bind-mount roots:"
+info "Creating the workspace mount root:"
 ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_WORKSPACE ./workspace)"
-ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_TERMINAL_STATE ./data/terminal)"
-# Agent state, and the gh/glab/bdata CLI configs, live in Docker-managed
-# storage: host bind mounts for credential directories failed on Windows
-# ("Access is denied").
+# Agent/terminal state, and the gh/glab/bdata CLI configs, live in Docker-managed
+# storage: host bind mounts under ./data failed on Windows ("Access is denied").
 
 compose_file="docker-compose.yaml"
 if [ "$SETUP_COMPOSE" = "full" ]; then

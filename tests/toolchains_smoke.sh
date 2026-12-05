@@ -31,9 +31,8 @@ SERVICE="holygravity"
 
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/holygravity-toolchains.XXXXXX")"
 WORKSPACE_DIR="$TMP_ROOT/workspace"
-TERMINAL_DIR="$TMP_ROOT/terminal"
 CONTAINER_ID=""
-mkdir -p "$WORKSPACE_DIR" "$TERMINAL_DIR"
+mkdir -p "$WORKSPACE_DIR"
 
 export TTYD_PASSWORD="$PASSWORD"
 # Match the container's dev user to the host user so bind-mounted state written
@@ -42,7 +41,6 @@ export PUID="${PUID:-$(id -u)}"
 export PGID="${PGID:-$(id -g)}"
 export HOLYGRAVITY_TERMINAL_PORT="$PORT"
 export HOLYGRAVITY_WORKSPACE="$WORKSPACE_DIR"
-export HOLYGRAVITY_TERMINAL_STATE="$TERMINAL_DIR"
 export HOLYGRAVITY_CONTAINER_NAME="holygravity-toolchains-$$"
 export HOLYGRAVITY_IMAGE="$IMAGE"
 export COMPOSE_PROJECT_NAME="$PROJECT"

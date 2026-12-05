@@ -15,7 +15,7 @@
 # `docker buildx` inside the container can create sibling containers on the
 # host daemon. docker-compose.yaml is the same stack without the Docker socket
 # mount; the two must agree on both services (holygravity and postgres), the
-# published terminal port, the two core bind mounts, the Postgres named volume,
+# published terminal port, the workspace bind mount, the Postgres named volume,
 # the active environment, the restart policies, shm_size, bridge network, and
 # healthcheck. tests/compose_contract_smoke.sh enforces that parity, so change
 # both files together.
@@ -134,8 +134,10 @@ services:
       - agent_state:/home/dev/.gemini
 
       # Dedicated terminal state (tmux/shell history) kept separate from the
-      # agent state so it can be deleted or backed up independently.
-      - ${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}:/home/dev/.local/state
+      # agent state so it can be deleted or backed up independently. Stored in a
+      # Docker named volume because host bind mounts under ./data failed on
+      # Windows with "Access is denied".
+      - terminal_state:/home/dev/.local/state
 
       # The gh/glab/bdata CLI configs are intentionally not bind-mounted for
       # now: their host directories triggered Docker Desktop's "Access is
@@ -315,3 +317,5 @@ volumes:
   # Agent state (agy OAuth token, settings, project history). Docker-managed so
   # it works without host file sharing; scoped to the Compose project.
   agent_state:
+  # Terminal/tmux state. Docker-managed so host file sharing is never involved.
+  terminal_state:

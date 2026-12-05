@@ -104,7 +104,7 @@ authoritative.** Do not delete it while the session is running.
 | Source (default)                          | Container path          |
 | ----------------------------------------- | ----------------------- |
 | Docker named volume `agent_state`         | `/home/dev/.gemini`     |
-| `${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}` | `/home/dev/.local/state` |
+| Docker named volume `terminal_state`      | `/home/dev/.local/state` |
 | `${HOLYGRAVITY_WORKSPACE:-./workspace}`    | `/workspace`            |
 
 Therefore the token and settings survive all of these:

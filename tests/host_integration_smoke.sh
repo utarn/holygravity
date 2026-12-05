@@ -3,9 +3,9 @@
 # HolyGravity — host integration, ownership, and cross-platform smoke check
 #
 # Starts the already-built image via Compose and verifies:
-#   - PUID/PGID remapping: files written to /workspace and ~/.local/state by
-#     the dev user are owned by the host PUID:PGID
-#   - workspace/terminal host paths are overridable and inspectable
+#   - PUID/PGID remapping: files written to /workspace by the dev user are
+#     owned by the host PUID:PGID
+#   - the workspace host path is overridable and inspectable
 #   - every user-facing process (both ttyd instances, router, tmux, agy, login
 #     shell) runs as dev, never root
 #   - every published port binds 127.0.0.1; no host networking, SYS_ADMIN,
@@ -47,14 +47,11 @@ MARKER="host-integration-$$"
 
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/holygravity-host.XXXXXX")"
 WORKSPACE_DIR="$TMP_ROOT/workspace"
-TERMINAL_DIR="$TMP_ROOT/terminal"
 INVALID_ROOT="$TMP_ROOT/invalid"
 INVALID_WORKSPACE="$INVALID_ROOT/workspace"
-INVALID_TERMINAL="$INVALID_ROOT/terminal"
 CONTAINER_ID=""
 INVALID_CONTAINER_ID=""
-mkdir -p "$WORKSPACE_DIR" "$TERMINAL_DIR" \
-    "$INVALID_WORKSPACE" "$INVALID_TERMINAL"
+mkdir -p "$WORKSPACE_DIR" "$INVALID_WORKSPACE"
 
 run_capped() {
     if command -v taskset >/dev/null 2>&1; then
@@ -73,7 +70,6 @@ main_compose() {
         PGID="$PGID" \
         HOLYGRAVITY_TERMINAL_PORT="$PORT" \
         HOLYGRAVITY_WORKSPACE="$WORKSPACE_DIR" \
-        HOLYGRAVITY_TERMINAL_STATE="$TERMINAL_DIR" \
         HOLYGRAVITY_CONTAINER_NAME="holygravity-host-main-$$" \
         HOLYGRAVITY_IMAGE="$IMAGE" \
         docker compose -p "$PROJECT" -f "$COMPOSE_FILE" "$@"
@@ -86,7 +82,6 @@ invalid_compose() {
         PGID=0 \
         HOLYGRAVITY_TERMINAL_PORT="$INVALID_PORT" \
         HOLYGRAVITY_WORKSPACE="$INVALID_WORKSPACE" \
-        HOLYGRAVITY_TERMINAL_STATE="$INVALID_TERMINAL" \
         HOLYGRAVITY_CONTAINER_NAME="holygravity-host-invalid-$$" \
         HOLYGRAVITY_IMAGE="$IMAGE" \
         docker compose -p "$INVALID_PROJECT" -f "$COMPOSE_FILE" "$@"
@@ -119,7 +114,7 @@ cleanup() {
         # PUID=0 falls back to 1000; return the mount roots to the host user so
         # cleanup does not leave non-host-owned directories behind.
         docker exec -u 0 "$INVALID_CONTAINER_ID" chown -R "$HOST_UID:$HOST_GID" \
-            /workspace /home/dev/.gemini /home/dev/.local/state >/dev/null 2>&1
+            /workspace >/dev/null 2>&1
         docker rm -f "$INVALID_CONTAINER_ID" >/dev/null 2>&1
     fi
     main_compose down --volumes --remove-orphans >/dev/null 2>&1
@@ -202,12 +197,12 @@ print(f"[host-integration] compose config: {len(ports)} loopback port(s), bridge
 }
 
 # ------------------------------------------------------------------------------
-# Bind-mount paths: the two override directories are used verbatim.
+# Bind-mount paths: the workspace override is used verbatim.
 # ------------------------------------------------------------------------------
 check_mount_overrides() {
     local mounts_json
     mounts_json="$(docker inspect -f '{{json .Mounts}}' "$CONTAINER_ID")"
-    python3 - "$mounts_json" "$WORKSPACE_DIR" "$TERMINAL_DIR" <<'PY' \
+    python3 - "$mounts_json" "$WORKSPACE_DIR" <<'PY' \
         || fail "bind-mount sources do not match the HOLYGRAVITY_* overrides"
 import json
 import sys
@@ -215,7 +210,6 @@ import sys
 mounts = json.loads(sys.argv[1])
 expected = {
     "/workspace": sys.argv[2],
-    "/home/dev/.local/state": sys.argv[3],
 }
 by_destination = {mount.get("Destination"): mount for mount in mounts}
 for destination, source in expected.items():
@@ -235,15 +229,12 @@ PY
 # ------------------------------------------------------------------------------
 check_ownership() {
     local workspace_file="$WORKSPACE_DIR/$MARKER-workspace.txt"
-    local terminal_file="$TERMINAL_DIR/$MARKER-terminal.txt"
 
     dev_exec sh -c "umask 0022; \
-        printf '%s\n' '$MARKER' > /workspace/$MARKER-workspace.txt; \
-        printf '%s\n' '$MARKER' > /home/dev/.local/state/$MARKER-terminal.txt" \
+        printf '%s\n' '$MARKER' > /workspace/$MARKER-workspace.txt" \
         || fail "dev could not write into the bind mounts"
 
     verify_host_file "$workspace_file"
-    verify_host_file "$terminal_file"
 }
 
 verify_host_file() {
@@ -512,7 +503,7 @@ check_invalid_ids() {
         "$invalid_who" "$invalid_uid"
 
     docker exec -u 0 "$INVALID_CONTAINER_ID" chown -R "$HOST_UID:$HOST_GID" \
-        /workspace /home/dev/.gemini /home/dev/.local/state >/dev/null 2>&1 || true
+        /workspace >/dev/null 2>&1 || true
     invalid_compose down --volumes --remove-orphans >/dev/null 2>&1 || true
     INVALID_CONTAINER_ID=""
 }
@@ -523,8 +514,8 @@ check_invalid_ids() {
 docker image inspect "$IMAGE" >/dev/null 2>&1 \
     || fail "image '$IMAGE' not found; build it first (see tests/host_integration_smoke.sh header)"
 
-printf '[host-integration] PUID=%s PGID=%s workspace=%s terminal=%s\n' \
-    "$PUID" "$PGID" "$WORKSPACE_DIR" "$TERMINAL_DIR"
+printf '[host-integration] PUID=%s PGID=%s workspace=%s\n' \
+    "$PUID" "$PGID" "$WORKSPACE_DIR"
 
 check_compose_config
 
@@ -547,5 +538,5 @@ check_lf_attributes
 check_windows_checkout
 check_invalid_ids
 
-printf '[host-integration] PASS: PUID=%s PGID=%s ownership=workspace+terminal process=dev-only loopback=127.0.0.1 lf=enforced windows-autocrlf=safe invalid-ids=rejected\n' \
+printf '[host-integration] PASS: PUID=%s PGID=%s ownership=workspace process=dev-only loopback=127.0.0.1 lf=enforced windows-autocrlf=safe invalid-ids=rejected\n' \
     "$PUID" "$PGID"

@@ -288,7 +288,6 @@ compose_suites=(
 )
 mount_vars=(
     HOLYGRAVITY_WORKSPACE
-    HOLYGRAVITY_TERMINAL_STATE
 )
 for suite in "${compose_suites[@]}"; do
     suite_path="$REPO_ROOT/tests/$suite"

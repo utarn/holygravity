@@ -37,13 +37,13 @@ relative to it.
 | Variable | Default | Meaning / override |
 | --- | --- | --- |
 | `HOLYGRAVITY_WORKSPACE` | `./workspace` | Host directory mounted at `/workspace`; your projects and the container working directory. Absolute or relative. |
-| `HOLYGRAVITY_TERMINAL_STATE` | `./data/terminal` | Host directory mounted at `/home/dev/.local/state`; terminal/tmux state kept separate from agent state. |
 | `HOLYGRAVITY_DOCKER_SOCKET` | `/var/run/docker.sock` | Host Docker daemon socket mounted into `/var/run/docker.sock` by `docker-compose.full.yaml` (not mounted by `docker-compose.yaml`). Override for rootless Docker or a custom socket path. |
 
 Agent state (the agy OAuth token, settings, and conversation/project data) is
-stored in the Docker named volume `agent_state` mounted at `/home/dev/.gemini`.
-It is not a host bind mount: Docker Desktop could not open host credential
-directories on Windows (`Access is denied`).
+stored in the Docker named volume `agent_state` mounted at `/home/dev/.gemini`,
+and terminal/tmux state in `terminal_state` at `/home/dev/.local/state`. They are
+not host bind mounts: Docker Desktop could not open host directories under
+`./data` on Windows (`Access is denied`).
 
 ### Companion PostgreSQL database
 
@@ -121,20 +121,20 @@ is.
 
 ## Mounts
 
-The `holygravity` service uses two core host bind mounts in both Compose files
-(on startup the entrypoint chowns only each mount root to `PUID:PGID`; it never
+The `holygravity` service uses the workspace host bind mount in both Compose files
+(on startup the entrypoint chowns only the mount root to `PUID:PGID`; it never
 recursively rewrites contents), `docker-compose.full.yaml` additionally mounts
 the host Docker daemon socket for Docker-out-of-Docker container creation, and
-agent state and PostgreSQL data use Docker-managed named volumes. Named volumes
-stay inside Docker's storage, so they work on Linux, macOS, and Windows without
-host file-sharing or ACL setup:
+agent state, terminal state, and PostgreSQL data use Docker-managed named volumes.
+Named volumes stay inside Docker's storage, so they work on Linux, macOS, and
+Windows without host file-sharing or ACL setup:
 
 | Mapping | Contents and notes |
 | --- | --- |
 | `${HOLYGRAVITY_WORKSPACE:-./workspace}:/workspace` | Projects and code. The only place user files should live. |
-| `${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}:/home/dev/.local/state` | Terminal and tmux state, kept separate so it can be deleted or backed up independently. |
 | `${HOLYGRAVITY_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock` | `docker-compose.full.yaml` only. Host Docker daemon socket (Docker-out-of-Docker) so `docker`, `docker compose`, and `docker buildx` inside the container can create sibling containers on the host daemon. The entrypoint adds `dev` to the socket's GID group automatically. Grants host-root-equivalent control over the Docker daemon; use `docker-compose.yaml` if you do not want Docker socket access. |
 | `agent_state:/home/dev/.gemini` | Agent state: OAuth token (`antigravity-cli/antigravity-oauth-token`, mode `0600`), settings, conversation and project state. Docker-managed; survives `down`/`up` and `--force-recreate`, removed only with `down -v`. |
+| `terminal_state:/home/dev/.local/state` | Terminal and tmux state, kept separate so it can be deleted or backed up independently. Docker-managed. |
 | `postgres_data:/var/lib/postgresql` | Persistent PostgreSQL 19 data volume (`PGDATA=/var/lib/postgresql/19/docker`, per the official PostgreSQL 18+ Docker Hub layout). Survives `docker compose down`/`up` (removed only with `down -v`). |
 
 Optional ADC adds a read-only file mount, which is commented out in the Compose

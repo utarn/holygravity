@@ -31,9 +31,8 @@ CPU_MASK="${HOLYGRAVITY_CPU_MASK:-0-3}"
 
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/holygravity-smoke.XXXXXX")"
 WORKSPACE_DIR="$TMP_ROOT/workspace"
-TERMINAL_DIR="$TMP_ROOT/terminal"
 CONTAINER_ID=""
-mkdir -p "$WORKSPACE_DIR" "$TERMINAL_DIR"
+mkdir -p "$WORKSPACE_DIR"
 
 export TTYD_PASSWORD="$PASSWORD"
 # Match the container's dev user to the host user so bind-mounted state written
@@ -42,7 +41,6 @@ export PUID="${PUID:-$(id -u)}"
 export PGID="${PGID:-$(id -g)}"
 export HOLYGRAVITY_TERMINAL_PORT="$PORT"
 export HOLYGRAVITY_WORKSPACE="$WORKSPACE_DIR"
-export HOLYGRAVITY_TERMINAL_STATE="$TERMINAL_DIR"
 export HOLYGRAVITY_CONTAINER_NAME="holygravity-smoke-$$"
 export HOLYGRAVITY_IMAGE="${HOLYGRAVITY_IMAGE:-holygravity:local}"
 export COMPOSE_PROJECT_NAME="$PROJECT"

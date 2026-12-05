@@ -100,10 +100,7 @@ test('setup.sh --no-start writes generated secrets and creates mount roots', (t)
   assert.equal(envValue(envText, 'PUID'), expectedUid);
   assert.equal(envValue(envText, 'PGID'), expectedGid);
 
-  for (const dirName of [
-    'workspace',
-    'data/terminal',
-  ]) {
+  for (const dirName of ['workspace']) {
     assert.ok(existsSync(join(dir, dirName)), `${dirName} missing`);
   }
 
@@ -117,7 +114,6 @@ test('setup.sh preserves an existing CRLF .env and paths with spaces', (t) => {
     'TTYD_PASSWORD=keep-this-password',
     'POSTGRES_PASSWORD=keep-this-postgres',
     'HOLYGRAVITY_WORKSPACE=./work space',
-    'HOLYGRAVITY_TERMINAL_STATE=./terminal area',
     '',
   ].join('\r\n');
   writeFileSync(join(dir, '.env'), original);
@@ -129,7 +125,6 @@ test('setup.sh preserves an existing CRLF .env and paths with spaces', (t) => {
   assert.equal(envValue(envText, 'TTYD_PASSWORD'), 'keep-this-password');
   assert.equal(envValue(envText, 'POSTGRES_PASSWORD'), 'keep-this-postgres');
   assert.ok(existsSync(join(dir, 'work space')));
-  assert.ok(existsSync(join(dir, 'terminal area')));
 });
 
 test('setup.sh --no-start does not require a working Docker', (t) => {
@@ -209,7 +204,6 @@ test('setup.ps1 -NoStart configures a fixture checkout when pwsh is available', 
     `registry2.zarimpun.com/ddmt/holygravity:${read('VERSION').trim()}`,
   );
   assert.ok(existsSync(join(dir, 'workspace')));
-  assert.ok(existsSync(join(dir, 'data/terminal')));
 });
 
 test('setup.ps1 writes .env into the checkout, not the process working directory', (t) => {
@@ -271,7 +265,6 @@ test('setup.ps1 preserves an existing CRLF .env and paths with spaces when pwsh 
       'TTYD_PASSWORD=keep-this-password',
       'POSTGRES_PASSWORD=keep-this-postgres',
       'HOLYGRAVITY_WORKSPACE=./work space',
-      'HOLYGRAVITY_TERMINAL_STATE=./terminal area',
       '',
     ].join('\r\n'),
   );
@@ -287,7 +280,6 @@ test('setup.ps1 preserves an existing CRLF .env and paths with spaces when pwsh 
   assert.equal(envValue(envText, 'TTYD_PASSWORD'), 'keep-this-password');
   assert.equal(envValue(envText, 'POSTGRES_PASSWORD'), 'keep-this-postgres');
   assert.ok(existsSync(join(dir, 'work space')));
-  assert.ok(existsSync(join(dir, 'terminal area')));
 });
 
 test('README puts both one-liners above the manual quick start', () => {
@@ -347,7 +339,7 @@ test('setup.sh treats empty .env values as Compose defaults and never chmods the
   const output = runSetup(dir, ['--no-start']);
 
   assert.equal(statSync(dir).mode & 0o777, 0o755, 'repo root must not be chmodded');
-  assert.ok(existsSync(join(dir, 'data/terminal')), 'default terminal dir must be created');
+  assert.ok(existsSync(join(dir, 'workspace')), 'default workspace dir must be created');
   assert.match(output, /http:\/\/127\.0\.0\.1:7681/);
   assert.match(output, /Password: mdmt/);
 });
@@ -358,8 +350,7 @@ test('setup.sh parses inline comments and trailing whitespace like Compose', (t)
     join(dir, '.env'),
     [
       'TTYD_PASSWORD=keep-this-password   # old value',
-      'HOLYGRAVITY_WORKSPACE=./work space   # projects',
-      'HOLYGRAVITY_TERMINAL_STATE="./terminal dir"   # state',
+      'HOLYGRAVITY_WORKSPACE="./work space"   # projects',
       '',
     ].join('\n'),
   );
@@ -367,7 +358,6 @@ test('setup.sh parses inline comments and trailing whitespace like Compose', (t)
   const output = runSetup(dir, ['--no-start']);
 
   assert.ok(existsSync(join(dir, 'work space')));
-  assert.ok(existsSync(join(dir, 'terminal dir')));
   assert.match(output, /Password: keep-this-password/);
 });
 
@@ -409,7 +399,7 @@ test('setup.ps1 treats empty .env values as Compose defaults and never chmods th
   );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(statSync(dir).mode & 0o777, 0o755, 'repo root must not be chmodded');
-  assert.ok(existsSync(join(dir, 'data/terminal')));
+  assert.ok(existsSync(join(dir, 'workspace')));
   assert.match(result.stdout, /URL:.*7681/);
   assert.match(result.stdout, /Password: mdmt/);
 });
@@ -424,8 +414,7 @@ test('setup.ps1 parses inline comments and trailing whitespace like Compose when
     join(dir, '.env'),
     [
       'TTYD_PASSWORD=keep-this-password   # old value',
-      'HOLYGRAVITY_WORKSPACE=./work space   # projects',
-      'HOLYGRAVITY_TERMINAL_STATE="./terminal dir"   # state',
+      'HOLYGRAVITY_WORKSPACE="./work space"   # projects',
       '',
     ].join('\n'),
   );
@@ -437,7 +426,6 @@ test('setup.ps1 parses inline comments and trailing whitespace like Compose when
   );
   assert.equal(result.status, 0, result.stderr);
   assert.ok(existsSync(join(dir, 'work space')));
-  assert.ok(existsSync(join(dir, 'terminal dir')));
 });
 
 test('setup.ps1 refuses to run as root unless HOLYGRAVITY_SETUP_ALLOW_ROOT=1 when pwsh is available', (t) => {

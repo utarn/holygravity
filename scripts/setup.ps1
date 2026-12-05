@@ -340,12 +340,11 @@ usage: setup.ps1 [options]
             Write-Info 'Using existing .env (left unchanged)'
         }
 
-        Write-Info 'Creating bind-mount roots:'
+        Write-Info 'Creating the workspace mount root:'
         New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_WORKSPACE' -Default './workspace')
-        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_TERMINAL_STATE' -Default './data/terminal')
-        # Agent state, and the gh/glab/bdata CLI configs, live in Docker-managed
-        # storage: host bind mounts for credential directories failed on Windows
-        # ("Access is denied").
+        # Agent/terminal state, and the gh/glab/bdata CLI configs, live in
+        # Docker-managed storage: host bind mounts under ./data failed on
+        # Windows ("Access is denied").
 
         $composeFile = 'docker-compose.yaml'
         if ($SetupCompose -eq 'full') {

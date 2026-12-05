@@ -75,15 +75,14 @@ test('setup.sh exposes the documented setup contract', () => {
   execFileSync('bash', ['-n', setupSh]);
 });
 
-test('setup.sh --no-start writes generated secrets and creates mount roots', (t) => {
+test('setup.sh --no-start writes the default terminal password and a generated Postgres password', (t) => {
   const dir = fixtureRepo(t);
   const output = runSetup(dir, ['--no-start']);
   const envText = readFileSync(join(dir, '.env'), 'utf8');
   const version = read('VERSION').trim();
 
   const terminalPassword = envValue(envText, 'TTYD_PASSWORD');
-  assert.notEqual(terminalPassword, 'mdmt');
-  assert.match(terminalPassword, /^[A-Za-z0-9_-]{24,}$/);
+  assert.equal(terminalPassword, 'mdmt');
 
   const postgresPassword = envValue(envText, 'POSTGRES_PASSWORD');
   assert.notEqual(postgresPassword, 'replace-with-a-postgres-password');
@@ -232,7 +231,7 @@ test('setup.ps1 -NoStart configures a fixture checkout when pwsh is available', 
   assert.equal(result.status, 0, result.stderr);
 
   const envText = readFileSync(join(dir, '.env'), 'utf8');
-  assert.notEqual(envValue(envText, 'TTYD_PASSWORD'), 'mdmt');
+  assert.equal(envValue(envText, 'TTYD_PASSWORD'), 'mdmt');
   assert.match(envValue(envText, 'POSTGRES_PASSWORD'), /^[0-9a-f]{48}$/);
   assert.equal(
     envValue(envText, 'HOLYGRAVITY_IMAGE'),
@@ -283,7 +282,7 @@ test('setup.ps1 writes .env into the checkout, not the process working directory
     envValue(envText, 'HOLYGRAVITY_IMAGE'),
     `registry2.zarimpun.com/ddmt/holygravity:${read('VERSION').trim()}`,
   );
-  assert.notEqual(envValue(envText, 'TTYD_PASSWORD'), 'mdmt');
+  assert.equal(envValue(envText, 'TTYD_PASSWORD'), 'mdmt');
   assert.ok(
     !existsSync(join(parent, '.env')),
     '.env must not be written to the process working directory',

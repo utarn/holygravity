@@ -2,9 +2,10 @@
 # ==============================================================================
 # HolyGravity — automatic setup
 #
-# Locates (or shallow-clones) the repository, writes a .env with generated
-# secrets, creates the bind-mount roots, pulls the published image (falling
-# back to a local build), and starts the Compose stack.
+# Locates (or shallow-clones) the repository, writes a .env with the default
+# terminal password and a generated Postgres password, creates the bind-mount
+# roots, pulls the published image (falling back to a local build), and starts
+# the Compose stack.
 #
 # Usage:
 #   setup.sh [--dir DIR] [--ref REF] [--no-start] [--build] [--full] [--help]
@@ -109,14 +110,6 @@ find_repo_root() {
       [ -f "$candidate/.env.example" ]; then
       printf '%s\n' "$candidate"
     fi
-  fi
-}
-
-generate_base64url_secret() {
-  if command -v openssl >/dev/null 2>&1; then
-    openssl rand -base64 24 | tr '+/' '-_' | tr -d '=\n'
-  else
-    head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n'
   fi
 }
 
@@ -271,14 +264,15 @@ if [ ! -f .env ]; then
 fi
 
 if [ "$created_env" = "1" ]; then
-  ttyd_password="$(generate_base64url_secret)"
   postgres_password="$(generate_hex_secret)"
-  env_set .env TTYD_PASSWORD "$ttyd_password"
+  # Keep the documented default terminal password instead of generating one.
+  # Users who expose the terminal should replace it in .env.
+  env_set .env TTYD_PASSWORD "mdmt"
   env_set .env POSTGRES_PASSWORD "$postgres_password"
   env_set .env PUID "$(resolve_host_uid)"
   env_set .env PGID "$(resolve_host_gid)"
   env_set .env HOLYGRAVITY_IMAGE "$image"
-  info "Wrote .env with generated TTYD_PASSWORD and POSTGRES_PASSWORD"
+  info "Wrote .env with the default TTYD_PASSWORD=mdmt and a generated POSTGRES_PASSWORD"
 else
   existing_password="$(env_get .env TTYD_PASSWORD mdmt)"
   case "$existing_password" in

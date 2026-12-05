@@ -23,6 +23,16 @@ WORKSPACE_DIR="/workspace"
 TERMINAL_STATE_DIR="$DEV_HOME/.local/state"
 AGENT_STATE_DIR="$DEV_HOME/.gemini"
 AGENT_CLI_DIR="$AGENT_STATE_DIR/antigravity-cli"
+AGENT_CONFIG_DIR="$AGENT_STATE_DIR/config"
+AGENT_SKILLS_DIR="$AGENT_CONFIG_DIR/skills"
+AGENT_RULES_DIR="$AGENT_CONFIG_DIR/rules"
+SKILLS_STAGE_DIR="${HOLYGRAVITY_SKILLS_STAGE_DIR:-/usr/local/share/holygravity/skills}"
+SEED_SKILLS_SCRIPT="/usr/local/bin/seed-agy-skills.sh"
+SEED_DB_RULE_SCRIPT="/usr/local/bin/seed-agy-database-rule.sh"
+CLI_CONFIG_DIR="$DEV_HOME/.config"
+GH_CONFIG_DIR="$CLI_CONFIG_DIR/gh"
+GLAB_CONFIG_DIR="$CLI_CONFIG_DIR/glab-cli"
+BRIGHTDATA_CONFIG_DIR="$CLI_CONFIG_DIR/brightdata-cli"
 TMUX_CONF_SRC="/usr/local/share/holygravity/tmux.conf"
 TMUX_CONF_DST="$DEV_HOME/.tmux.conf"
 
@@ -117,6 +127,13 @@ fi
 prepare_dir "$WORKSPACE_DIR"
 prepare_dir "$AGENT_STATE_DIR"
 prepare_dir "$AGENT_CLI_DIR"
+prepare_dir "$AGENT_CONFIG_DIR"
+prepare_dir "$AGENT_SKILLS_DIR"
+prepare_dir "$AGENT_RULES_DIR"
+prepare_dir "$CLI_CONFIG_DIR"
+prepare_dir "$GH_CONFIG_DIR"
+prepare_dir "$GLAB_CONFIG_DIR"
+prepare_dir "$BRIGHTDATA_CONFIG_DIR"
 prepare_dir "$DEV_HOME/.local"
 prepare_dir "$DEV_HOME/.local/bin"
 prepare_dir "$TERMINAL_STATE_DIR"
@@ -125,9 +142,42 @@ prepare_dir "$TERMINAL_STATE_DIR"
 # deterministically owned. The token itself is created by agy (mode 0600) and
 # is never created or rewritten here. Directory mode 0755 matches agy's own
 # default and keeps host bind mounts usable by the mapped PUID/PGID.
-for state_dir in "$AGENT_STATE_DIR" "$AGENT_CLI_DIR" "$TERMINAL_STATE_DIR"; do
+for state_dir in "$AGENT_STATE_DIR" "$AGENT_CLI_DIR" "$AGENT_CONFIG_DIR" "$AGENT_SKILLS_DIR" "$AGENT_RULES_DIR" "$TERMINAL_STATE_DIR"; do
     chmod 0755 "$state_dir" 2>/dev/null || true
 done
+
+# ---------- Antigravity CLI skills ----------
+# Seed image-staged skills (utarn/engineer-skills + obra/superpowers) into
+# ~/.gemini/config/skills so agy discovers them whether or not ~/.gemini is
+# bind-mounted. Existing user skills and OAuth tokens are never overwritten.
+if [ -x "$SEED_SKILLS_SCRIPT" ]; then
+    seed_args=(
+        --stage-dir "$SKILLS_STAGE_DIR"
+        --dest-dir "$AGENT_SKILLS_DIR"
+        --log-prefix "entrypoint"
+    )
+    if is_root; then
+        seed_args+=(--owner "${PUID}:${PGID}" --check-user "$DEV_USER")
+    fi
+    "$SEED_SKILLS_SCRIPT" "${seed_args[@]}" \
+        || warn "Antigravity skill seeding encountered an error; continuing startup"
+fi
+
+# ---------- Antigravity CLI PostgreSQL rule ----------
+# Write a global rule describing the companion PostgreSQL database so agy knows
+# to prefer it. The seeder reads PG*/DATABASE_URL at runtime, never writes
+# secrets, and warns instead of aborting when the destination is unusable.
+if [ -x "$SEED_DB_RULE_SCRIPT" ]; then
+    rule_args=(
+        --dest-dir "$AGENT_RULES_DIR"
+        --log-prefix "entrypoint"
+    )
+    if is_root; then
+        rule_args+=(--owner "${PUID}:${PGID}" --check-user "$DEV_USER")
+    fi
+    "$SEED_DB_RULE_SCRIPT" "${rule_args[@]}" \
+        || warn "PostgreSQL rule seeding encountered an error; continuing startup"
+fi
 
 # ---------- Terminal configuration ----------
 if [ ! -e "$TMUX_CONF_DST" ]; then

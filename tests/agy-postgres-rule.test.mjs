@@ -18,6 +18,8 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const dockerfilePath = join(repoRoot, 'Dockerfile');
+const entrypointScript = join(repoRoot, 'scripts', 'entrypoint.sh');
 const ruleScript = join(repoRoot, 'scripts', 'seed-agy-database-rule.sh');
 const ruleName = 'holygravity-postgresql.md';
 const marker = '<!-- managed-by: holygravity -->';
@@ -329,4 +331,48 @@ test('warns and exits 0 when the destination directory is unwritable', () => {
 test('exits 2 on an unknown argument', () => {
   const res = runRule(['--bogus']);
   assert.equal(res.status, 2);
+});
+
+test('Dockerfile installs and makes the rule seeder executable', () => {
+  const dockerfile = readFileSync(dockerfilePath, 'utf8');
+
+  assert.match(
+    dockerfile,
+    /COPY scripts\/seed-agy-database-rule\.sh \/usr\/local\/bin\/seed-agy-database-rule\.sh/,
+    'Dockerfile must copy the rule seeder into /usr/local/bin',
+  );
+
+  const chmodBlock = dockerfile.match(
+    /chmod 0755 \/usr\/local\/bin\/seed-agy-skills\.sh[\s\S]*?&& bash \/tmp\/install-agy-skills\.sh/,
+  );
+  assert.ok(chmodBlock, 'Dockerfile chmod block for the pinned skills should exist');
+  assert.ok(
+    chmodBlock[0].includes('/usr/local/bin/seed-agy-database-rule.sh'),
+    'chmod 0755 block must include the rule seeder',
+  );
+});
+
+test('entrypoint prepares the rules dir and invokes the seeder', () => {
+  for (const script of [entrypointScript, ruleScript]) {
+    const syntax = spawnSync('bash', ['-n', script], { encoding: 'utf8' });
+    assert.equal(syntax.status, 0, `bash -n failed for ${script}: ${syntax.stderr}`);
+  }
+
+  const entrypoint = readFileSync(entrypointScript, 'utf8');
+  for (const expected of [
+    'AGENT_RULES_DIR="$AGENT_CONFIG_DIR/rules"',
+    'SEED_DB_RULE_SCRIPT="/usr/local/bin/seed-agy-database-rule.sh"',
+    'prepare_dir "$AGENT_RULES_DIR"',
+    '--dest-dir "$AGENT_RULES_DIR"',
+    '--log-prefix "entrypoint"',
+    '"$SEED_DB_RULE_SCRIPT"',
+  ]) {
+    assert.ok(entrypoint.includes(expected), `entrypoint.sh missing: ${expected}`);
+  }
+
+  assert.match(
+    entrypoint,
+    /for state_dir in [^\n]*"\$AGENT_RULES_DIR"/,
+    'entrypoint.sh chmod loop must include $AGENT_RULES_DIR',
+  );
 });

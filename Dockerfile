@@ -11,12 +11,12 @@
 # ==============================================================================
 
 ARG DEBIAN_BASE=debian:12
-# Version-pinned runtime bases. The Docker Hub digests recorded at v1.7.5 are:
-#   node:26.13.1-bookworm-slim
-#     sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1
+# Version-pinned runtime bases. Verified Docker Hub manifest digests (2026-12-05):
+#   node:26.14.0-bookworm-slim
+#     sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
 #   python:3.14.10-slim-bookworm
-#     sha256:516b51cb9db2ef061e465c803e50f64361b82cefd91e525b889b967b83e83527
-ARG NODE_BASE=node:26.13.1-bookworm-slim
+#     sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d
+ARG NODE_BASE=node:26.14.0-bookworm-slim
 ARG PYTHON_BASE=python:3.14.10-slim-bookworm
 
 # ------------------------------------------------------------------------------
@@ -27,9 +27,17 @@ FROM --platform=linux/amd64 ${DEBIAN_BASE} AS artifacts
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --mount=type=cache,id=holygravity-apt-artifacts,target=/var/cache/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    -o APT::Keep-Downloaded-Packages=true \
     ca-certificates curl jq xz-utils \
     && rm -rf /var/lib/apt/lists/*
+
+# Checksum-verified download cache shared by every build stage. The accompanying
+# RUN mounts persist artifacts between builds even when a layer is invalidated.
+ENV HOLYGRAVITY_DOWNLOAD_CACHE=/var/cache/holygravity/downloads
+COPY --chmod=0755 scripts/download.sh /usr/local/bin/download.sh
 
 # --- s6-overlay 3.2.3.2 (amd64) -----------------------------------------------
 ARG S6_OVERLAY_VERSION=3.2.3.2
@@ -48,27 +56,24 @@ ARG TTYD_VERSION=1.7.7
 ARG TTYD_AMD64_SHA256=8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55
 
 # Download order: s6-overlay (SHA-256), ttyd (SHA-256), agy (manifest SHA-512).
-RUN set -eux; \
+RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
+    set -eux; \
     mkdir -p /out/s6root /out/usr/local/bin /out/home/dev/.local/bin; \
     for asset in noarch x86_64; do \
       case "$asset" in \
         noarch) expected="$S6_OVERLAY_NOARCH_SHA256" ;; \
         x86_64) expected="$S6_OVERLAY_AMD64_SHA256" ;; \
       esac; \
-      curl --disable --retry 8 --retry-all-errors --retry-max-time 300 \
-        --remove-on-error --connect-timeout 15 --max-time 300 -fsSL \
-        -o "/tmp/s6-overlay-${asset}.tar.xz" \
-        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${asset}.tar.xz"; \
-      echo "${expected}  /tmp/s6-overlay-${asset}.tar.xz" | sha256sum -c -; \
+      download.sh --algo sha256 \
+        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${asset}.tar.xz" \
+        "$expected" "/tmp/s6-overlay-${asset}.tar.xz"; \
     done; \
     tar -C /out/s6root -Jxpf /tmp/s6-overlay-noarch.tar.xz; \
     tar -C /out/s6root -Jxpf /tmp/s6-overlay-x86_64.tar.xz; \
     rm -f /tmp/s6-overlay-noarch.tar.xz /tmp/s6-overlay-x86_64.tar.xz; \
-    curl --disable --retry 8 --retry-all-errors --retry-max-time 300 \
-      --remove-on-error --connect-timeout 15 --max-time 300 -fsSL \
-      -o /out/usr/local/bin/ttyd \
-      "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64"; \
-    echo "${TTYD_AMD64_SHA256}  /out/usr/local/bin/ttyd" | sha256sum -c -; \
+    download.sh --algo sha256 \
+      "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
+      "$TTYD_AMD64_SHA256" /out/usr/local/bin/ttyd; \
     chmod 0755 /out/usr/local/bin/ttyd; \
     curl --disable --retry 8 --retry-all-errors --retry-max-time 300 \
       --remove-on-error --connect-timeout 15 --max-time 300 -fsSL \
@@ -79,10 +84,8 @@ RUN set -eux; \
     test "$manifest_version" = "$AGY_VERSION"; \
     test "$manifest_url" = "$AGY_ARTIFACT_URL"; \
     test "$manifest_sha512" = "$AGY_ARTIFACT_SHA512"; \
-    curl --disable --retry 8 --retry-all-errors --retry-max-time 300 \
-      --remove-on-error --connect-timeout 15 --max-time 300 -fsSL \
-      -o /tmp/agy.tar.gz "$AGY_ARTIFACT_URL"; \
-    echo "${manifest_sha512}  /tmp/agy.tar.gz" | sha512sum -c -; \
+    download.sh --algo sha512 \
+      "$AGY_ARTIFACT_URL" "$manifest_sha512" /tmp/agy.tar.gz; \
     mkdir -p /tmp/agy-extract; \
     tar -xzf /tmp/agy.tar.gz -C /tmp/agy-extract antigravity; \
     install -m 0755 /tmp/agy-extract/antigravity /out/home/dev/.local/bin/agy; \
@@ -106,8 +109,8 @@ RUN if [ "$TARGETARCH" != "amd64" ]; then \
       exit 1; \
     fi
 
-# --- Pinned language and compiler versions (HolyClaude v1.7.5) ---------------
-ARG NODE_VERSION=26.13.1
+# --- Pinned language and compiler versions ------------------------------------
+ARG NODE_VERSION=26.14.0
 ARG PYTHON_VERSION=3.14.10
 ARG GO_VERSION=1.27.4
 ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
@@ -117,26 +120,26 @@ ARG RUST_SHA256_AMD64=cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467
 ARG RUST_SHA256_ARM64=480fe52727ce7372f0b2597c24e462bb3f25d1dc534a05c3e003cf7254e69153
 ARG DOTNET_SDK_VERSION=10.0.404
 ARG DOTNET_INSTALL_SHA256=082f7685e156738a1b2e2ed8381a621870d4ce8e8c59278034556f05c186eb2e
-ARG FLUTTER_VERSION=3.50.1
-ARG FLUTTER_SHA256=4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678
-ARG UV_VERSION=0.13.10
+ARG FLUTTER_VERSION=3.50.2
+ARG FLUTTER_SHA256=7a625ddf6a3370342e36e9a8b81092150f02455457ba81a17286e1ad0fd71462
+ARG UV_VERSION=0.13.13
 ARG TYPESCRIPT_VERSION=7.0.2
 ARG TSX_VERSION=4.23.15
 
-# --- Pinned developer CLI, browser, and package versions (HolyClaude v1.7.5) --
+# --- Pinned developer CLI, browser, and package versions ----------------------
 ARG CHROMIUM_DEBIAN_VERSION=156.0.8078.129-1~deb12u1
 ARG CHROMIUM_PACKAGE_SHA256=8c973a18ae01920bc33dc20fdb73e27d027a7b1ad75eaa7227c615ea0718d535
 ARG CHROMIUM_COMMON_PACKAGE_SHA256=37017e68fd4bff23ff07f014f9dc2823a326d39ee7473997e4f88c2f1a0d81c6
 ARG CHROMIUM_SANDBOX_PACKAGE_SHA256=662a2ecf267adbe80d4f7c7fbe2eb9b0bae0325fd315fa8aac998d92142fefba
-ARG FZF_VERSION=0.74.5
-ARG FZF_ARCHIVE_SHA256=d47d7f882972c7d674dbbba998ffa4116e68379616ffac7695d0671e9a722c5f
-ARG GITHUB_CLI_VERSION=2.103.3
-ARG GITHUB_CLI_PACKAGE_SHA256=e3bafef96328d1a67de3a968bdfe1cc2ffd58cf6aba8b5e201356897ed06bb3d
-ARG GLAB_VERSION=1.112.0
-ARG GLAB_SHA256=f1c52907558b665f2032b615787d353cd06e54240b501a81f9489bfc8f6a8ebf
-ARG BRIGHTDATA_CLI_VERSION=0.4.1
-ARG NPM_VERSION=12.2.2
-ARG PLAYWRIGHT_VERSION=1.64.1
+ARG FZF_VERSION=0.75.0
+ARG FZF_ARCHIVE_SHA256=0d6640f83582d991cf429754baad64b07e3a4e439a6019670f4b91da1314141c
+ARG GITHUB_CLI_VERSION=2.106.1
+ARG GITHUB_CLI_PACKAGE_SHA256=a59bff59fb9652db1047e4574d0cdfb8be907fbc46921edea60555b3a43abcf8
+ARG GLAB_VERSION=1.135.0
+ARG GLAB_SHA256=45d86ac243d76370c5c9e0bcd7766e4fe3096b842a871acf0736d94c8a9a6536
+ARG BRIGHTDATA_CLI_VERSION=0.4.2
+ARG NPM_VERSION=12.2.3
+ARG PLAYWRIGHT_VERSION=1.65.2
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -152,6 +155,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     CHROMIUM_FLAGS="--no-sandbox --disable-gpu --disable-dev-shm-usage" \
     CHROME_PATH=/usr/bin/chromium \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
+    HOLYGRAVITY_DOWNLOAD_CACHE=/var/cache/holygravity/downloads \
+    HOLYGRAVITY_NPM_CACHE=/var/cache/holygravity/npm \
+    HOLYGRAVITY_PIP_CACHE=/var/cache/holygravity/pip \
     NODE_PATH=/usr/local/lib/node_modules \
     PATH="/home/dev/.local/bin:/usr/local/go/bin:/usr/local/cargo/bin:/opt/flutter/bin:${PATH}"
 
@@ -163,7 +169,10 @@ RUN set -eux; \
     python3 -m pip --version >/dev/null
 
 # Base runtime dependencies: bash login shell, tmux, ttyd, agy, s6-overlay.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --mount=type=cache,id=holygravity-apt-runtime,target=/var/cache/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    -o APT::Keep-Downloaded-Packages=true \
     bash ca-certificates curl git less passwd procps tmux tzdata unzip xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
@@ -185,9 +194,12 @@ RUN ln -sfn agy /home/dev/.local/bin/antigravity \
 
 # Pinned language/compiler toolchains (Go, Rust, .NET, Flutter/Dart, C/C++,
 # TypeScript, uv) and the login-shell PATH. Every archive is SHA-256 verified.
+COPY --chmod=0755 scripts/download.sh /usr/local/bin/download.sh
 COPY scripts/install-language-toolchains.sh /tmp/install-language-toolchains.sh
 COPY scripts/profile.d-toolchains.sh /etc/profile.d/holygravity-toolchains.sh
-RUN bash /tmp/install-language-toolchains.sh \
+RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
+    --mount=type=cache,id=holygravity-apt-runtime,target=/var/cache/apt,sharing=locked \
+    bash /tmp/install-language-toolchains.sh \
     && rm -f /tmp/install-language-toolchains.sh \
     && chmod 0644 /etc/profile.d/holygravity-toolchains.sh
 
@@ -197,7 +209,9 @@ RUN bash /tmp/install-language-toolchains.sh \
 # intentionally absent. Every download is pinned and checksum-verified.
 COPY scripts/install-developer-tools.sh /tmp/install-developer-tools.sh
 COPY scripts/holygravity-chromium /usr/local/bin/holygravity-chromium
-RUN bash /tmp/install-developer-tools.sh \
+RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
+    --mount=type=cache,id=holygravity-apt-runtime,target=/var/cache/apt,sharing=locked \
+    bash /tmp/install-developer-tools.sh \
     && rm -f /tmp/install-developer-tools.sh
 
 # Assert the developer tooling is visible to the non-root dev user in both
@@ -242,6 +256,27 @@ RUN set -eux; \
 RUN git config --system --add safe.directory /opt/flutter \
     && chmod -R a+rwX /opt/flutter/bin/cache /usr/local/cargo
 
+# Pinned Antigravity CLI skills: utarn/engineer-skills and obra/superpowers.
+# Downloaded and SHA-256 verified at build time, staged into
+# /usr/local/share/holygravity/skills, validated for SKILL.md frontmatter, and
+# pre-seeded into /home/dev/.gemini/config/skills (the entrypoint also seeds
+# them into bind-mounted /home/dev/.gemini at container startup).
+ARG ENGINEER_SKILLS_VERSION=1.8.4
+ARG ENGINEER_SKILLS_COMMIT=5d4b54a5ad4dcf481b3981bcbb0123cfc99a21f3
+ARG ENGINEER_SKILLS_SHA256=06bf10b76d8aaaf93139968e8323adfa0c3dca972662e977b384ddb70a9cc710
+ARG SUPERPOWERS_VERSION=7.0.2
+ARG SUPERPOWERS_COMMIT=22f0b463e7a5e579904dd6211a520321035526f7
+ARG SUPERPOWERS_SHA256=5f15e6bfa1b628ebabc84f88508b9652f5c7b8cb4529731e266006ba8f798976
+
+COPY scripts/seed-agy-skills.sh /usr/local/bin/seed-agy-skills.sh
+COPY scripts/seed-agy-database-rule.sh /usr/local/bin/seed-agy-database-rule.sh
+COPY scripts/install-agy-skills.sh /tmp/install-agy-skills.sh
+RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
+    chmod 0755 /usr/local/bin/seed-agy-skills.sh \
+               /usr/local/bin/seed-agy-database-rule.sh \
+    && bash /tmp/install-agy-skills.sh \
+    && rm -f /tmp/install-agy-skills.sh
+
 # Terminal service definitions and entrypoint. Three long-running services:
 #   terminal-shell  — ttyd on loopback 7682 serving bash at /shell
 #   terminal-agy    — ttyd on loopback 7683 serving tmux+agy at /agy
@@ -279,7 +314,9 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # s6-overlay runs as PID 1; the entrypoint prepares the filesystem first.
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
-ARG HOLYGRAVITY_VERSION=0.1.0
+ARG HOLYGRAVITY_VERSION=1.0.0
+COPY VERSION /usr/local/share/holygravity/VERSION
+ENV HOLYGRAVITY_VERSION=${HOLYGRAVITY_VERSION}
 LABEL org.opencontainers.image.title="HolyGravity" \
       org.opencontainers.image.description="Antigravity-first coding container" \
       org.opencontainers.image.version=${HOLYGRAVITY_VERSION} \

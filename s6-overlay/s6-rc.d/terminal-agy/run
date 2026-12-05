@@ -19,6 +19,11 @@ export HOME=/home/dev
 export TERM=xterm-256color
 export LANG=C.UTF-8
 export LC_ALL=C.UTF-8
+# agy probes `tmux display-message -p '#{client_termfeatures}'` once at startup;
+# if the browser briefly detaches during boot, agy disables OSC 8 hyperlinks for
+# the whole session. tmux 3.8 handles OSC 8 natively for attached clients, so
+# always emit hyperlinks inside the managed agy tmux session.
+export FORCE_HYPERLINK=1
 cd /workspace || exit 1
 
 # A single tmux session avoids the upstream concurrent-token race: only one

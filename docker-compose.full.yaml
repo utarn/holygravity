@@ -156,7 +156,9 @@ services:
       # `docker compose`, and `docker buildx` inside the container to build
       # images and start sibling containers on the host daemon. On startup the
       # entrypoint adds `dev` to the socket's group automatically without
-      # modifying permissions on the host socket.
+      # modifying permissions on the host socket. Docker Desktop presents the
+      # socket as root:root (gid 0), so there the entrypoint adds `dev` to the
+      # container's root group instead.
       # Security note: mounting the Docker socket grants host-root-equivalent
       # control over the Docker daemon, which is why it is enabled here and
       # omitted from the minimal docker-compose.yaml. Override

@@ -212,13 +212,14 @@ active environment (including `DATABASE_URL` and `PG*` variables pointing at
 (`${HOLYGRAVITY_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock`) so
 `docker`, `docker compose`, and `docker buildx` inside the container can create
 sibling containers on the host daemon (the entrypoint automatically adds `dev` to
-the socket's GID group). `tests/compose_contract_smoke.sh` enforces the shared
-parity contract. On startup the container also auto-generates Antigravity global
-rules telling `agy` to prefer the companion PostgreSQL database (using the
-existing `DATABASE_URL`/`PG*` credentials), to prefer those published ports for
-web apps unless `HOLYGRAVITY_PUBLISHED_PORTS` is explicitly emptied, and to
-deploy every app it creates with Docker Compose, PostgreSQL, and `run.sh` /
-`run.ps1`.
+the socket's GID group; on Docker Desktop, which presents the socket as
+`root:root`, it adds `dev` to the container's root group).
+`tests/compose_contract_smoke.sh` enforces the shared parity contract. On startup
+the container also auto-generates Antigravity global rules telling `agy` to
+prefer the companion PostgreSQL database (using the existing `DATABASE_URL`/`PG*`
+credentials), to prefer those published ports for web apps unless
+`HOLYGRAVITY_PUBLISHED_PORTS` is explicitly emptied, and to deploy every app it
+creates with Docker Compose, PostgreSQL, and `run.sh` / `run.ps1`.
 
 | File | Use it when |
 | --- | --- |

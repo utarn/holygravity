@@ -98,12 +98,18 @@ prepare_docker_socket() {
     # add the runtime `dev` user to the socket's GID group so `docker`,
     # `docker compose`, and `docker buildx` work without running as root or
     # modifying permissions on the host socket.
+    #
+    # Docker Desktop (Windows/macOS) presents the bind-mounted socket as
+    # root:root (gid 0) with mode 0660, so the only group that can reach it is
+    # the container's root group; dev is added there. Mounting the socket
+    # already grants host-root-equivalent control, so this does not widen the
+    # threat model of the full Compose file.
     [ -S "$DOCKER_SOCKET" ] || return 0
 
     if is_root; then
         local sock_gid sock_group
         sock_gid="$(stat -c '%g' "$DOCKER_SOCKET" 2>/dev/null || true)"
-        if [[ "$sock_gid" =~ ^[0-9]+$ ]] && [ "$sock_gid" -gt 0 ]; then
+        if [[ "$sock_gid" =~ ^[0-9]+$ ]]; then
             if ! id -G "$DEV_USER" | tr ' ' '\n' | grep -qx "$sock_gid"; then
                 sock_group="$(getent group "$sock_gid" | cut -d: -f1 | head -n1 || true)"
                 if [ -z "$sock_group" ]; then
@@ -117,7 +123,11 @@ prepare_docker_socket() {
                     fi
                 fi
                 if usermod -aG "$sock_group" "$DEV_USER" 2>/dev/null; then
-                    log "Added ${DEV_USER} to group ${sock_group} (gid=${sock_gid}) for ${DOCKER_SOCKET}"
+                    if [ "$sock_gid" -eq 0 ]; then
+                        log "Socket is root:root (gid=0, Docker Desktop); added ${DEV_USER} to group ${sock_group} for ${DOCKER_SOCKET}"
+                    else
+                        log "Added ${DEV_USER} to group ${sock_group} (gid=${sock_gid}) for ${DOCKER_SOCKET}"
+                    fi
                 else
                     warn "could not add ${DEV_USER} to group ${sock_group} (gid=${sock_gid}) for ${DOCKER_SOCKET}"
                 fi

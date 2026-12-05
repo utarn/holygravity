@@ -10,7 +10,9 @@
 #   docker buildx build --platform linux/amd64 -t holygravity:local .
 # ==============================================================================
 
-ARG DEBIAN_BASE=debian:12
+# Prebuilt Debian build layer (apt build deps + tmux 3.8), published by
+# scripts/publish-debian-dev.mjs and tagged with the Debian point release.
+ARG DEBIAN_DEV_BASE=registry2.zarimpun.com/ddmt/debian-dev:12.15
 # Version-pinned runtime bases. Verified Docker Hub manifest digests (2026-12-05):
 #   node:26.14.0-bookworm-slim
 #     sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c
@@ -23,20 +25,13 @@ ARG PYTHON_BASE=python:3.14.10-slim-bookworm
 # Stage: artifacts — download and verify every third-party binary once so the
 # runtime stage never needs network access.
 # ------------------------------------------------------------------------------
-FROM --platform=linux/amd64 ${DEBIAN_BASE} AS artifacts
+FROM --platform=linux/amd64 ${DEBIAN_DEV_BASE} AS artifacts
 
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Number of pinned archives fetched concurrently by download.sh --parallel.
 ARG HOLYGRAVITY_DOWNLOAD_JOBS=4
 ENV HOLYGRAVITY_DOWNLOAD_JOBS=${HOLYGRAVITY_DOWNLOAD_JOBS}
-
-RUN --mount=type=cache,id=holygravity-apt-artifacts,target=/var/cache/apt,sharing=locked \
-    rm -f /etc/apt/apt.conf.d/docker-clean \
-    && apt-get update && apt-get install -y --no-install-recommends \
-    -o APT::Keep-Downloaded-Packages=true \
-    ca-certificates curl jq xz-utils \
-    && rm -rf /var/lib/apt/lists/*
 
 # Checksum-verified download cache shared by every build stage. The accompanying
 # RUN mounts persist artifacts between builds even when a layer is invalidated.
@@ -94,43 +89,6 @@ RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
     install -m 0755 /tmp/agy-extract/antigravity /out/home/dev/.local/bin/agy; \
     ln -sfn agy /out/home/dev/.local/bin/antigravity; \
     rm -rf /tmp/agy-extract /tmp/agy.tar.gz /tmp/agy-manifest.json
-
-# ------------------------------------------------------------------------------
-# Stage: tmux-builder — build pinned tmux 3.8 from source so OSC 8 hyperlinks
-# (`terminal-features ",*:hyperlinks"`) and modern extended-keys work properly.
-# Debian 12 (bookworm) only ships tmux 3.3a, which predates OSC 8 support (3.4).
-# ------------------------------------------------------------------------------
-FROM --platform=linux/amd64 ${DEBIAN_BASE} AS tmux-builder
-
-ENV DEBIAN_FRONTEND=noninteractive \
-    HOLYGRAVITY_DOWNLOAD_CACHE=/var/cache/holygravity/downloads
-
-ARG TMUX_VERSION=3.8
-ARG TMUX_SHA256=e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e
-
-RUN --mount=type=cache,id=holygravity-apt-tmux-builder,target=/var/cache/apt,sharing=locked \
-    rm -f /etc/apt/apt.conf.d/docker-clean \
-    && apt-get update && apt-get install -y --no-install-recommends \
-    -o APT::Keep-Downloaded-Packages=true \
-    bison build-essential ca-certificates curl libevent-dev libncurses-dev pkg-config \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY --chmod=0755 scripts/download.sh /usr/local/bin/download.sh
-
-RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
-    set -eux; \
-    download.sh \
-      "https://github.com/tmux/tmux/releases/download/${TMUX_VERSION}/tmux-${TMUX_VERSION}.tar.gz" \
-      "$TMUX_SHA256" /tmp/tmux.tar.gz; \
-    mkdir -p /tmp/tmux-src; \
-    tar -xzf /tmp/tmux.tar.gz -C /tmp/tmux-src --strip-components=1; \
-    cd /tmp/tmux-src; \
-    ./configure --prefix=/usr/local; \
-    make -j"$(nproc)"; \
-    make DESTDIR=/out install; \
-    strip /out/usr/local/bin/tmux; \
-    test "$(/out/usr/local/bin/tmux -V)" = "tmux ${TMUX_VERSION}"; \
-    rm -rf /tmp/tmux-src /tmp/tmux.tar.gz
 
 # ------------------------------------------------------------------------------
 # Stage: python-runtime — the pinned Python 3.14.10 with development headers.
@@ -232,8 +190,8 @@ RUN usermod -l dev -d /home/dev -m node \
 COPY --from=artifacts /out/s6root/ /
 COPY --from=artifacts /out/usr/local/bin/ttyd /usr/local/bin/ttyd
 COPY --from=artifacts /out/home/dev/.local/bin/agy /home/dev/.local/bin/agy
-COPY --from=tmux-builder /out/usr/local/bin/tmux /usr/local/bin/tmux
-COPY --from=tmux-builder /out/usr/local/share/man/man1/tmux.1 /usr/local/share/man/man1/tmux.1
+COPY --from=artifacts /usr/local/bin/tmux /usr/local/bin/tmux
+COPY --from=artifacts /usr/local/share/man/man1/tmux.1 /usr/local/share/man/man1/tmux.1
 
 RUN ln -sfn agy /home/dev/.local/bin/antigravity \
     && chown -R dev:dev /home/dev/.local

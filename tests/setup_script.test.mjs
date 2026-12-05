@@ -181,6 +181,17 @@ test('setup.ps1 exists and exposes the documented setup contract', () => {
     assert.ok(script.includes(needle), `setup.ps1 missing ${needle}`);
   }
   assert.ok(!script.includes('??'), 'setup.ps1 must stay PS 5.1 compatible');
+  // Docker Desktop's bind-mount backend needs the inherited SYSTEM and
+  // Administrators ACEs. Blocking inheritance on a credential root makes
+  // CreateFile fail with "Access is denied" at container create.
+  assert.ok(
+    !/icacls[^\n]*\/inheritance:r/.test(script),
+    'setup.ps1 must not create a protected DACL on bind-mount roots',
+  );
+  assert.ok(
+    script.includes('/inheritance:e'),
+    'setup.ps1 must restore inherited ACEs on credential roots',
+  );
 });
 
 test('setup.ps1 parses when pwsh is available', (t) => {

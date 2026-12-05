@@ -200,7 +200,16 @@ usage: setup.ps1 [options]
             }
             if ($env:OS -eq 'Windows_NT') {
                 try {
-                    & icacls $path /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" *> $null
+                    # Never make these roots a protected DACL. Docker Desktop's
+                    # bind-mount backend opens the source in a context that the
+                    # owner-only ACL does not cover, so a protected DACL makes
+                    # CreateFile fail with "Access is denied". Re-enable
+                    # inheritance to restore the profile's SYSTEM and
+                    # Administrators ACEs (this also repairs roots created by an
+                    # older setup run), then give the current user explicit full
+                    # control. The profile directory keeps the roots private.
+                    & icacls $path /inheritance:e *> $null
+                    & icacls $path /grant:r "$($env:USERNAME):(OI)(CI)F" *> $null
                 } catch {
                     # Best effort: Docker Desktop maps permissions through its VM.
                 }

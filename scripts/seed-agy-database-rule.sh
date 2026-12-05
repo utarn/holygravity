@@ -163,7 +163,9 @@ psql -c 'select 1'
 - Prefer PostgreSQL for persistence.
 - Do not use SQLite, in-memory databases, or JSON files as the primary store unless explicitly asked.
 - Point ORMs at `DATABASE_URL`, or point the `PG*` variables at the existing instance.
+- The database is the `postgres` service defined in HolyGravity's `docker-compose.full.yaml`.
 - Do not start or install another PostgreSQL server or change the existing credentials.
+- For local deployment outside the container, include that `postgres` service in the app's own `docker-compose.yml` so `run.sh start` brings up the app and the database together.
 - Use your project's migrations to manage schema changes.
 - The database is not published to the host by default (it is at %s:%s).
 RULE

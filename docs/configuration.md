@@ -27,8 +27,8 @@ relative to it.
 | Variable | Default | Meaning / override |
 | --- | --- | --- |
 | `HOLYGRAVITY_TERMINAL_PORT` | `7681` | Host port for the browser terminal. The container side is fixed at `7681`. Published on `127.0.0.1` only. |
-| `HOLYGRAVITY_WEB_PORT` | `8080` | Host and container port used by the overridable web-app mapping in the commented dev-port template. It only takes effect after you uncomment that mapping, and the app inside the container must listen on the same port. Loopback-bound like every other port. |
-| `HOLYGRAVITY_PUBLISHED_PORTS` | empty | Comma- or whitespace-separated list of published application ports (for example `3000,5173,8000` or `13000:3000`). Set this to match any dev ports you uncomment in the Compose file so the entrypoint writes `~/.gemini/config/rules/holygravity-ports.md` with your preferred app ports. Clearing it removes only the HolyGravity-managed rule. |
+| `HOLYGRAVITY_WEB_PORT` | `8080` | Host and container port used by the active `HOLYGRAVITY_WEB_PORT` mapping. The app inside the container must listen on the same port. Loopback-bound like every other port. |
+| `HOLYGRAVITY_PUBLISHED_PORTS` | `3000,5173,5174,5175,4321,4322,4323,4173,4174,4175,8000,8001,8002` | Comma- or whitespace-separated list of published application ports. The thirteen dev-server ports are published by default, and an unset value (or one absent from `.env`) resolves to the same list. Change it only when you alter the Compose mappings (for example `13000:3000`) so the entrypoint writes `~/.gemini/config/rules/holygravity-ports.md` with the matching preference order. Set it to an explicitly empty value (`HOLYGRAVITY_PUBLISHED_PORTS=`) to write no rule and remove a HolyGravity-managed one. |
 | `HOLYGRAVITY_IMAGE` | `holygravity:local` | Image tag Compose runs. Override to pin a published tag or an image built elsewhere. |
 | `HOLYGRAVITY_CONTAINER_NAME` | `holygravity` | Container name. Override when running a second instance beside the normal stack. |
 
@@ -68,7 +68,7 @@ setup.
 | `POSTGRES_USER` | `holygravity` | Initial superuser role created on first cluster initialization (`initdb`). Only takes effect when the persistent volume is empty. |
 | `POSTGRES_PASSWORD` | `holygravity-dev` | Initial superuser password set on first `initdb` and exported to `holygravity` via `PGPASSWORD` and `DATABASE_URL`. Replace in `.env` using URL-safe characters (`openssl rand -hex 24`). |
 | `POSTGRES_DB` | `holygravity` | Default database created on first `initdb` and exported via `PGDATABASE` and `DATABASE_URL`. |
-| `HOLYGRAVITY_POSTGRES_PORT` | `5432` | Optional host port if you uncomment the loopback-only Postgres mapping (`127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432`) for host GUI tools. Inside `holygravity`, always connect to `postgres:5432` or use `DATABASE_URL`. |
+| `HOLYGRAVITY_POSTGRES_PORT` | `5432` | Host port for the active loopback-only Postgres mapping (`127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432`) used by host GUI tools. Inside `holygravity`, always connect to `postgres:5432` or use `DATABASE_URL`. |
 
 ### Generated Antigravity PostgreSQL rule
 
@@ -91,8 +91,28 @@ the reserved terminal ports `7681`, `7682`, and `7683`). Entries may be plain
 ports (`3000`), `host:container` pairs (`13000:3000`), or `ip:host:container`
 triples (`127.0.0.1:3000:3000`), with optional `/tcp` or `/udp` suffixes. The
 file is marked `<!-- managed-by: holygravity -->` and updated idempotently on
-every start; clearing `HOLYGRAVITY_PUBLISHED_PORTS` removes a managed rule,
-while any user-authored file without the marker is preserved.
+every start. An unset `HOLYGRAVITY_PUBLISHED_PORTS` (or one absent from `.env`)
+resolves to the thirteen-port default and keeps a managed rule. An explicitly
+empty value (`HOLYGRAVITY_PUBLISHED_PORTS=`) removes a managed rule; any
+user-authored file without the marker is always preserved.
+
+### Generated Antigravity app-deployment rule
+
+At every startup HolyGravity writes
+`~/.gemini/config/rules/holygravity-app-deployment.md` (inside the agent-state
+mount, `HOLYGRAVITY_AGENT_DIR`). The rule is static and takes no environment
+input. It requires every app `agy` creates to deploy with Docker Compose (a
+`docker-compose.yml` at the app root), ship `run.sh` and `run.ps1` supporting
+`start`, `stop`, `restart`, and `list` (with `start` and `list` printing every
+access URL/port), and use PostgreSQL for persistence rather than SQLite, an
+in-memory store, or JSON files. It points at the reference implementations at
+`/usr/local/share/holygravity/templates/run.sh` and
+`/usr/local/share/holygravity/templates/run.ps1`.
+
+The file is marked `<!-- managed-by: holygravity -->`, rewritten only when its
+content changes (idempotent), and preserves a user-authored file without the
+marker, as well as a symlink or directory at that path. When the destination is
+unusable the entrypoint logs a warning and startup continues.
 
 ### Optional automation authentication
 
@@ -108,23 +128,48 @@ exactly one automation mode (see
 
 ## Published ports
 
-The only default published mapping is the terminal. Every mapping binds
-`127.0.0.1`; widen one only behind TLS and authentication.
+The terminal, the thirteen dev-server ports, the web port, and the Postgres host
+port are published by default. Every mapping binds `127.0.0.1`; widen one only
+behind TLS and authentication.
 
 | Mapping | Purpose |
 | --- | --- |
 | `127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681` | Authenticated terminal router. `/shell` and `/agy` share this port; `/` redirects to the shell after login. |
-| `127.0.0.1:3000:3000` | Commented template: Next.js, Express, or a generic Node dev server. |
-| `127.0.0.1:5173:5173` | Commented template: Vite dev server. |
-| `127.0.0.1:4321:4321` | Commented template: Astro dev server. |
-| `127.0.0.1:4173:4173` | Commented template: Vite preview server. |
-| `127.0.0.1:8000:8000` | Commented template: Django, Flask, `python3 -m http.server`, or `http-server`. |
-| `127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}` | Commented template: arbitrary app on an overridable port. Both sides use the variable, so the app must listen on `HOLYGRAVITY_WEB_PORT`. |
-| `127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432` | Commented template on `postgres`: optional loopback-only access from host GUI clients. Internal-only (`postgres:5432`) by default. |
+| `127.0.0.1:3000:3000` | Active default: Next.js, Express, or a generic Node dev server. |
+| `127.0.0.1:5173:5173` | Active default: Vite dev server. |
+| `127.0.0.1:5174:5174` | Active default: Vite dev server (second instance). |
+| `127.0.0.1:5175:5175` | Active default: Vite dev server (third instance). |
+| `127.0.0.1:4321:4321` | Active default: Astro dev server. |
+| `127.0.0.1:4322:4322` | Active default: Astro dev server (second instance). |
+| `127.0.0.1:4323:4323` | Active default: Astro dev server (third instance). |
+| `127.0.0.1:4173:4173` | Active default: Vite preview server. |
+| `127.0.0.1:4174:4174` | Active default: Vite preview server (second instance). |
+| `127.0.0.1:4175:4175` | Active default: Vite preview server (third instance). |
+| `127.0.0.1:8000:8000` | Active default: Django, Flask, `python3 -m http.server`, or `http-server`. |
+| `127.0.0.1:8001:8001` | Active default: generic HTTP server (second instance). |
+| `127.0.0.1:8002:8002` | Active default: generic HTTP server (third instance). |
+| `127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}` | Active default: arbitrary app on an overridable port. Both sides use the variable, so the app must listen on `HOLYGRAVITY_WEB_PORT`. |
+| `127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432` | Active default on `postgres`: loopback-only host access from GUI clients. Inside the bridge network, applications use `postgres:5432`. |
+
+The dev-server mappings and the web and Postgres host ports are active by
+default, so a server started in the container on one of those ports is
+immediately reachable from the host on the same port.
+`HOLYGRAVITY_PUBLISHED_PORTS` defaults to the same thirteen dev ports and only
+needs changing if you alter the mappings.
 
 The two inner ttyd instances listen on container-loopback `7682` (shell) and
 `7683` (`agy`). They are never published to the host; only the router on `7681`
 is.
+
+### SSH server
+
+The image runs OpenSSH `sshd` on container port `22`, listening on every
+container interface. Compose never maps port 22 to the Docker host, so the
+daemon is reachable only from other containers on the `holygravity` bridge
+network (for example `ssh dev@holygravity` from a sibling container). `dev` is
+the only allowed user, and `TTYD_PASSWORD` is also set as the `dev` account
+password for SSH. Use `docker exec` from the host, or a tunnel into the
+container network, when you need shell access from the host.
 
 ## Mounts
 

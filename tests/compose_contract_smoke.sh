@@ -12,16 +12,17 @@
 #   - every published port is loopback-only; no host networking, SYS_ADMIN,
 #     SYS_PTRACE, seccomp=unconfined, cap_add, security_opt, or privileged on
 #     any service
-#   - both files carry the complete commented dev-app port template
-#     (3000, 5173, 4321, 4173, 8000, HOLYGRAVITY_WEB_PORT) and the commented
-#     loopback-only Postgres host port template (HOLYGRAVITY_POSTGRES_PORT)
+#   - both files publish the thirteen loopback dev-server ports by default
+#     (3000, 5173-5175, 4321-4323, 4173-4175, 8000-8002) plus the loopback-only
+#     HOLYGRAVITY_WEB_PORT and HOLYGRAVITY_POSTGRES_PORT mappings
 #   - the full file's annotations/override variables are present and no secret
 #     is committed
-#   - real reachability: the 8000 mapping is uncommented in a temporary copy of
-#     docker-compose.full.yaml, a separate Compose project starts, a dev server
-#     runs inside the container, the host fetches a sentinel file over
+#   - real reachability: the already-active 8000 mapping is used in a temporary
+#     copy of docker-compose.full.yaml, a separate Compose project starts, a dev
+#     server runs inside the container, the host fetches a sentinel file over
 #     http://127.0.0.1:8000/, and `psql` inside `holygravity` queries the
-#     companion `postgres` service over the bridge network.
+#     companion `postgres` service over the bridge network. The temporary copy
+#     drops the optional web and Postgres host mappings to avoid host conflicts.
 #
 # Build the image first, then run with a 4-vCPU cap:
 #   taskset -c 0-3 docker buildx build --platform linux/amd64 \
@@ -247,16 +248,20 @@ def norm_networks(service):
     return sorted(nets)
 
 
-# --- Published terminal port -------------------------------------------------
-expected_port = ("127.0.0.1", "7681", 7681, "tcp")
+# --- Published ports ---------------------------------------------------------
+dev_ports = [3000, 5173, 5174, 5175, 4321, 4322, 4323, 4173, 4174, 4175, 8000, 8001, 8002]
+expected_ports = sorted(
+    [("127.0.0.1", "7681", 7681, "tcp"), ("127.0.0.1", "8080", 8080, "tcp")]
+    + [("127.0.0.1", str(port), port, "tcp") for port in dev_ports]
+)
 if norm_ports(quick) != norm_ports(full):
     error(f"published ports differ: quick={norm_ports(quick)} full={norm_ports(full)}")
 for label, service in (("quick", quick), ("full", full)):
     ports = service.get("ports") or []
-    if norm_ports(service) != [expected_port]:
+    if norm_ports(service) != expected_ports:
         error(
-            f"{label}: expected exactly one loopback terminal mapping "
-            f"127.0.0.1:7681->7681, got {ports}"
+            f"{label}: expected the loopback terminal, web port, and thirteen "
+            f"dev ports, got {ports}"
         )
     for port in ports:
         if port.get("host_ip") != "127.0.0.1":
@@ -319,7 +324,7 @@ required_env = {
     "PGID": "1000",
     "NODE_OPTIONS": "",
     "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
-    "HOLYGRAVITY_PUBLISHED_PORTS": "",
+    "HOLYGRAVITY_PUBLISHED_PORTS": "3000,5173,5174,5175,4321,4322,4323,4173,4174,4175,8000,8001,8002",
     "PGHOST": "postgres",
     "PGPORT": "5432",
     "PGUSER": "holygravity",
@@ -398,8 +403,10 @@ for label, pg in (("quick", quick_pg), ("full", full_pg)):
         error(f"{label}: postgres shm_size is {pg.get('shm_size')!r}, expected 256m")
     if norm_networks(pg) != ["holygravity"]:
         error(f"{label}: postgres networks={norm_networks(pg)}, expected ['holygravity']")
-    if pg.get("ports"):
-        error(f"{label}: postgres must not publish host ports by default, got {pg.get('ports')}")
+    pg_ports = norm_ports(pg)
+    expected_pg_ports = [("127.0.0.1", "5432", 5432, "tcp")]
+    if pg_ports != expected_pg_ports:
+        error(f"{label}: postgres ports={pg_ports}, expected {expected_pg_ports}")
     if norm_volumes(pg) != [("volume", "postgres_data", "/var/lib/postgresql")]:
         error(
             f"{label}: postgres must mount named volume postgres_data:/var/lib/postgresql "
@@ -431,6 +438,8 @@ for label, doc in (("quick", quick_doc), ("full", full_doc)):
         for port in service.get("ports") or []:
             if port.get("host_ip") != "127.0.0.1":
                 error(f"{label}.{svc_name}: published port is not loopback-only: {port}")
+            if port.get("target") == 22:
+                error(f"{label}.{svc_name}: container port 22 (SSH) must never be published to the host")
         if service.get("cap_add"):
             error(f"{label}.{svc_name}: cap_add must be absent, got {service.get('cap_add')}")
         if service.get("cap_drop"):
@@ -451,13 +460,15 @@ if errors:
     sys.exit(1)
 
 print(
-    "[compose-contract] parity: terminal=127.0.0.1:7681->7681 "
+    "[compose-contract] parity: terminal=127.0.0.1:7681->7681 web=127.0.0.1:8080->8080 "
+    "postgres=127.0.0.1:5432->5432 "
     "mounts=6(quick)+docker.sock(full) env=13 keys "
     "postgres=19.0-trixie(postgres_data:/var/lib/postgresql,shm=256m,pg_isready) "
     "restart=unless-stopped shm=2g network=bridge(holygravity) extra_hosts=host-gateway"
 )
 print(
-    "[compose-contract] security: loopback-only ports, internal-only postgres, "
+    "[compose-contract] security: loopback-only ports (terminal, thirteen dev, "
+    "web, postgres), no published SSH, "
     "no cap_add/security_opt/privileged, no SYS_ADMIN/SYS_PTRACE/seccomp=unconfined, "
     "no host networking"
 )
@@ -465,27 +476,27 @@ PY
 }
 
 # ------------------------------------------------------------------------------
-# 3. The commented dev-app port template exists in both files and is inactive.
+# 3. The thirteen dev-app ports, the web port, and the Postgres host port are
+#    all published on loopback by default in both files.
 # ------------------------------------------------------------------------------
-check_dev_port_template() {
+check_dev_ports() {
     local file="$1" label="$2" pattern
-    local -a patterns=(
+    local -a active=(
         '127\.0\.0\.1:3000:3000'
-        '127\.0\.0\.1:5173:5173'
-        '127\.0\.0\.1:4321:4321'
-        '127\.0\.0\.1:4173:4173'
-        '127\.0\.0\.1:8000:8000'
-        'HOLYGRAVITY_WEB_PORT'
-        'HOLYGRAVITY_POSTGRES_PORT'
+        '127\.0\.0\.1:5173:5173' '127\.0\.0\.1:5174:5174' '127\.0\.0\.1:5175:5175'
+        '127\.0\.0\.1:4321:4321' '127\.0\.0\.1:4322:4322' '127\.0\.0\.1:4323:4323'
+        '127\.0\.0\.1:4173:4173' '127\.0\.0\.1:4174:4174' '127\.0\.0\.1:4175:4175'
+        '127\.0\.0\.1:8000:8000' '127\.0\.0\.1:8001:8001' '127\.0\.0\.1:8002:8002'
     )
-    for pattern in "${patterns[@]}"; do
-        grep -Eq "^[[:space:]]*#.*${pattern}" "$file" \
-            || fail "$label is missing the commented '${pattern}' mapping"
+    for pattern in "${active[@]}"; do
+        grep -Eq "^[[:space:]]*-[[:space:]]*\"${pattern}\"" "$file" \
+            || fail "$label is missing the active '${pattern}' mapping"
     done
-    if grep -Eq '^[[:space:]]*-[[:space:]]*"127\.0\.0\.1:(3000|5173|4321|4173|8000|5432):' "$file"; then
-        fail "$label publishes a dev-app or Postgres port by default; keep the template commented"
-    fi
-    printf '[compose-contract] %s has the complete commented dev-port and Postgres-port templates\n' "$label"
+    grep -Eq '^[[:space:]]*-[[:space:]]*"127\.0\.0\.1:\$\{HOLYGRAVITY_WEB_PORT:-8080\}:\$\{HOLYGRAVITY_WEB_PORT:-8080\}"' "$file" \
+        || fail "$label must publish the active HOLYGRAVITY_WEB_PORT mapping"
+    grep -Eq '^[[:space:]]*-[[:space:]]*"127\.0\.0\.1:\$\{HOLYGRAVITY_POSTGRES_PORT:-5432\}:5432"' "$file" \
+        || fail "$label must publish the active HOLYGRAVITY_POSTGRES_PORT mapping"
+    printf '[compose-contract] %s publishes the thirteen dev ports plus the web and Postgres mappings\n' "$label"
 }
 
 # ------------------------------------------------------------------------------
@@ -594,8 +605,12 @@ PY
 }
 
 # ------------------------------------------------------------------------------
-# 6. Real reachability: uncomment 8000 in a temp copy, serve from the container,
-#    and fetch a sentinel over the host's 127.0.0.1:8000.
+# 6. Real reachability: use the already-active 8000 mapping in a temp copy,
+#    serve from the container, and fetch a sentinel over the host's
+#    127.0.0.1:8000. The temporary copy comments out the other twelve dev
+#    mappings, the web port, and the Postgres host port so the preflight only
+#    needs the two ports this check uses; production Compose files keep every
+#    mapping active.
 # ------------------------------------------------------------------------------
 port_in_use() {
     python3 - "$1" <<'PY'
@@ -614,7 +629,7 @@ PY
 }
 
 check_reachability() {
-    local sentinel sentinel_body deadline running body pg_probe ports_rule docker_probe
+    local sentinel sentinel_body deadline running body pg_probe ports_rule docker_probe port
     sentinel="reachability-sentinel-$$.txt"
     sentinel_body="holygravity-reachability-ok-$$"
 
@@ -626,13 +641,28 @@ check_reachability() {
     fi
 
     cp "$FULL_FILE" "$REACH_FILE"
-    # Uncomment only the documented 8000 mapping; 3000/5173/4321/4173 stay
-    # commented so the contract check above is not weakened.
-    sed -E -i \
-        's|^([[:space:]]*)#[[:space:]]*(- "127\.0\.0\.1:8000:8000".*)$|\1\2|' \
-        "$REACH_FILE"
+    # The documented 8000 mapping is active by default; assert it before
+    # rewriting only its host side when a conflict-free port is requested.
     grep -Eq '^[[:space:]]*- "127\.0\.0\.1:8000:8000"' "$REACH_FILE" \
-        || fail "could not uncomment the 8000 mapping in the temporary Compose file"
+        || fail "the 8000 mapping must be active in docker-compose.full.yaml"
+    # The reachability preflight checks only the 8000 mapping and the terminal
+    # port. Comment out the other twelve dev mappings, the web port, and the
+    # Postgres host port in this temporary copy so an occupied host port
+    # elsewhere cannot block the check. The production Compose files keep every
+    # mapping active.
+    for port in 3000 5173 5174 5175 4321 4322 4323 4173 4174 4175 8001 8002; do
+        sed -E -i \
+            "s|^([[:space:]]*)- \"127\\.0\\.0\\.1:${port}:${port}\"|\\1# - \"127.0.0.1:${port}:${port}\"|" \
+            "$REACH_FILE"
+    done
+    # shellcheck disable=SC2016  # ${...} stays literal for Compose substitution
+    sed -E -i \
+        's|^([[:space:]]*)- "127\.0\.0\.1:\$\{HOLYGRAVITY_WEB_PORT:-8080\}:\$\{HOLYGRAVITY_WEB_PORT:-8080\}"|\1# - "127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}"|' \
+        "$REACH_FILE"
+    # shellcheck disable=SC2016  # ${...} stays literal for Compose substitution
+    sed -E -i \
+        '/^  postgres:/,/^networks:/ { s|^([[:space:]]*)ports:|\1# ports:|; s|^([[:space:]]*)- "127\.0\.0\.1:\$\{HOLYGRAVITY_POSTGRES_PORT:-5432\}:5432"|\1# - "127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432"| }' \
+        "$REACH_FILE"
     if [ "$REACH_DEV_PORT" != "8000" ]; then
         sed -E -i \
             "s|127\\.0\\.0\\.1:8000:8000|127.0.0.1:${REACH_DEV_PORT}:8000|" \
@@ -721,11 +751,11 @@ printf '[compose-contract] image=%s PUID=%s PGID=%s\n' "$IMAGE" "$PUID" "$PGID"
 
 validate_files
 check_parity_and_security
-check_dev_port_template "$QUICK_FILE" "docker-compose.yaml"
-check_dev_port_template "$FULL_FILE" "docker-compose.full.yaml"
+check_dev_ports "$QUICK_FILE" "docker-compose.yaml"
+check_dev_ports "$FULL_FILE" "docker-compose.full.yaml"
 check_full_annotations
 check_no_committed_secrets
 check_reachability
 
-printf '[compose-contract] PASS: config=quick+full parity=ports/mounts/env/restart/shm/network security=loopback+nocaps dev-port-template=complete reachability=host-127.0.0.1:%s\n' \
+printf '[compose-contract] PASS: config=quick+full parity=ports/mounts/env/restart/shm/network security=loopback+nocaps ports=terminal+thirteen-dev+web+postgres reachability=host-127.0.0.1:%s\n' \
     "$REACH_DEV_PORT"

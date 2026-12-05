@@ -2,9 +2,10 @@
 # ==============================================================================
 # HolyGravity — automatic setup (PowerShell)
 #
-# Locates (or shallow-clones) the repository, writes a .env with generated
-# secrets, creates the bind-mount roots, pulls the published image (falling
-# back to a local build), and starts the Compose stack.
+# Locates (or shallow-clones) the repository, writes a .env with the default
+# terminal password and a generated Postgres password, creates the bind-mount
+# roots, pulls the published image (falling back to a local build), and starts
+# the Compose stack.
 #
 # Usage:
 #   setup.ps1 [-Dir DIR] [-Ref REF] [-NoStart] [-Build] [-Full] [-Help]
@@ -70,17 +71,6 @@ usage: setup.ps1 [options]
                (env HOLYGRAVITY_SETUP_COMPOSE=full)
   -Help       Show this help
 '@
-    }
-
-    function New-Base64UrlSecret {
-        $bytes = New-Object byte[] 24
-        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-        try {
-            $rng.GetBytes($bytes)
-        } finally {
-            $rng.Dispose()
-        }
-        return [Convert]::ToBase64String($bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=')
     }
 
     function New-HexSecret {
@@ -337,12 +327,14 @@ usage: setup.ps1 [options]
         }
 
         if ($createdEnv) {
-            Set-EnvValue -Path '.env' -Key 'TTYD_PASSWORD' -Value (New-Base64UrlSecret)
+            # Keep the documented default terminal password instead of
+            # generating one. Users who expose the terminal should replace it.
+            Set-EnvValue -Path '.env' -Key 'TTYD_PASSWORD' -Value 'mdmt'
             Set-EnvValue -Path '.env' -Key 'POSTGRES_PASSWORD' -Value (New-HexSecret)
             Set-EnvValue -Path '.env' -Key 'PUID' -Value '1000'
             Set-EnvValue -Path '.env' -Key 'PGID' -Value '1000'
             Set-EnvValue -Path '.env' -Key 'HOLYGRAVITY_IMAGE' -Value $image
-            Write-Info 'Wrote .env with generated TTYD_PASSWORD and POSTGRES_PASSWORD'
+            Write-Info 'Wrote .env with the default TTYD_PASSWORD=mdmt and a generated POSTGRES_PASSWORD'
         } else {
             $existingPassword = Get-EnvValue -Path '.env' -Key 'TTYD_PASSWORD' -Default 'mdmt'
             if ([string]::IsNullOrEmpty($existingPassword) -or $existingPassword -eq 'mdmt') {

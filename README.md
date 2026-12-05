@@ -1,9 +1,10 @@
 # HolyGravity
 
 **Run it in one line.** The setup script clones the repository, writes a `.env`
-with generated terminal and PostgreSQL passwords, creates the bind-mount
-directories, pulls the published image (falling back to a local build), and
-starts the stack. It prints the terminal URL and password when it finishes.
+with the default terminal password (`mdmt`) and a generated PostgreSQL password,
+creates the bind-mount directories, pulls the published image (falling back to a
+local build), and starts the stack. It prints the terminal URL and password when
+it finishes.
 
 Linux and macOS:
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,13 @@ import { test } from 'node:test';
 const script = fileURLToPath(
     new URL('../scripts/compute-image-tags.mjs', import.meta.url),
 );
+const versionFilePath = fileURLToPath(
+    new URL('../VERSION', import.meta.url),
+);
+const dockerfilePath = fileURLToPath(
+    new URL('../Dockerfile', import.meta.url),
+);
+const CURRENT_VERSION = readFileSync(versionFilePath, 'utf8').trim();
 const FULL_SHA = '0123456789abcdef0123456789abcdef01234567';
 const SHORT_SHA = FULL_SHA.slice(0, 12);
 
@@ -25,6 +32,7 @@ function run(args = [], env = {}) {
         'INPUT_VERSION',
         'INPUT_PUBLISH_LATEST',
         'VERSION',
+        'VERSION_FILE',
         'PUBLISH_LATEST',
         'SHA',
         'GITHUB_OUTPUT',
@@ -62,7 +70,15 @@ function tagsFrom(stdout) {
     return outputs(stdout).tags.split(',');
 }
 
-test('push to main adds latest after the sha tag', () => {
+test('VERSION file holds a valid X.Y.Z version matching Dockerfile default', () => {
+    assert.match(CURRENT_VERSION, /^\d+\.\d+\.\d+$/);
+    const dockerfile = readFileSync(dockerfilePath, 'utf8');
+    const match = dockerfile.match(/^ARG HOLYGRAVITY_VERSION=(.+)$/m);
+    assert.ok(match, 'Dockerfile must declare ARG HOLYGRAVITY_VERSION');
+    assert.equal(match[1].trim(), CURRENT_VERSION);
+});
+
+test('push to main reads VERSION file and adds version tags plus latest', () => {
     const result = run([], {
         EVENT_NAME: 'push',
         REF_TYPE: 'branch',
@@ -70,10 +86,40 @@ test('push to main adds latest after the sha tag', () => {
         SHA: FULL_SHA,
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(tagsFrom(result.stdout), [`sha-${SHORT_SHA}`, 'latest']);
+    assert.deepEqual(tagsFrom(result.stdout), [
+        `sha-${SHORT_SHA}`,
+        CURRENT_VERSION,
+        `v${CURRENT_VERSION}`,
+        'latest',
+    ]);
     const out = outputs(result.stdout);
-    assert.equal(out.version, '');
+    assert.equal(out.version, CURRENT_VERSION);
     assert.equal(out.primary_tag, `sha-${SHORT_SHA}`);
+});
+
+test('push to main respects a custom VERSION_FILE path', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'holygravity-ver-'));
+    const customVersionFile = join(dir, 'VERSION');
+    writeFileSync(customVersionFile, '2.3.4\n', 'utf8');
+    try {
+        const result = run([], {
+            EVENT_NAME: 'push',
+            REF_TYPE: 'branch',
+            REF_NAME: 'main',
+            VERSION_FILE: customVersionFile,
+            SHA: FULL_SHA,
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(tagsFrom(result.stdout), [
+            `sha-${SHORT_SHA}`,
+            '2.3.4',
+            'v2.3.4',
+            'latest',
+        ]);
+        assert.equal(outputs(result.stdout).version, '2.3.4');
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 test('push to a non-main branch publishes only the sha tag', () => {
@@ -157,14 +203,19 @@ test('an empty pushed tag name exits non-zero', () => {
     assert.match(result.stderr, /invalid tag version ''/);
 });
 
-test('workflow_dispatch defaults to latest promotion', () => {
+test('workflow_dispatch without version reads VERSION file and promotes latest', () => {
     const result = run([], {
         EVENT_NAME: 'workflow_dispatch',
         SHA: FULL_SHA,
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(tagsFrom(result.stdout), [`sha-${SHORT_SHA}`, 'latest']);
-    assert.equal(outputs(result.stdout).version, '');
+    assert.deepEqual(tagsFrom(result.stdout), [
+        `sha-${SHORT_SHA}`,
+        CURRENT_VERSION,
+        `v${CURRENT_VERSION}`,
+        'latest',
+    ]);
+    assert.equal(outputs(result.stdout).version, CURRENT_VERSION);
 });
 
 test('workflow_dispatch with a version adds the plain and v tags plus latest', () => {
@@ -215,7 +266,7 @@ test('workflow_dispatch with publish_latest=false skips latest', () => {
     ]);
 });
 
-test('workflow_dispatch with no version and publish_latest=false emits only sha', () => {
+test('workflow_dispatch with no version and publish_latest=false reads VERSION file without latest', () => {
     const result = run([
         '--event',
         'workflow_dispatch',
@@ -225,7 +276,35 @@ test('workflow_dispatch with no version and publish_latest=false emits only sha'
         FULL_SHA,
     ]);
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(tagsFrom(result.stdout), [`sha-${SHORT_SHA}`]);
+    assert.deepEqual(tagsFrom(result.stdout), [
+        `sha-${SHORT_SHA}`,
+        CURRENT_VERSION,
+        `v${CURRENT_VERSION}`,
+    ]);
+    assert.equal(outputs(result.stdout).version, CURRENT_VERSION);
+});
+
+test('missing, empty, or malformed VERSION file exits non-zero', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'holygravity-ver-bad-'));
+    try {
+        const missing = run(['--event', 'push', '--ref-type', 'branch', '--ref-name', 'main', '--version-file', join(dir, 'MISSING'), '--sha', FULL_SHA]);
+        assert.notEqual(missing.status, 0);
+        assert.match(missing.stderr, /cannot read VERSION file/);
+
+        const emptyFile = join(dir, 'EMPTY');
+        writeFileSync(emptyFile, '   \n', 'utf8');
+        const empty = run(['--event', 'push', '--ref-type', 'branch', '--ref-name', 'main', '--version-file', emptyFile, '--sha', FULL_SHA]);
+        assert.notEqual(empty.status, 0);
+        assert.match(empty.stderr, /empty VERSION file/);
+
+        const badFile = join(dir, 'BAD');
+        writeFileSync(badFile, 'not-a-version\n', 'utf8');
+        const bad = run(['--event', 'push', '--ref-type', 'branch', '--ref-name', 'main', '--version-file', badFile, '--sha', FULL_SHA]);
+        assert.notEqual(bad.status, 0);
+        assert.match(bad.stderr, /invalid VERSION file/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 test('an invalid workflow_dispatch version exits non-zero', () => {

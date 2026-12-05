@@ -12,6 +12,9 @@
 #   - reconnecting to /agy resumes the same tmux session
 #   - fresh agy shows the headless Google OAuth login screen
 #   - tmux truecolor/mouse/scrollback settings are in effect
+#   - bundled Antigravity CLI skills (utarn/engineer-skills + obra/superpowers)
+#     are staged in /usr/local/share/holygravity/skills and seeded into
+#     /home/dev/.gemini/config/skills with PUID:PGID ownership
 #   - the agent token path and a workspace sentinel survive `compose down`/`up`
 #     and `--force-recreate` with the same content and 0600 mode
 #   - docs/antigravity-auth.md exists in the repo
@@ -296,6 +299,38 @@ printf '%s\n' "$server_options" | grep -qx 'default-terminal tmux-256color' \
 printf '%s\n' "$server_options" | grep -Fq 'terminal-overrides[0] *256col*:Tc' \
     || fail "tmux truecolor terminal-overrides are missing"
 printf '[agy-session] tmux config: history-limit=50000 mouse=on default-terminal=tmux-256color truecolor=on\n'
+
+# ---------- Bundled Antigravity CLI skills ----------
+# shellcheck disable=SC2016  # $HOME and loop vars expand inside the container subshell
+skills_summary="$(exec_dev bash -ec '
+    stage="/usr/local/share/holygravity/skills"
+    dest="$HOME/.gemini/config/skills"
+    test -d "$stage"
+    test -d "$dest"
+    staged_count=0
+    for f in "$stage"/*/SKILL.md; do
+        test -r "$f"
+        staged_count=$((staged_count + 1))
+    done
+    seeded_count=0
+    for f in "$dest"/*/SKILL.md; do
+        test -r "$f"
+        seeded_count=$((seeded_count + 1))
+    done
+    test "$staged_count" -ge 68
+    test "$seeded_count" -eq "$staged_count"
+    for skill in ask-utarn codebase-design code-review find-mismatch tdd work-on-issues \
+                 brainstorming executing-plans subagent-driven-development \
+                 systematic-debugging test-driven-development using-superpowers \
+                 verification-before-completion; do
+        test -r "$dest/$skill/SKILL.md"
+    done
+    test -r "$dest/using-superpowers/references/antigravity-tools.md"
+    test -x "$dest/executing-plans/scripts/task-start"
+    test -x "$dest/subagent-driven-development/scripts/sdd-workspace"
+    printf "staged=%s seeded=%s\n" "$staged_count" "$seeded_count"
+' | tr -d '\r')" || fail "Antigravity CLI skills were not seeded properly into ~/.gemini/config/skills"
+printf '[agy-session] skills %s\n' "$skills_summary"
 
 # ---------- Reconnect resumes the same session ----------
 if ! reconnect_out="$(run_playwright)"; then

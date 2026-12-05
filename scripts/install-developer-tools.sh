@@ -31,7 +31,20 @@ set -Eeuo pipefail
 : "${NPM_VERSION:?NPM_VERSION is required}"
 : "${PLAYWRIGHT_VERSION:?PLAYWRIGHT_VERSION is required}"
 
+DOWNLOAD_SCRIPT="${HOLYGRAVITY_DOWNLOAD_SCRIPT:-/usr/local/bin/download.sh}"
+if [ ! -x "$DOWNLOAD_SCRIPT" ]; then
+  DOWNLOAD_SCRIPT="$(command -v download.sh || true)"
+fi
+[ -n "$DOWNLOAD_SCRIPT" ] && [ -x "$DOWNLOAD_SCRIPT" ] || {
+  echo "[developer-tools] ERROR: download.sh not found; set HOLYGRAVITY_DOWNLOAD_SCRIPT" >&2
+  exit 1
+}
+
 export DEBIAN_FRONTEND=noninteractive
+# Persistent package caches (BuildKit cache mounts in the Dockerfile) so a
+# rebuilt layer reuses npm metadata/wheels instead of re-downloading them.
+export npm_config_cache="${HOLYGRAVITY_NPM_CACHE:-${npm_config_cache:-/tmp/npm-cache}}"
+export PIP_CACHE_DIR="${HOLYGRAVITY_PIP_CACHE:-${PIP_CACHE_DIR:-/tmp/pip-cache}}"
 
 case "$TARGETARCH" in
   amd64) DEB_ARCH=amd64 ;;
@@ -40,17 +53,6 @@ case "$TARGETARCH" in
     exit 1
     ;;
 esac
-
-fetch_verify_sha256() {
-  # $1 = URL, $2 = expected SHA-256, $3 = output path
-  local url="$1"
-  local expected="$2"
-  local out="$3"
-  curl --disable --retry 8 --retry-all-errors --retry-max-time 1800 \
-    --remove-on-error --connect-timeout 15 --max-time 1800 -fsSL -o "$out" "$url"
-  # Fail closed on a mismatch.
-  printf '%s  %s\n' "$expected" "$out" | sha256sum -c -
-}
 
 # ------------------------------------------------------------------------------
 # System packages: search/filter/terminal helpers, Linux monitoring utilities,
@@ -66,12 +68,34 @@ apt_packages=(
 )
 
 echo "[developer-tools] installing apt packages"
+# Keep downloaded .debs in the BuildKit cache mount instead of letting the
+# Debian image's docker-clean hook delete them after every apt run.
+rm -f /etc/apt/apt.conf.d/docker-clean
 apt-get update
-apt-get install -y --no-install-recommends "${apt_packages[@]}"
+apt-get install -y --no-install-recommends -o APT::Keep-Downloaded-Packages=true \
+  "${apt_packages[@]}"
 
 # Debian names the binaries fdfind and batcat; expose the canonical names.
 ln -sfn /usr/bin/fdfind /usr/local/bin/fd
 ln -sfn /usr/bin/batcat /usr/local/bin/bat
+
+FZF_ASSET="fzf-${FZF_VERSION}-linux_${DEB_ARCH}.tar.gz"
+GITHUB_CLI_PACKAGE="gh_${GITHUB_CLI_VERSION}_linux_${DEB_ARCH}.deb"
+GLAB_ASSET="glab_${GLAB_VERSION}_linux_${DEB_ARCH}.tar.gz"
+
+# Fetch the pinned CLI archives concurrently; installs below then run serially.
+echo "[developer-tools] fetching pinned CLI archives in parallel"
+{
+  printf '%s %s %s\n' \
+    "https://github.com/junegunn/fzf/releases/download/v${FZF_VERSION}/${FZF_ASSET}" \
+    "$FZF_ARCHIVE_SHA256" "/tmp/${FZF_ASSET}"
+  printf '%s %s %s\n' \
+    "https://github.com/cli/cli/releases/download/v${GITHUB_CLI_VERSION}/${GITHUB_CLI_PACKAGE}" \
+    "$GITHUB_CLI_PACKAGE_SHA256" "/tmp/${GITHUB_CLI_PACKAGE}"
+  printf '%s %s %s\n' \
+    "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/${GLAB_ASSET}" \
+    "$GLAB_SHA256" "/tmp/${GLAB_ASSET}"
+} | "$DOWNLOAD_SCRIPT" --parallel
 
 # ------------------------------------------------------------------------------
 # Chromium: pinned Debian bookworm-security .debs, SHA-256 verified before any
@@ -103,11 +127,6 @@ rm -rf /tmp/chromium-debs
 # upstream release checksums file.
 # ------------------------------------------------------------------------------
 echo "[developer-tools] installing fzf ${FZF_VERSION}"
-FZF_ASSET="fzf-${FZF_VERSION}-linux_${DEB_ARCH}.tar.gz"
-fetch_verify_sha256 \
-  "https://github.com/junegunn/fzf/releases/download/v${FZF_VERSION}/${FZF_ASSET}" \
-  "$FZF_ARCHIVE_SHA256" \
-  "/tmp/${FZF_ASSET}"
 curl --disable --retry 8 --retry-all-errors --retry-max-time 300 \
   --remove-on-error --connect-timeout 15 --max-time 300 -fsSL \
   -o /tmp/fzf-checksums.txt \
@@ -122,11 +141,6 @@ rm -f "/tmp/${FZF_ASSET}" /tmp/fzf-checksums.txt
 # GitHub CLI: pinned upstream .deb, SHA-256 verified.
 # ------------------------------------------------------------------------------
 echo "[developer-tools] installing GitHub CLI ${GITHUB_CLI_VERSION}"
-GITHUB_CLI_PACKAGE="gh_${GITHUB_CLI_VERSION}_linux_${DEB_ARCH}.deb"
-fetch_verify_sha256 \
-  "https://github.com/cli/cli/releases/download/v${GITHUB_CLI_VERSION}/${GITHUB_CLI_PACKAGE}" \
-  "$GITHUB_CLI_PACKAGE_SHA256" \
-  "/tmp/${GITHUB_CLI_PACKAGE}"
 apt-get install -y --no-install-recommends "/tmp/${GITHUB_CLI_PACKAGE}"
 test "$(dpkg-query -W -f='${Version}' gh)" = "$GITHUB_CLI_VERSION"
 rm -f "/tmp/${GITHUB_CLI_PACKAGE}"
@@ -135,11 +149,6 @@ rm -f "/tmp/${GITHUB_CLI_PACKAGE}"
 # GitLab CLI: pinned upstream tarball, SHA-256 verified.
 # ------------------------------------------------------------------------------
 echo "[developer-tools] installing GitLab CLI ${GLAB_VERSION}"
-GLAB_ASSET="glab_${GLAB_VERSION}_linux_${DEB_ARCH}.tar.gz"
-fetch_verify_sha256 \
-  "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/${GLAB_ASSET}" \
-  "$GLAB_SHA256" \
-  "/tmp/${GLAB_ASSET}"
 rm -rf /tmp/glab-extract
 mkdir -p /tmp/glab-extract
 tar -C /tmp/glab-extract -xzf "/tmp/${GLAB_ASSET}" bin/glab
@@ -168,7 +177,6 @@ runuser -u dev -- /usr/bin/chromium --version
 # the image uses the checksum-verified system Chromium.
 # ------------------------------------------------------------------------------
 echo "[developer-tools] installing npm ${NPM_VERSION} and global packages"
-export npm_config_cache=/tmp/npm-cache
 
 npm install -g --no-audit --no-fund "npm@${NPM_VERSION}"
 test "$(npm --version)" = "$NPM_VERSION"
@@ -197,14 +205,12 @@ npm install -g --no-audit --no-fund "@brightdata/cli@${BRIGHTDATA_CLI_VERSION}"
 bdata --version
 brightdata --version
 
-rm -rf /tmp/npm-cache
-
 # ------------------------------------------------------------------------------
 # Python library set (slim only): no PDF/office/canvas packages, no openpyxl or
 # python-docx, so the excluded-module assertions downstream stay meaningful.
 # ------------------------------------------------------------------------------
 echo "[developer-tools] installing Python packages"
-pip install --no-cache-dir --break-system-packages \
+pip install --break-system-packages \
   requests==2.34.2 httpx==0.28.1 beautifulsoup4==4.15.0 lxml==6.1.3 \
   Pillow==12.3.0 \
   pandas==3.1.1 numpy==2.5.4 \

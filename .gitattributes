@@ -4,6 +4,7 @@
 
 # Repository-managed text that must stay LF across Windows checkouts.
 Dockerfile text eol=lf
+VERSION text eol=lf
 *.sh text eol=lf
 *.py text eol=lf
 *.md text eol=lf

@@ -12,12 +12,14 @@
 //
 // Rules:
 //   - Every event publishes sha-<12-char short HEAD>.
-//   - A push to the main branch adds latest.
+//   - A push to the main branch reads the VERSION file (X.Y.Z) and adds X.Y.Z,
+//     vX.Y.Z, and latest.
 //   - A push of tag vX.Y.Z adds X.Y.Z, vX.Y.Z, and latest.
 //   - workflow_dispatch accepts an optional version (X.Y.Z, optional leading
-//     v) and adds X.Y.Z and vX.Y.Z; publish_latest (default true) adds latest.
-//     With no version and publish_latest=false only the sha tag is produced.
-//   - An invalid version or SHA fails with a non-zero exit and a clear message.
+//     v); when omitted, it reads the VERSION file. It adds X.Y.Z and vX.Y.Z;
+//     publish_latest (default true) also adds latest.
+//   - An invalid/missing VERSION file, invalid version, or invalid SHA fails
+//     with a non-zero exit and a clear message.
 //
 // Usage:
 //   node scripts/compute-image-tags.mjs                    # env-driven (Actions)
@@ -26,17 +28,20 @@
 //     --version v1.2.3 --publish-latest false --sha "$(git rev-parse HEAD)"
 //
 // Environment:
-//   EVENT_NAME, REF_TYPE, REF_NAME, INPUT_VERSION, INPUT_PUBLISH_LATEST, SHA
+//   EVENT_NAME, REF_TYPE, REF_NAME, INPUT_VERSION, INPUT_PUBLISH_LATEST, SHA,
+//   VERSION_FILE
 //   GITHUB_OUTPUT   when set, the same outputs are appended to that file
 // ==============================================================================
 
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const TAG_REF_RE = /^v\d+\.\d+\.\d+$/;
 const SHA_RE = /^[0-9a-f]{7,40}$/i;
 const SHORT_SHA_LENGTH = 12;
+const DEFAULT_VERSION_FILE = fileURLToPath(new URL('../VERSION', import.meta.url));
 
 const USAGE = [
     'Usage: node scripts/compute-image-tags.mjs [options]',
@@ -46,7 +51,8 @@ const USAGE = [
     '  --ref-type <branch|tag>',
     '  --ref-name <name>',
     '  --sha <commit sha>            (default: git rev-parse --short=12 HEAD)',
-    '  --version <X.Y.Z>             workflow_dispatch version (optional leading v)',
+    '  --version <X.Y.Z>             workflow_dispatch version override (optional leading v)',
+    '  --version-file <path>         path to VERSION file (default: repo root VERSION)',
     '  --publish-latest <true|false> workflow_dispatch latest promotion',
     '  --format <outputs|json>       default: outputs',
     '  -h, --help',
@@ -58,6 +64,7 @@ const VALUE_FLAGS = new Set([
     '--ref-name',
     '--sha',
     '--version',
+    '--version-file',
     '--publish-latest',
     '--format',
 ]);
@@ -102,6 +109,11 @@ function readContext(args) {
             args.version,
             process.env.INPUT_VERSION,
             process.env.VERSION,
+        ),
+        versionFile: pick(
+            args['version-file'],
+            process.env.VERSION_FILE,
+            DEFAULT_VERSION_FILE,
         ),
         latestInput: pick(
             args['publish-latest'],
@@ -163,11 +175,25 @@ function parseBoolean(raw, fallback) {
     fail(`invalid publish_latest value '${raw}': expected true or false`);
 }
 
+function readVersionFile(versionFilePath) {
+    let raw;
+    try {
+        raw = readFileSync(versionFilePath, 'utf8');
+    } catch (error) {
+        fail(`cannot read VERSION file '${versionFilePath}': ${error.message}`);
+    }
+    const version = normalizeVersion(raw, `VERSION file '${versionFilePath}'`);
+    if (version === '') {
+        fail(`empty VERSION file '${versionFilePath}': expected X.Y.Z`);
+    }
+    return version;
+}
+
 function stripRefPrefix(refName, prefix) {
     return refName.startsWith(prefix) ? refName.slice(prefix.length) : refName;
 }
 
-function pushPlan(refType, refName) {
+function pushPlan(refType, refName, versionFile) {
     const tagRef = stripRefPrefix(refName, 'refs/tags/');
     const branch = stripRefPrefix(refName, 'refs/heads/');
     const kind =
@@ -181,20 +207,27 @@ function pushPlan(refType, refName) {
         return { version, extraTags: [version, `v${version}`, 'latest'] };
     }
     if (kind === 'branch') {
+        if (branch === 'main') {
+            const version = readVersionFile(versionFile);
+            return {
+                version,
+                extraTags: [version, `v${version}`, 'latest'],
+            };
+        }
         return {
             version: '',
-            extraTags: branch === 'main' ? ['latest'] : [],
+            extraTags: [],
         };
     }
     fail(`unsupported ref_type '${kind}': expected branch or tag`);
 }
 
-function dispatchPlan(versionInput, latestInput) {
-    const version = normalizeVersion(versionInput, 'version');
-    const extraTags = [];
-    if (version !== '') {
-        extraTags.push(version, `v${version}`);
-    }
+function dispatchPlan(versionInput, latestInput, versionFile) {
+    const version =
+        String(versionInput ?? '').trim() !== ''
+            ? normalizeVersion(versionInput, 'version')
+            : readVersionFile(versionFile);
+    const extraTags = [version, `v${version}`];
     if (parseBoolean(latestInput, true)) {
         extraTags.push('latest');
     }
@@ -203,10 +236,14 @@ function dispatchPlan(versionInput, latestInput) {
 
 function planFor(context) {
     if (context.event === 'push') {
-        return pushPlan(context.refType, context.refName);
+        return pushPlan(context.refType, context.refName, context.versionFile);
     }
     if (context.event === 'workflow_dispatch') {
-        return dispatchPlan(context.versionInput, context.latestInput);
+        return dispatchPlan(
+            context.versionInput,
+            context.latestInput,
+            context.versionFile,
+        );
     }
     fail(`unsupported event '${context.event}': expected push or workflow_dispatch`);
 }

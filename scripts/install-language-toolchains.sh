@@ -29,8 +29,21 @@ set -Eeuo pipefail
 : "${TYPESCRIPT_VERSION:?TYPESCRIPT_VERSION is required}"
 : "${TSX_VERSION:?TSX_VERSION is required}"
 
+DOWNLOAD_SCRIPT="${HOLYGRAVITY_DOWNLOAD_SCRIPT:-/usr/local/bin/download.sh}"
+if [ ! -x "$DOWNLOAD_SCRIPT" ]; then
+  DOWNLOAD_SCRIPT="$(command -v download.sh || true)"
+fi
+[ -n "$DOWNLOAD_SCRIPT" ] && [ -x "$DOWNLOAD_SCRIPT" ] || {
+  echo "[toolchains] ERROR: download.sh not found; set HOLYGRAVITY_DOWNLOAD_SCRIPT" >&2
+  exit 1
+}
+
 export DEBIAN_FRONTEND=noninteractive
 export PATH="/usr/local/go/bin:/usr/local/cargo/bin:/opt/flutter/bin:${PATH}"
+# Persistent package caches (BuildKit cache mounts in the Dockerfile) so a
+# rebuilt layer reuses npm metadata/wheels instead of re-downloading them.
+export npm_config_cache="${HOLYGRAVITY_NPM_CACHE:-${npm_config_cache:-/tmp/npm-cache}}"
+export PIP_CACHE_DIR="${HOLYGRAVITY_PIP_CACHE:-${PIP_CACHE_DIR:-/tmp/pip-cache}}"
 
 # Flutter/Dart is officially published for linux/amd64 only.
 case "$TARGETARCH" in
@@ -64,7 +77,7 @@ fi
 # Flutter/GTK. Monitoring tools are intentionally out of scope for this issue.
 APT_PACKAGES="
   build-essential clang lld llvm cmake ninja-build gdb pkg-config autoconf automake libtool
-  libssl-dev zlib1g-dev libffi-dev libsqlite3-dev libicu-dev liblzma-dev libbz2-dev
+  libssl-dev zlib1g-dev libffi-dev libsqlite3-dev libpq-dev libicu-dev liblzma-dev libbz2-dev
   libreadline-dev libncurses-dev libyaml-dev libxml2-dev libxslt1-dev libunwind8
   libgtk-3-dev libglu1-mesa-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev
   libx11-dev libxext-dev libxrender-dev libxi-dev libxtst-dev libxcursor-dev
@@ -74,56 +87,60 @@ APT_PACKAGES="
 "
 
 echo "[toolchains] installing apt packages"
+# Keep downloaded .debs in the BuildKit cache mount instead of letting the
+# Debian image's docker-clean hook delete them after every apt run.
+rm -f /etc/apt/apt.conf.d/docker-clean
 apt-get update
 # shellcheck disable=SC2086
-apt-get install -y --no-install-recommends $APT_PACKAGES
+apt-get install -y --no-install-recommends -o APT::Keep-Downloaded-Packages=true $APT_PACKAGES
 rm -rf /var/lib/apt/lists/*
 
-fetch_verify_sha256() {
-  # $1 = URL, $2 = expected SHA-256, $3 = output path
-  local url="$1"
-  local expected="$2"
-  local out="$3"
-  curl --disable --retry 8 --retry-all-errors --retry-max-time 1800 \
-    --remove-on-error --connect-timeout 15 --max-time 1800 -fsSL -o "$out" "$url"
-  # Fail closed on a mismatch.
-  printf '%s  %s\n' "$expected" "$out" | sha256sum -c -
-}
+GO_ARCHIVE=/tmp/go.tar.gz
+RUST_ARCHIVE=/tmp/rust.tar.xz
+DOTNET_INSTALLER=/tmp/dotnet-install.sh
+FLUTTER_ARCHIVE=/tmp/flutter.tar.xz
+
+# Fetch every pinned archive concurrently; installs below then run serially.
+echo "[toolchains] fetching pinned archives in parallel"
+{
+  printf '%s %s %s\n' \
+    "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" \
+    "$GO_SHA256" "$GO_ARCHIVE"
+  printf '%s %s %s\n' \
+    "https://static.rust-lang.org/dist/rust-${RUST_VERSION}-${RUST_TRIPLE}.tar.xz" \
+    "$RUST_SHA256" "$RUST_ARCHIVE"
+  printf '%s %s %s\n' \
+    "https://dot.net/v1/dotnet-install.sh" \
+    "$DOTNET_INSTALL_SHA256" "$DOTNET_INSTALLER"
+  if [ "$FLUTTER_SUPPORTED" = "1" ]; then
+    printf '%s %s %s\n' \
+      "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" \
+      "$FLUTTER_SHA256" "$FLUTTER_ARCHIVE"
+  fi
+} | "$DOWNLOAD_SCRIPT" --parallel
 
 echo "[toolchains] installing Go ${GO_VERSION} (${GO_ARCH})"
-fetch_verify_sha256 \
-  "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" \
-  "$GO_SHA256" \
-  /tmp/go.tar.gz
 rm -rf /usr/local/go
-tar -C /usr/local -xzf /tmp/go.tar.gz
-rm -f /tmp/go.tar.gz
+tar -C /usr/local -xzf "$GO_ARCHIVE"
+rm -f "$GO_ARCHIVE"
 /usr/local/go/bin/go version
 
 echo "[toolchains] installing Rust ${RUST_VERSION} (${RUST_TRIPLE})"
-fetch_verify_sha256 \
-  "https://static.rust-lang.org/dist/rust-${RUST_VERSION}-${RUST_TRIPLE}.tar.xz" \
-  "$RUST_SHA256" \
-  /tmp/rust.tar.xz
 rm -rf /tmp/rust-install
 mkdir -p /tmp/rust-install
-tar -C /tmp/rust-install -xJf /tmp/rust.tar.xz
+tar -C /tmp/rust-install -xJf "$RUST_ARCHIVE"
 (
   cd "/tmp/rust-install/rust-${RUST_VERSION}-${RUST_TRIPLE}"
   ./install.sh --prefix=/usr/local --without=rust-docs
 )
-rm -rf /tmp/rust-install /tmp/rust.tar.xz
+rm -rf /tmp/rust-install "$RUST_ARCHIVE"
 mkdir -p /usr/local/cargo/bin
 chown -R dev:dev /usr/local/cargo
 rustc --version
 cargo --version
 
 echo "[toolchains] installing .NET SDK ${DOTNET_SDK_VERSION}"
-fetch_verify_sha256 \
-  "https://dot.net/v1/dotnet-install.sh" \
-  "$DOTNET_INSTALL_SHA256" \
-  /tmp/dotnet-install.sh
-bash /tmp/dotnet-install.sh \
+bash "$DOTNET_INSTALLER" \
   --version "$DOTNET_SDK_VERSION" \
   --install-dir /usr/share/dotnet \
   --no-path
@@ -131,17 +148,13 @@ ln -sfn /usr/share/dotnet/dotnet /usr/local/bin/dotnet
 DOTNET_ROOT=/usr/share/dotnet DOTNET_CLI_HOME=/tmp/dotnet-cli-home \
   DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 \
   /usr/local/bin/dotnet --version
-rm -rf /tmp/dotnet-install.sh /tmp/dotnet-cli-home
+rm -rf "$DOTNET_INSTALLER" /tmp/dotnet-cli-home
 
 if [ "$FLUTTER_SUPPORTED" = "1" ]; then
   echo "[toolchains] installing Flutter ${FLUTTER_VERSION} (linux x64)"
-  fetch_verify_sha256 \
-    "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" \
-    "$FLUTTER_SHA256" \
-    /tmp/flutter.tar.xz
   rm -rf /opt/flutter
-  tar -C /opt -xJf /tmp/flutter.tar.xz
-  rm -f /tmp/flutter.tar.xz
+  tar -C /opt -xJf "$FLUTTER_ARCHIVE"
+  rm -f "$FLUTTER_ARCHIVE"
   chown -R dev:dev /opt/flutter
   # Suppress analytics and version checks; the SDK is pinned in the image.
   runuser -u dev -- env \
@@ -159,13 +172,12 @@ else
 fi
 
 echo "[toolchains] installing uv ${UV_VERSION}"
-python3 -m pip install --no-cache-dir --break-system-packages "uv==${UV_VERSION}"
+python3 -m pip install --break-system-packages "uv==${UV_VERSION}"
 uv --version
 
 echo "[toolchains] installing TypeScript ${TYPESCRIPT_VERSION} and tsx ${TSX_VERSION}"
-npm_config_cache=/tmp/npm-cache npm install -g --no-audit --no-fund \
+npm install -g --no-audit --no-fund \
   "typescript@${TYPESCRIPT_VERSION}" "tsx@${TSX_VERSION}"
-rm -rf /tmp/npm-cache
 tsc --version
 tsx --version
 
@@ -246,6 +258,19 @@ assert_contains "g++ --version" "g++" "$(g++ --version | head -n 1)"
 assert_contains "tsc --version" "Version ${TYPESCRIPT_VERSION}" "$(tsc --version)"
 assert_contains "tsx --version" "${TSX_VERSION}" "$(tsx --version)"
 assert_contains "uv --version" "uv ${UV_VERSION}" "$(uv --version)"
+
+echo "[toolchains] verifying PostgreSQL libpq development headers"
+pkg-config --exists libpq
+libpq_version="$(pkg-config --modversion libpq)"
+printf '[toolchains] libpq (pkg-config): %s\n' "$libpq_version"
+test -n "$libpq_version" || {
+  echo "[toolchains] ERROR: pkg-config --modversion libpq returned nothing" >&2
+  exit 1
+}
+test -f /usr/include/postgresql/libpq-fe.h || {
+  echo "[toolchains] ERROR: /usr/include/postgresql/libpq-fe.h is missing" >&2
+  exit 1
+}
 
 echo "[toolchains] verifying Python ${PYTHON_VERSION} development headers"
 python3-config --includes >/dev/null

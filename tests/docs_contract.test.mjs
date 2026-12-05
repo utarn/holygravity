@@ -116,7 +116,7 @@ test('every compose volume (host substitution and target) is documented in both 
     ['docker-compose.full.yaml', fullCompose],
   ]) {
     const volumes = composeVolumes(compose);
-    assert.equal(volumes.length, 3, `${label} should declare three bind mounts`);
+    assert.equal(volumes.length, 6, `${label} should declare six bind mounts`);
     for (const { host, target } of volumes) {
       assert.ok(docs.includes(host), `${label}: host ${host} is undocumented`);
       assert.ok(docs.includes(target), `${label}: target ${target} is undocumented`);

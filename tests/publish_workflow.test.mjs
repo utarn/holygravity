@@ -61,7 +61,8 @@ test('the workflow verifies the native x86_64 host', () => {
     assert.doesNotMatch(workflow, /binfmt/i);
 });
 
-test('tags come from the compute script', () => {
+test('tags come from the compute script using the VERSION file', () => {
+    assert.match(workflow, /VERSION_FILE: VERSION/);
     assert.match(workflow, /node scripts\/compute-image-tags\.mjs/);
     assert.match(workflow, /steps\.tags\.outputs\.tags/);
     assert.match(workflow, /steps\.tags\.outputs\.primary_tag/);
@@ -103,8 +104,9 @@ test('release evidence is uploaded as an artifact even when the gate fails', () 
     assert.match(workflow, /actions\/upload-artifact@[0-9a-f]{40}/);
 });
 
-test('the build is linux/amd64 only with no emulation', () => {
-    assert.match(workflow, /docker buildx build --platform linux\/amd64 --load -t "\$LOCAL_IMAGE" \./);
+test('the build is linux/amd64 only with no emulation and passes HOLYGRAVITY_VERSION', () => {
+    assert.match(workflow, /docker buildx build --platform linux\/amd64 --load -t "\$LOCAL_IMAGE"/);
+    assert.match(workflow, /--build-arg "HOLYGRAVITY_VERSION=\$\{build_version\}"/);
     assert.doesNotMatch(workflow, /arm64/i);
     assert.doesNotMatch(workflow, /platforms:/);
     assert.doesNotMatch(workflow, /--platform linux\/amd64,linux\/amd64/);
@@ -128,4 +130,9 @@ test('every computed tag is tagged and pushed and failures are fatal', () => {
     assert.match(workflow, /set -euo pipefail/);
     assert.match(workflow, /docker inspect --format '\{\{index \.RepoDigests 0\}\}'/);
     assert.match(workflow, /GITHUB_STEP_SUMMARY/);
+});
+
+test('the buildx builder persists its state across self-hosted runner jobs', () => {
+    assert.match(workflow, /^ {10}name: holygravity-linux$/m);
+    assert.match(workflow, /^ {10}keep-state: true$/m);
 });

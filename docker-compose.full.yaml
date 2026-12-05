@@ -2,16 +2,20 @@
 # HolyGravity — Full Configuration
 #
 # Usage (run from the repository root):
-#   cp .env.example .env          # then set TTYD_PASSWORD
+#   cp .env.example .env          # then set TTYD_PASSWORD (and POSTGRES_PASSWORD)
 #   docker compose -f docker-compose.full.yaml up -d --build
 #
 # Open http://127.0.0.1:7681 and log in with TTYD_PASSWORD (empty username).
+# Inside the container, PostgreSQL 19 is reachable at `postgres:5432` via
+# `DATABASE_URL` and standard `PG*` environment variables (`psql` connects with
+# no extra flags).
 #
 # This file documents every option inline. docker-compose.yaml is the same
-# stack with only the essentials; the two must agree on the published terminal
-# port, the three bind mounts, the active environment, the restart policy,
-# shm_size, and network mode. tests/compose_contract_smoke.sh enforces that
-# parity, so change both files together.
+# stack with only the essentials; the two must agree on both services
+# (holygravity and postgres), the published terminal port, the six bind mounts,
+# the Postgres named volume, the active environment, the restart policies,
+# shm_size, bridge network, and healthcheck. tests/compose_contract_smoke.sh
+# enforces that parity, so change both files together.
 #
 # Every host path is overridable through .env (or the process environment);
 # every published port is loopback-bound by default. Never add host networking,
@@ -48,10 +52,14 @@ services:
     # requiring SYS_ADMIN or a writable host shm mount.
     shm_size: 2g
 
-    # Use Docker's default bridge network. Do NOT switch to `host`: it would
-    # bypass loopback-only port publishing and the container's network
-    # isolation. Keep the explicit `bridge` value so the intent is enforceable.
-    network_mode: bridge
+    # Attach to the user-defined `holygravity` bridge network (driver: bridge).
+    # Unlike Docker's legacy default bridge, a user-defined bridge provides
+    # embedded DNS so `holygravity` resolves the companion `postgres` service
+    # by hostname (`postgres:5432`) without publishing Postgres to the host.
+    # Do NOT switch to `network_mode: host`: host networking bypasses
+    # loopback-only port publishing and the container's network isolation.
+    networks:
+      - holygravity
 
     # Reach services on the Docker host (e.g. an Ollama or dev server) at
     # host.docker.internal. Docker Desktop provides this on macOS/Windows;
@@ -59,6 +67,12 @@ services:
     # resolves. Never use host networking to get the same effect.
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+    # Wait until PostgreSQL finishes first-time `initdb` and accepts TCP
+    # connections before starting the main coding container.
+    depends_on:
+      postgres:
+        condition: service_healthy
 
     # --------------------------------------------------------------------------
     # Ports
@@ -99,7 +113,7 @@ services:
     # Defaults are relative to the repository root, so run Compose from there.
     # Each source is overridable in .env. On startup the entrypoint chowns only
     # the mount roots to PUID:PGID; it never rewrites the contents of your
-    # project trees or agent state.
+    # project trees, agent state, or CLI configs.
     # --------------------------------------------------------------------------
     volumes:
       # Workspace projects and code. This is the only place user project files
@@ -115,6 +129,18 @@ services:
       # Dedicated terminal state (tmux/shell history) kept separate from the
       # agent state so it can be deleted or backed up independently.
       - ${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}:/home/dev/.local/state
+
+      # GitHub CLI (`gh`) auth tokens and configuration. Treat as a credential
+      # store (`chmod 700 ./data/gh`).
+      - ${HOLYGRAVITY_GH_CONFIG_DIR:-./data/gh}:/home/dev/.config/gh
+
+      # GitLab CLI (`glab`) auth tokens and configuration. Treat as a credential
+      # store (`chmod 700 ./data/glab`).
+      - ${HOLYGRAVITY_GLAB_CONFIG_DIR:-./data/glab}:/home/dev/.config/glab-cli
+
+      # Bright Data CLI (`bdata` / `brightdata`) credentials (`credentials.json`,
+      # `scrapers.json`). Treat as a credential store (`chmod 700 ./data/bdata`).
+      - ${HOLYGRAVITY_BDATA_CONFIG_DIR:-./data/bdata}:/home/dev/.config/brightdata-cli
 
     # --------------------------------------------------------------------------
     # Environment
@@ -142,6 +168,19 @@ services:
 
       # Keep the pinned agy binary pinned: never auto-update it at runtime.
       - AGY_CLI_DISABLE_AUTO_UPDATE=true
+
+      # Companion PostgreSQL connection variables. Because both services share
+      # the `holygravity` bridge network, `postgres` resolves directly to the
+      # database container on port 5432. `PG*` variables configure `psql` and
+      # `libpq` (C/C++, Python psycopg, Rust diesel); `DATABASE_URL` works out
+      # of the box with Go (`pgx`), Rust (`sqlx`/`diesel`), Prisma, Drizzle,
+      # SQLAlchemy, and `psql "$DATABASE_URL"`.
+      - PGHOST=postgres
+      - PGPORT=5432
+      - PGUSER=${POSTGRES_USER:-holygravity}
+      - PGPASSWORD=${POSTGRES_PASSWORD:-holygravity-dev}
+      - PGDATABASE=${POSTGRES_DB:-holygravity}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-holygravity}:${POSTGRES_PASSWORD:-holygravity-dev}@postgres:5432/${POSTGRES_DB:-holygravity}
 
       # --- Optional automation auth (uncomment ONE mode; never commit secrets) --
       # Browser OAuth through /agy is the default and needs no variables here.
@@ -172,3 +211,85 @@ services:
     # require added capabilities. The only published surface is the
     # loopback-bound terminal port.
     # --------------------------------------------------------------------------
+
+  postgres:
+    # Official PostgreSQL 19.0 Debian Trixie image (Docker Hub `postgres:latest`
+    # as of 2026-12-05; multi-arch manifest digest
+    # sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e).
+    # Override HOLYGRAVITY_POSTGRES_IMAGE in .env to pin a different release.
+    image: ${HOLYGRAVITY_POSTGRES_IMAGE:-postgres:19.0-trixie}
+
+    # Derived from HOLYGRAVITY_CONTAINER_NAME by default so parallel stacks
+    # (such as smoke tests) never collide. Override directly with
+    # HOLYGRAVITY_POSTGRES_CONTAINER_NAME if needed.
+    container_name: ${HOLYGRAVITY_POSTGRES_CONTAINER_NAME:-${HOLYGRAVITY_CONTAINER_NAME:-holygravity}-postgres}
+
+    # Internal DNS hostname on the `holygravity` bridge network.
+    hostname: postgres
+
+    # Match the main service restart policy.
+    restart: unless-stopped
+
+    # The official PostgreSQL Docker image docs warn that Docker's default 64 MB
+    # /dev/shm can fail parallel queries with "No space left on device" and
+    # recommend at least 256 MB.
+    shm_size: 256m
+
+    # Shares the private user-defined bridge network with `holygravity`.
+    networks:
+      - holygravity
+
+    # --------------------------------------------------------------------------
+    # Ports (internal-only by default)
+    #
+    # Applications inside `holygravity` connect directly to `postgres:5432` over
+    # the internal bridge network without publishing any host port. Uncomment
+    # below only if you want host GUI tools (DBeaver, DataGrip, TablePlus, host
+    # `psql`) to connect; keep it bound to 127.0.0.1.
+    # --------------------------------------------------------------------------
+    # ports:
+    #   - "127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432"
+
+    # --------------------------------------------------------------------------
+    # Persistent storage (PostgreSQL 18+ / 19 layout)
+    #
+    # Per https://hub.docker.com/_/postgres, starting in PostgreSQL 18 the
+    # image sets PGDATA=/var/lib/postgresql/<major>/docker (for 19:
+    # /var/lib/postgresql/19/docker) and declares VOLUME /var/lib/postgresql.
+    # Always mount the persistent volume at /var/lib/postgresql — mounting
+    # /var/lib/postgresql/data on PG 18+ will NOT persist data. A named Docker
+    # volume keeps ownership clean for the container's `postgres` UID across
+    # Linux, macOS, and Windows and survives `docker compose down`/`up`.
+    # --------------------------------------------------------------------------
+    volumes:
+      - postgres_data:/var/lib/postgresql
+
+    # Initial cluster credentials. Per the official Postgres image docs, these
+    # only take effect when the volume is empty (first `initdb`). Changing them
+    # later does NOT alter an existing cluster's roles or passwords.
+    # Set POSTGRES_PASSWORD in .env using URL-safe characters (`openssl rand -hex 24`).
+    environment:
+      - TZ=${TZ:-UTC}
+      - POSTGRES_USER=${POSTGRES_USER:-holygravity}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-holygravity-dev}
+      - POSTGRES_DB=${POSTGRES_DB:-holygravity}
+
+    # Official readiness probe using TCP loopback (`-h 127.0.0.1`) so the check
+    # does not falsely pass against the Unix-socket-only temporary server
+    # started during first-time `initdb`.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+networks:
+  holygravity:
+    driver: bridge
+
+volumes:
+  # Docker-managed persistent storage for PostgreSQL (`/var/lib/postgresql`).
+  # Scoped to the Compose project (`<project>_postgres_data`) so smoke tests
+  # never collide with your development database.
+  postgres_data:

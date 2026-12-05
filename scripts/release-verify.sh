@@ -363,6 +363,9 @@ GATE_PORT=""
 GATE_WORKSPACE=""
 GATE_AGENT=""
 GATE_TERMINAL=""
+GATE_GH=""
+GATE_GLAB=""
+GATE_BDATA=""
 CONTAINER_ID=""
 REPORT_FILE=""
 LOG_DIR=""
@@ -515,13 +518,19 @@ print_report_path() {
 compose_down_project() {
     local project="$1"
     local ids nets
+    local -a down_args=(down --remove-orphans)
+    # Remove temporary named volumes (such as postgres_data) for disposable gate
+    # projects, but never wipe the user's default stack volume.
+    if [ "$project" != "$DEFAULT_PROJECT" ]; then
+        down_args=(down --volumes --remove-orphans)
+    fi
     run_capped env \
         TTYD_PASSWORD="$TTYD_PASSWORD" \
         PUID="$PUID" \
         PGID="$PGID" \
         HOLYGRAVITY_IMAGE="$IMAGE_TAG" \
         docker compose -p "$project" --project-directory "$REPO_ROOT" \
-        -f "$QUICK_FILE" down --remove-orphans >/dev/null 2>&1 || true
+        -f "$QUICK_FILE" "${down_args[@]}" >/dev/null 2>&1 || true
     ids="$(docker ps -aq \
         --filter "label=com.docker.compose.project=$project" 2>/dev/null || true)"
     if [ -n "$ids" ]; then
@@ -579,10 +588,17 @@ cleanup() {
 # Build or reuse the image.
 # ------------------------------------------------------------------------------
 build_or_reuse() {
-    local start end
+    local start end app_version=""
+    local -a version_args=()
     require_cmd docker
     if [ "$(build_decision)" = "reuse" ] && ! image_exists; then
         die "image '$IMAGE_TAG' not found and HOLYGRAVITY_SKIP_BUILD=1; refusing to build"
+    fi
+    if [ -f "$REPO_ROOT/VERSION" ]; then
+        app_version="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
+        if [ -n "$app_version" ]; then
+            version_args=(--build-arg "HOLYGRAVITY_VERSION=${app_version}")
+        fi
     fi
     if [ "$(build_decision)" = "force" ] || ! image_exists; then
         printf '[release-verify] building %s for linux/amd64 (4-vCPU capped)\n' "$IMAGE_TAG"
@@ -590,6 +606,7 @@ build_or_reuse() {
         if docker buildx version >/dev/null 2>&1; then
             run_capped docker buildx build \
                 --platform linux/amd64 \
+                "${version_args[@]}" \
                 --resource cpu-quota=400000 \
                 --resource cpu-period=100000 \
                 --load \
@@ -599,6 +616,7 @@ build_or_reuse() {
         else
             run_capped docker build \
                 --platform linux/amd64 \
+                "${version_args[@]}" \
                 -t "$IMAGE_TAG" \
                 "$REPO_ROOT" \
                 || die "docker build failed for $IMAGE_TAG"
@@ -694,6 +712,9 @@ gate_compose() {
         HOLYGRAVITY_WORKSPACE="$GATE_WORKSPACE" \
         HOLYGRAVITY_AGENT_DIR="$GATE_AGENT" \
         HOLYGRAVITY_TERMINAL_STATE="$GATE_TERMINAL" \
+        HOLYGRAVITY_GH_CONFIG_DIR="$GATE_GH" \
+        HOLYGRAVITY_GLAB_CONFIG_DIR="$GATE_GLAB" \
+        HOLYGRAVITY_BDATA_CONFIG_DIR="$GATE_BDATA" \
         HOLYGRAVITY_CONTAINER_NAME="$GATE_CONTAINER_NAME" \
         docker compose -p "$GATE_PROJECT" --project-directory "$REPO_ROOT" \
         -f "$QUICK_FILE" "$@"
@@ -772,6 +793,7 @@ wait_for_healthy() {
 start_gate_stack() {
     GATE_PORT="$(find_free_port)" || die "could not allocate a host port"
     mkdir -p "$GATE_WORKSPACE" "$GATE_AGENT" "$GATE_TERMINAL" \
+        "$GATE_GH" "$GATE_GLAB" "$GATE_BDATA" \
         || die "could not create temporary bind-mount directories"
     if [ "$HOST_UID" -eq 0 ]; then
         chown -R "$PUID:$PGID" "$TMP_ROOT" >/dev/null 2>&1 || true
@@ -910,15 +932,15 @@ check_toolchains() {
     pass_check "toolchain.path" "all ${binaries// / } present in the dev PATH"
 
     check_contains "toolchain.agy" "1.5.24" "$(tc_capture 'agy --version')"
-    check_exact "toolchain.node" "v26.13.1" "$(tc_capture 'node --version')"
-    check_exact "toolchain.npm" "12.2.2" "$(tc_capture 'npm --version')"
+    check_exact "toolchain.node" "v26.14.0" "$(tc_capture 'node --version')"
+    check_exact "toolchain.npm" "12.2.3" "$(tc_capture 'npm --version')"
     check_exact "toolchain.python3" "Python 3.14.10" "$(tc_capture 'python3 --version')"
     check_contains "toolchain.pip" "pip" "$(tc_capture 'pip --version')"
     check_contains "toolchain.go" "go1.27.4" "$(tc_capture 'go version')"
     check_contains "toolchain.rustc" "rustc 1.100.1" "$(tc_capture 'rustc --version')"
     check_contains "toolchain.cargo" "cargo 1.100.1" "$(tc_capture 'cargo --version')"
     check_exact "toolchain.dotnet" "10.0.404" "$(tc_capture 'dotnet --version')"
-    check_contains "toolchain.flutter" "Flutter 3.50.1" "$(tc_capture 'flutter --version')"
+    check_contains "toolchain.flutter" "Flutter 3.50.2" "$(tc_capture 'flutter --version')"
     check_contains "toolchain.dart" "Dart SDK version" "$(tc_capture 'dart --version')"
     check_contains "toolchain.clang" "clang version" "$(tc_capture 'clang --version')"
     check_contains "toolchain.cmake" "cmake version" "$(tc_capture 'cmake --version')"
@@ -926,15 +948,15 @@ check_toolchains() {
     check_contains "toolchain.gdb" "GNU gdb" "$(tc_capture 'gdb --version')"
     check_contains "toolchain.make" "GNU Make" "$(tc_capture 'make --version')"
     check_contains "toolchain.tsc" "Version 7.0.2" "$(tc_capture 'tsc --version')"
-    check_contains "toolchain.uv" "uv 0.13.10" "$(tc_capture 'uv --version')"
-    check_contains "toolchain.gh" "2.103.3" "$(tc_capture 'gh --version')"
-    check_contains "toolchain.glab" "1.112.0" "$(tc_capture 'glab --version')"
-    check_exact "toolchain.bdata" "0.4.1" "$(tc_capture 'bdata --version')"
-    check_exact "toolchain.brightdata" "0.4.1" "$(tc_capture 'brightdata --version')"
+    check_contains "toolchain.uv" "uv 0.13.13" "$(tc_capture 'uv --version')"
+    check_contains "toolchain.gh" "2.106.1" "$(tc_capture 'gh --version')"
+    check_contains "toolchain.glab" "1.135.0" "$(tc_capture 'glab --version')"
+    check_exact "toolchain.bdata" "0.4.2" "$(tc_capture 'bdata --version')"
+    check_exact "toolchain.brightdata" "0.4.2" "$(tc_capture 'brightdata --version')"
     check_contains "toolchain.rg" "ripgrep" "$(tc_capture 'rg --version')"
     check_contains "toolchain.fd" "fd" "$(tc_capture 'fd --version')"
     check_contains "toolchain.bat" "bat" "$(tc_capture 'bat --version')"
-    check_contains "toolchain.fzf" "0.74.5" "$(tc_capture 'fzf --version')"
+    check_contains "toolchain.fzf" "0.75.0" "$(tc_capture 'fzf --version')"
     check_contains "toolchain.tmux" "tmux" "$(tc_capture 'tmux -V')"
     check_contains "toolchain.psql" "PostgreSQL" "$(tc_capture 'psql --version')"
     check_contains "toolchain.redis-cli" "redis-cli" "$(tc_capture 'redis-cli --version')"
@@ -942,7 +964,7 @@ check_toolchains() {
     check_contains "toolchain.mysql" "Distrib" "$(tc_capture 'mysql --version')"
     check_contains "toolchain.chromium" "Chromium 156.0.8078.129" \
         "$(tc_capture 'chromium --version')"
-    check_contains "toolchain.playwright" "1.64.1" "$(tc_capture 'playwright --version')"
+    check_contains "toolchain.playwright" "1.65.2" "$(tc_capture 'playwright --version')"
 
     gate_exec node -e 'require("playwright")' >/dev/null 2>&1 \
         || fail_check "toolchain.playwright-node" "require('playwright') failed"
@@ -950,6 +972,61 @@ check_toolchains() {
     gate_exec python3 -c 'import playwright' >/dev/null 2>&1 \
         || fail_check "toolchain.playwright-python" "import playwright failed"
     pass_check "toolchain.playwright-python" "importable from Python"
+}
+
+check_agy_skills() {
+    local summary
+    summary="$(gate_exec python3 - <<'PY' 2>&1
+import json
+import os
+from pathlib import Path
+
+stage = Path("/usr/local/share/holygravity/skills")
+manifest_path = Path("/usr/local/share/holygravity/skills-manifest.json")
+dest = Path("/home/dev/.gemini/config/skills")
+
+if not manifest_path.is_file():
+    raise SystemExit("missing skills manifest")
+manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+expected = manifest["total_skills"]
+
+staged = sorted(p.name for p in stage.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
+seeded = sorted(p.name for p in dest.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
+
+if len(staged) != expected or len(staged) < 68:
+    raise SystemExit(f"staged skills mismatch: {len(staged)} vs manifest {expected}")
+if seeded != staged:
+    raise SystemExit(f"seeded skills mismatch: {len(seeded)} vs staged {len(staged)}")
+
+required = [
+    "ask-utarn",
+    "codebase-design",
+    "code-review",
+    "find-mismatch",
+    "tdd",
+    "work-on-issues",
+    "brainstorming",
+    "executing-plans",
+    "subagent-driven-development",
+    "systematic-debugging",
+    "test-driven-development",
+    "using-superpowers",
+    "verification-before-completion",
+]
+for name in required:
+    skill_md = dest / name / "SKILL.md"
+    if not skill_md.is_file() or not os.access(skill_md, os.R_OK):
+        raise SystemExit(f"missing or unreadable skill: {name}")
+
+if not (dest / "using-superpowers" / "references" / "antigravity-tools.md").is_file():
+    raise SystemExit("missing using-superpowers antigravity-tools.md helper")
+if not os.access(dest / "executing-plans" / "scripts" / "task-start", os.X_OK):
+    raise SystemExit("executing-plans/scripts/task-start is not executable")
+
+print(f"staged={len(staged)} seeded={len(seeded)} sources={len(manifest['sources'])}")
+PY
+)" || fail_check "agy.skills" "$summary"
+    pass_check "agy.skills" "$summary"
 }
 
 check_security_compose() {
@@ -982,33 +1059,47 @@ import sys
 errors = []
 for label, path in (("quick", sys.argv[1]), ("full", sys.argv[2])):
     with open(path, encoding="utf-8") as handle:
-        service = json.load(handle)["services"]["holygravity"]
-    ports = service.get("ports") or []
-    if not ports:
-        errors.append(f"{label}: no published ports")
-    for port in ports:
-        if port.get("host_ip") != "127.0.0.1":
-            errors.append(f"{label}: non-loopback published port: {port}")
-    if service.get("network_mode") == "host":
-        errors.append(f"{label}: host networking is forbidden")
-    if service.get("cap_add"):
-        errors.append(f"{label}: cap_add is forbidden: {service.get('cap_add')}")
-    if service.get("security_opt"):
-        errors.append(f"{label}: security_opt is forbidden: {service.get('security_opt')}")
-    if service.get("privileged"):
-        errors.append(f"{label}: privileged is forbidden")
-    raw = json.dumps(service)
-    for forbidden in ("SYS_ADMIN", "SYS_PTRACE", "seccomp=unconfined"):
-        if forbidden in raw:
-            errors.append(f"{label}: forbidden security setting present: {forbidden}")
+        doc = json.load(handle)
+    services = doc.get("services") or {}
+    networks = doc.get("networks") or {}
+    hg_net = networks.get("holygravity") or {}
+    if hg_net.get("driver") != "bridge":
+        errors.append(f"{label}: expected bridge network 'holygravity', got {hg_net}")
+    for svc_name in ("holygravity", "postgres"):
+        service = services.get(svc_name)
+        if not service:
+            errors.append(f"{label}: missing required service '{svc_name}'")
+            continue
+        ports = service.get("ports") or []
+        if svc_name == "holygravity" and not ports:
+            errors.append(f"{label}.{svc_name}: no published ports")
+        for port in ports:
+            if port.get("host_ip") != "127.0.0.1":
+                errors.append(f"{label}.{svc_name}: non-loopback published port: {port}")
+        if service.get("network_mode") == "host":
+            errors.append(f"{label}.{svc_name}: host networking is forbidden")
+        if service.get("cap_add"):
+            errors.append(f"{label}.{svc_name}: cap_add is forbidden: {service.get('cap_add')}")
+        if service.get("security_opt"):
+            errors.append(f"{label}.{svc_name}: security_opt is forbidden: {service.get('security_opt')}")
+        if service.get("privileged"):
+            errors.append(f"{label}.{svc_name}: privileged is forbidden")
+        raw = json.dumps(service)
+        for forbidden in ("SYS_ADMIN", "SYS_PTRACE", "seccomp=unconfined"):
+            if forbidden in raw:
+                errors.append(f"{label}.{svc_name}: forbidden security setting present: {forbidden}")
+    pg = services.get("postgres") or {}
+    pg_targets = {v.get("target") for v in (pg.get("volumes") or [])}
+    if "/var/lib/postgresql" not in pg_targets:
+        errors.append(f"{label}.postgres: missing persistent volume mount at /var/lib/postgresql")
 
 if errors:
     for message in errors:
         print(f"[release-verify] security error: {message}", file=sys.stderr)
     sys.exit(1)
-print("[release-verify] security.compose: both files loopback-only, bridge network, no caps/seccomp overrides")
+print("[release-verify] security.compose: both files loopback-only, bridge network, postgres persistent volume, no caps/seccomp overrides")
 PY
-    pass_check "security.compose" "quick+full: loopback-only, no SYS_ADMIN/SYS_PTRACE/seccomp=unconfined"
+    pass_check "security.compose" "quick+full: loopback-only, bridge network, postgres volume, no SYS_ADMIN/SYS_PTRACE/seccomp=unconfined"
 }
 
 check_security_runtime() {
@@ -1230,6 +1321,7 @@ run_extra_checks() {
     check_internal_ports
     check_health
     check_toolchains
+    check_agy_skills
     check_security_runtime
     check_persistence
     check_lifecycle
@@ -1255,6 +1347,9 @@ main() {
     GATE_WORKSPACE="$TMP_ROOT/workspace"
     GATE_AGENT="$TMP_ROOT/agent"
     GATE_TERMINAL="$TMP_ROOT/terminal"
+    GATE_GH="$TMP_ROOT/gh"
+    GATE_GLAB="$TMP_ROOT/glab"
+    GATE_BDATA="$TMP_ROOT/bdata"
     PROJECTS_TO_CLEAN=()
     trap cleanup EXIT
     trap 'exit 130' INT

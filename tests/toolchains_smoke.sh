@@ -140,7 +140,7 @@ dev_exec bash -c 'for cmd in node npm python3 pip gcc g++ clang cmake ninja gdb 
     || fail "one or more toolchain commands are missing from the non-login PATH"
 
 # ---------- Pinned versions (non-root dev, plain exec) ----------
-check_exact "node --version" "v26.13.1" "$(dev_exec node --version | tr -d '\r')"
+check_exact "node --version" "v26.14.0" "$(dev_exec node --version | tr -d '\r')"
 check_nonempty "npm --version" "$(dev_exec npm --version | tr -d '\r')"
 check_exact "python3 --version" "Python 3.14.10" "$(dev_exec python3 --version | tr -d '\r')"
 check_nonempty "pip --version" "$(dev_exec pip --version | tr -d '\r')"
@@ -148,7 +148,7 @@ check_contains "go version" "go1.27.4" "$(dev_exec go version | tr -d '\r')"
 check_contains "rustc --version" "rustc 1.100.1" "$(dev_exec rustc --version | tr -d '\r')"
 check_contains "cargo --version" "cargo 1.100.1" "$(dev_exec cargo --version | tr -d '\r')"
 check_exact "dotnet --version" "10.0.404" "$(dev_exec dotnet --version | tr -d '\r')"
-check_contains "flutter --version" "Flutter 3.50.1" "$(dev_exec flutter --version 2>&1 | tr -d '\r' | grep -m1 'Flutter 3\.50\.1' || true)"
+check_contains "flutter --version" "Flutter 3.50.2" "$(dev_exec flutter --version 2>&1 | tr -d '\r' | grep -m1 'Flutter 3\.50\.2' || true)"
 check_nonempty "dart --version" "$(dev_exec dart --version 2>&1 | tr -d '\r')"
 check_contains "clang --version" "clang version" "$(dev_exec clang --version | head -n 1 | tr -d '\r')"
 check_contains "llvm-config-14" "14." "$(dev_exec llvm-config-14 --version | head -n 1 | tr -d '\r')"
@@ -159,7 +159,7 @@ check_contains "gdb --version" "GNU gdb" "$(dev_exec gdb --version | head -n 1 |
 check_contains "make --version" "GNU Make" "$(dev_exec make --version | head -n 1 | tr -d '\r')"
 check_contains "tsc --version" "Version 7.0.2" "$(dev_exec tsc --version | tr -d '\r')"
 check_contains "tsx --version" "4.23.15" "$(dev_exec tsx --version | tr -d '\r')"
-check_contains "uv --version" "uv 0.13.10" "$(dev_exec uv --version | tr -d '\r')"
+check_contains "uv --version" "uv 0.13.13" "$(dev_exec uv --version | tr -d '\r')"
 
 # ---------- Python development headers ----------
 dev_exec test -f /usr/local/include/python3.14/Python.h \
@@ -198,4 +198,4 @@ printf '[toolchains] %-20s %s\n' "container PATH" \
     "$(printf '%s\n' "$container_env" | grep '^PATH=' | cut -d= -f2-)"
 
 printf '[toolchains] PASS: node=%s python=%s go=%s rust=%s dotnet=%s flutter=%s tsc=%s uv=%s\n' \
-    "v26.13.1" "3.14.10" "1.27.4" "1.100.1" "10.0.404" "3.50.1" "7.0.2" "0.13.10"
+    "v26.14.0" "3.14.10" "1.27.4" "1.100.1" "10.0.404" "3.50.2" "7.0.2" "0.13.13"

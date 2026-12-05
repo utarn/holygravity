@@ -155,17 +155,17 @@ dev_exec bash -lc "for cmd in $PATHTools $MonitoringTools; do command -v \"\$cmd
     || fail "one or more developer commands are missing from the login PATH"
 
 # ---------- Versions ----------
-check_contains "gh --version" "2.103.3" "$(dev_exec gh --version | head -n 1 | tr -d '\r')"
-check_contains "glab --version" "1.112.0" "$(dev_exec glab --version | head -n 1 | tr -d '\r')"
+check_contains "gh --version" "2.106.1" "$(dev_exec gh --version | head -n 1 | tr -d '\r')"
+check_contains "glab --version" "1.135.0" "$(dev_exec glab --version | head -n 1 | tr -d '\r')"
 check_nonempty "bdata --version" "$(dev_exec bdata --version | tr -d '\r')"
 check_nonempty "brightdata --version" "$(dev_exec brightdata --version | tr -d '\r')"
 check_contains "rg --version" "ripgrep" "$(dev_exec rg --version | head -n 1 | tr -d '\r')"
 check_contains "fd --version" "fd" "$(dev_exec fd --version | tr -d '\r')"
 check_contains "bat --version" "bat" "$(dev_exec bat --version | head -n 1 | tr -d '\r')"
-check_contains "fzf --version" "0.74.5" "$(dev_exec fzf --version | tr -d '\r')"
+check_contains "fzf --version" "0.75.0" "$(dev_exec fzf --version | tr -d '\r')"
 check_contains "tmux -V" "tmux" "$(dev_exec tmux -V | tr -d '\r')"
-check_exact "node --version" "v26.13.1" "$(dev_exec node --version | tr -d '\r')"
-check_contains "playwright --version" "1.64.1" "$(dev_exec playwright --version | tr -d '\r')"
+check_exact "node --version" "v26.14.0" "$(dev_exec node --version | tr -d '\r')"
+check_contains "playwright --version" "1.65.2" "$(dev_exec playwright --version | tr -d '\r')"
 
 # ---------- Database clients ----------
 check_contains "psql --version" "PostgreSQL" "$(dev_exec psql --version | tr -d '\r')"
@@ -271,4 +271,4 @@ printf '%s\n' "$excluded_python_out" | grep -q 'excluded-python:none' \
     || fail "an excluded Python module is importable"
 printf '[devtools] %-20s %s\n' "excluded commands" "pandoc/ffmpeg/vips/marp absent"
 
-printf '[devtools] PASS: gh=2.103.3 glab=1.112.0 chromium=156.0.8078.129 playwright=1.64.1 (node+python)\n'
+printf '[devtools] PASS: gh=2.106.1 glab=1.135.0 chromium=156.0.8078.129 playwright=1.65.2 (node+python)\n'

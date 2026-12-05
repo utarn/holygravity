@@ -27,6 +27,10 @@ FROM --platform=linux/amd64 ${DEBIAN_BASE} AS artifacts
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+# Number of pinned archives fetched concurrently by download.sh --parallel.
+ARG HOLYGRAVITY_DOWNLOAD_JOBS=4
+ENV HOLYGRAVITY_DOWNLOAD_JOBS=${HOLYGRAVITY_DOWNLOAD_JOBS}
+
 RUN --mount=type=cache,id=holygravity-apt-artifacts,target=/var/cache/apt,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean \
     && apt-get update && apt-get install -y --no-install-recommends \
@@ -59,21 +63,20 @@ ARG TTYD_AMD64_SHA256=8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7
 RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
     set -eux; \
     mkdir -p /out/s6root /out/usr/local/bin /out/home/dev/.local/bin; \
-    for asset in noarch x86_64; do \
-      case "$asset" in \
-        noarch) expected="$S6_OVERLAY_NOARCH_SHA256" ;; \
-        x86_64) expected="$S6_OVERLAY_AMD64_SHA256" ;; \
-      esac; \
-      download.sh --algo sha256 \
-        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-${asset}.tar.xz" \
-        "$expected" "/tmp/s6-overlay-${asset}.tar.xz"; \
-    done; \
+    { \
+      printf '%s %s %s\n' \
+        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-noarch.tar.xz" \
+        "$S6_OVERLAY_NOARCH_SHA256" /tmp/s6-overlay-noarch.tar.xz; \
+      printf '%s %s %s\n' \
+        "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-x86_64.tar.xz" \
+        "$S6_OVERLAY_AMD64_SHA256" /tmp/s6-overlay-x86_64.tar.xz; \
+      printf '%s %s %s\n' \
+        "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
+        "$TTYD_AMD64_SHA256" /out/usr/local/bin/ttyd; \
+    } | download.sh --parallel; \
     tar -C /out/s6root -Jxpf /tmp/s6-overlay-noarch.tar.xz; \
     tar -C /out/s6root -Jxpf /tmp/s6-overlay-x86_64.tar.xz; \
     rm -f /tmp/s6-overlay-noarch.tar.xz /tmp/s6-overlay-x86_64.tar.xz; \
-    download.sh --algo sha256 \
-      "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
-      "$TTYD_AMD64_SHA256" /out/usr/local/bin/ttyd; \
     chmod 0755 /out/usr/local/bin/ttyd; \
     curl --disable --retry 8 --retry-all-errors --retry-max-time 300 \
       --remove-on-error --connect-timeout 15 --max-time 300 -fsSL \
@@ -104,6 +107,8 @@ FROM --platform=linux/amd64 ${PYTHON_BASE} AS python-runtime
 FROM --platform=linux/amd64 ${NODE_BASE} AS runtime
 
 ARG TARGETARCH
+# Number of pinned archives fetched concurrently by download.sh --parallel.
+ARG HOLYGRAVITY_DOWNLOAD_JOBS=4
 RUN if [ "$TARGETARCH" != "amd64" ]; then \
       echo "HolyGravity is amd64-only; requested TARGETARCH=${TARGETARCH}" >&2; \
       exit 1; \
@@ -156,6 +161,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     CHROME_PATH=/usr/bin/chromium \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
     HOLYGRAVITY_DOWNLOAD_CACHE=/var/cache/holygravity/downloads \
+    HOLYGRAVITY_DOWNLOAD_JOBS=${HOLYGRAVITY_DOWNLOAD_JOBS} \
     HOLYGRAVITY_NPM_CACHE=/var/cache/holygravity/npm \
     HOLYGRAVITY_PIP_CACHE=/var/cache/holygravity/pip \
     NODE_PATH=/usr/local/lib/node_modules \

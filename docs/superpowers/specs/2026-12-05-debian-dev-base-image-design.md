@@ -1,7 +1,7 @@
 # Debian dev base image (`registry2.zarimpun.com/ddmt/debian-dev`)
 
 Date: 2026-12-05
-Status: proposed
+Status: accepted
 
 ## Intent
 

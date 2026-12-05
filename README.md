@@ -14,8 +14,9 @@ mounts, and exposes exactly one authenticated port.
 
 ## Quick start
 
-Prerequisites: Docker Engine or Docker Desktop with Compose v2, and enough disk for
-the image plus your workspace.
+Prerequisites: Docker Engine or Docker Desktop with Compose v2, network reach to
+`registry2.zarimpun.com` for the publicly pullable `ddmt/debian-dev` base image
+(no credentials required), and enough disk for the image plus your workspace.
 
 ```bash
 # 1. Get the repository and enter it (Compose uses relative paths from here).

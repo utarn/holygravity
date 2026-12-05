@@ -11,6 +11,7 @@ import {
   parseArgs,
   parseDebianVersion,
   resolveDebianVersionArgs,
+  resolveFailureDetail,
   shouldBuild,
   tagForVersion,
   verifyArgs,
@@ -61,17 +62,27 @@ test('parseArgs parses booleans and valued flags', () => {
       '--debian-base',
       'debian:13',
       '--image',
-      'example/dev:1',
+      'example/dev',
     ]),
     {
       force: true,
       dryRun: true,
       noPush: true,
       debianBase: 'debian:13',
-      image: 'example/dev:1',
+      image: 'example/dev',
       help: false,
     },
   );
+});
+
+test('parseArgs rejects an --image that already has a tag or digest', () => {
+  // --image is repository-only; the publisher appends :<Debian major.minor>.
+  assert.throws(() => parseArgs(['--image', 'example/dev:1']), /without a tag or digest/);
+  assert.throws(
+    () => parseArgs(['--image', 'example/dev@sha256:abc']),
+    /without a tag or digest/,
+  );
+  assert.throws(() => parseArgs(['--image', '']), /without a tag or digest/);
 });
 
 test('parseArgs accepts --help and rejects unknown or valueless flags', () => {
@@ -120,6 +131,24 @@ test('verifyScript passes the literal ${Status} to dpkg-query', () => {
   assert.match(script, /install ok installed/);
   assert.match(script, /cat \/etc\/debian_version/);
   assert.match(script, /tmux -V/);
+  // The base must carry the tmux binary and the man page the app copies.
+  assert.match(script, /^test -x \/usr\/local\/bin\/tmux$/m);
+  assert.match(script, /^test -f \/usr\/local\/share\/man\/man1\/tmux\.1$/m);
+});
+
+test('resolveFailureDetail surfaces docker stderr and spawn errors', () => {
+  assert.equal(
+    resolveFailureDetail({
+      status: 1,
+      stderr: 'unauthorized: authentication required\n',
+    }),
+    'unauthorized: authentication required',
+  );
+  assert.equal(
+    resolveFailureDetail({ status: null, stderr: '', error: new Error('spawn docker ENOENT') }),
+    'spawn docker ENOENT',
+  );
+  assert.equal(resolveFailureDetail({ status: 1, stderr: '   ' }), '');
 });
 
 test('verifyArgs passes EXPECTED_VERSION into the container', () => {
@@ -132,4 +161,55 @@ test('verifyArgs passes EXPECTED_VERSION into the container', () => {
   assert.equal(args[args.indexOf('-e') - 1], 'linux/amd64');
   assert.ok(args.includes('example/dev:12.15'));
   assert.deepEqual(args.slice(-2), ['-ec', verifyScript()]);
+});
+
+test('Dockerfile.debian-dev keeps the pinned base contract', () => {
+  const dockerfile = readFileSync(
+    fileURLToPath(new URL('../Dockerfile.debian-dev', import.meta.url)),
+    'utf8',
+  );
+  assert.match(dockerfile, /^ARG DEBIAN_BASE=debian:12$/m);
+  assert.match(dockerfile, /^FROM --platform=linux\/amd64 \$\{DEBIAN_BASE\}$/m);
+  assert.match(dockerfile, /^ARG TMUX_VERSION=3\.8$/m);
+  assert.match(
+    dockerfile,
+    /^ARG TMUX_SHA256=e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e$/m,
+  );
+
+  const aptLine = dockerfile.match(
+    /-o APT::Keep-Downloaded-Packages=true \\\n\s+([^\n]+?) \\$/m,
+  );
+  assert.ok(aptLine, 'expected the apt install package line');
+  assert.deepEqual(aptLine[1].split(/\s+/), [
+    'ca-certificates',
+    'curl',
+    'jq',
+    'xz-utils',
+    'bison',
+    'build-essential',
+    'libevent-dev',
+    'libncurses-dev',
+    'pkg-config',
+  ]);
+
+  assert.doesNotMatch(dockerfile, /^\s*(CMD|ENTRYPOINT)\b/m);
+});
+
+test('the image repository agrees across publisher, workflow, and Dockerfile', () => {
+  const dockerfile = readFileSync(
+    fileURLToPath(new URL('../Dockerfile', import.meta.url)),
+    'utf8',
+  );
+  const workflow = readFileSync(
+    fileURLToPath(new URL('../.github/workflows/publish-debian-dev.yml', import.meta.url)),
+    'utf8',
+  );
+  const base = dockerfile.match(/^ARG DEBIAN_DEV_BASE=(\S+)$/m);
+  assert.ok(base, 'Dockerfile must declare ARG DEBIAN_DEV_BASE');
+  assert.ok(
+    base[1].startsWith(`${DEFAULT_IMAGE}:`),
+    `Dockerfile base '${base[1]}' must be pinned under ${DEFAULT_IMAGE}`,
+  );
+  const imageName = workflow.match(/^ {2}IMAGE_NAME: (\S+)$/m);
+  assert.equal(imageName?.[1], DEFAULT_IMAGE);
 });

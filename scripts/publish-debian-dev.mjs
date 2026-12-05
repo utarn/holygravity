@@ -16,7 +16,7 @@
 //
 // Usage:
 //   node scripts/publish-debian-dev.mjs                # resolve, build, push
-//   node scripts/publish-debian-dev.mjs --dry-run      # print the plan only
+//   node scripts/publish-debian-dev.mjs --dry-run      # resolve and print the plan
 //   node scripts/publish-debian-dev.mjs --force        # rebuild an existing tag
 //   node scripts/publish-debian-dev.mjs --no-push      # build and verify only
 //
@@ -50,7 +50,7 @@ const USAGE = [
     '',
     'Options:',
     '  --force                   rebuild even when the tag already exists',
-    '  --dry-run                 print the plan and exit (never builds or pushes)',
+    '  --dry-run                 resolve the Debian point release (Docker + network), then print the plan; never builds or pushes',
     '  --no-push                 build and verify without pushing',
     `  --debian-base <ref>       base image (default: ${DEFAULT_DEBIAN_BASE})`,
     `  --image <ref>             target image (default: ${DEFAULT_IMAGE})`,
@@ -132,6 +132,8 @@ export function verifyScript() {
         'set -eux',
         'test "$(cat /etc/debian_version)" = "$EXPECTED_VERSION"',
         `test "$(tmux -V)" = "tmux ${DEFAULT_TMUX_VERSION}"`,
+        'test -x /usr/local/bin/tmux',
+        'test -f /usr/local/share/man/man1/tmux.1',
         `for pkg in ${BUILTIN_APT_PACKAGES.join(' ')}; do`,
         '  dpkg-query -W -f="\\${Status}" "$pkg" | grep -q "install ok installed"',
         'done',
@@ -154,6 +156,19 @@ export function verifyArgs(ref, version) {
         '-ec',
         verifyScript(),
     ];
+}
+
+// --image names a repository; the publisher appends the Debian version tag.
+// Reject a tag or digest so a value like example/dev:1 cannot become the
+// invalid ref example/dev:1:12.15. Registry ports are not supported.
+export function parseImageRepository(raw) {
+    const value = String(raw ?? '').trim();
+    if (value === '' || value.includes(':') || value.includes('@')) {
+        throw new Error(
+            `invalid image '${raw}': expected a repository without a tag or digest`,
+        );
+    }
+    return value;
 }
 
 export function parseArgs(argv) {
@@ -183,7 +198,7 @@ export function parseArgs(argv) {
             if (arg === '--debian-base') {
                 parsed.debianBase = value;
             } else {
-                parsed.image = value;
+                parsed.image = parseImageRepository(value);
             }
             index += 1;
         } else {
@@ -193,6 +208,16 @@ export function parseArgs(argv) {
     return parsed;
 }
 
+// The actionable reason docker failed: its captured stderr, or the spawn
+// error when docker could not be started at all. Empty when neither exists.
+export function resolveFailureDetail(result) {
+    const stderr = String(result?.stderr ?? '').trim();
+    if (stderr) {
+        return stderr;
+    }
+    return result?.error ? String(result.error.message) : '';
+}
+
 function resolveDebianVersion(debianBase) {
     const result = spawnSync('docker', resolveDebianVersionArgs(debianBase), {
         encoding: 'utf8',
@@ -200,13 +225,15 @@ function resolveDebianVersion(debianBase) {
     if (result.error) {
         fail(
             `cannot resolve Debian version from '${debianBase}': ` +
-                result.error.message,
+                (resolveFailureDetail(result) || 'could not start docker'),
         );
     }
     if (result.status !== 0) {
+        const detail = resolveFailureDetail(result);
         fail(
             `cannot resolve Debian version from '${debianBase}': ` +
-                `docker run exited ${result.status}`,
+                `docker run exited ${result.status}` +
+                (detail ? `: ${detail}` : ''),
         );
     }
     try {

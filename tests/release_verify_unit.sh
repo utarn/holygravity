@@ -272,6 +272,48 @@ run_script clean_env HOLYGRAVITY_FORCE_BUILD=maybe bash "$GATE" --print-config
 assert_status 2 "invalid boolean rejected"
 
 # ------------------------------------------------------------------------------
+# 5. Every suite that starts the Compose stack overrides all bind-mount roots.
+#    A missing override makes Compose fall back to ./data/* inside the repo;
+#    the Docker engine creates the parent ./data as root, and on a persistent
+#    self-hosted runner that root-owned directory then breaks actions/checkout's
+#    `git clean -ffdx` (see the publish run failure on 2026-12-05).
+# ------------------------------------------------------------------------------
+compose_suites=(
+    docker_lifecycle_smoke.sh
+    toolchains_smoke.sh
+    developer_tools_smoke.sh
+    agy_session_smoke.sh
+    host_integration_smoke.sh
+    compose_contract_smoke.sh
+)
+mount_vars=(
+    HOLYGRAVITY_WORKSPACE
+    HOLYGRAVITY_AGENT_DIR
+    HOLYGRAVITY_TERMINAL_STATE
+    HOLYGRAVITY_GH_CONFIG_DIR
+    HOLYGRAVITY_GLAB_CONFIG_DIR
+    HOLYGRAVITY_BDATA_CONFIG_DIR
+)
+for suite in "${compose_suites[@]}"; do
+    suite_path="$REPO_ROOT/tests/$suite"
+    if [ ! -f "$suite_path" ]; then
+        OUTPUT="missing suite: $suite_path"
+        fail "compose suite exists: $suite"
+        continue
+    fi
+    missing=()
+    for var in "${mount_vars[@]}"; do
+        grep -Fq "$var" "$suite_path" || missing+=("$var")
+    done
+    if [ "${#missing[@]}" -eq 0 ]; then
+        pass "compose suite overrides every bind-mount root: $suite"
+    else
+        OUTPUT="missing in $suite: ${missing[*]}"
+        fail "compose suite overrides every bind-mount root: $suite"
+    fi
+done
+
+# ------------------------------------------------------------------------------
 # Summary.
 # ------------------------------------------------------------------------------
 printf '\n[release-verify-unit] %s passed, %s failed\n' "$PASSES" "$FAILURES"

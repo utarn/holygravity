@@ -10,6 +10,10 @@
 #   - the auto-updater is disabled
 #   - `docker stop` completes and the container exits 0
 #
+# When HOLYGRAVITY_IMAGE already exists locally, the stack starts with
+# `--no-build` so the test exercises that exact artifact instead of rebuilding
+# it. When the image is absent (standalone run), Compose builds it first.
+#
 # Run with a 4-vCPU cap:
 #   taskset -c 0-3 tests/docker_lifecycle_smoke.sh
 #
@@ -78,9 +82,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
-printf '[smoke] building and starting %s (project=%s port=%s)\n' \
-    "$HOLYGRAVITY_IMAGE" "$PROJECT" "$PORT"
-compose up -d --build
+if docker image inspect "$HOLYGRAVITY_IMAGE" >/dev/null 2>&1; then
+    printf '[smoke] starting %s from the existing image (project=%s port=%s)\n' \
+        "$HOLYGRAVITY_IMAGE" "$PROJECT" "$PORT"
+    compose up -d --no-build
+else
+    printf '[smoke] building and starting %s (project=%s port=%s)\n' \
+        "$HOLYGRAVITY_IMAGE" "$PROJECT" "$PORT"
+    compose up -d --build
+fi
 
 CONTAINER_ID="$(compose ps -q holygravity)"
 [ -n "$CONTAINER_ID" ] || fail "compose did not start a container"

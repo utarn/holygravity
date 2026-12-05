@@ -338,7 +338,7 @@ is written with mode `0600`; `agy` is the only writer.
 
 Images are published as `registry2.zarimpun.com/ddmt/holygravity` for
 `linux/amd64` by `.github/workflows/publish-image.yml`. The image and application
-version lives in [VERSION](VERSION) (currently `1.0.2`).
+version lives in [VERSION](VERSION) (currently `1.0.3`).
 
 | Tag | When |
 | --- | --- |
@@ -502,7 +502,7 @@ with `TTYD_PASSWORD`.
 
 ```text
 .
-├── VERSION                    # HolyGravity image and application version (1.0.2)
+├── VERSION                    # HolyGravity image and application version (1.0.3)
 ├── Dockerfile                 # amd64 build; pinned downloads and checksums
 ├── Dockerfile.debian-dev      # reusable Debian build base (deps + tmux 3.8)
 ├── docker-compose.yaml        # quick stack

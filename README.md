@@ -101,6 +101,7 @@ mismatch fails the build closed.
 | --- | --- | --- |
 | Antigravity CLI (`agy`) | 1.5.24 | Auto-update disabled (`AGY_CLI_DISABLE_AUTO_UPDATE=true`). |
 | ttyd | 1.7.7 | Two loopback instances behind the authenticated router. |
+| tmux | 3.8 | Built from source for OSC 8 hyperlinks and extended keys in `/agy`. |
 | s6-overlay | 3.2.3.2 | PID 1 process supervision. |
 | Debian | bookworm (12) | Base for the artifacts and runtime stages. |
 | Node.js | 26.14.0 | Runtime image base. |
@@ -300,8 +301,9 @@ Do not edit repository files with an editor that writes CRLF.
 
 ### Terminal rendering
 
-- The terminal exports `TERM=xterm-256color` and the image seeds a tmux config with
-  truecolor (`tmux-256color`), mouse support, and a large scrollback.
+- The terminal exports `TERM=xterm-256color` and the image seeds a tmux 3.8 config
+  with truecolor (`tmux-256color`), OSC 8 hyperlinks (for wrapped multi-line links
+  such as Google OAuth URLs), extended keys, mouse support, and a large scrollback.
 - If colors or mouse behavior are wrong, verify your browser isn't forcing a
   reduced palette, and run `tmux -V` inside `/shell`. Re-seed the config by
   removing `~/.tmux.conf` only if you have not customized it (it lives on the

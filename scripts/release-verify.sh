@@ -957,7 +957,7 @@ check_toolchains() {
     check_contains "toolchain.fd" "fd" "$(tc_capture 'fd --version')"
     check_contains "toolchain.bat" "bat" "$(tc_capture 'bat --version')"
     check_contains "toolchain.fzf" "0.75.0" "$(tc_capture 'fzf --version')"
-    check_contains "toolchain.tmux" "tmux" "$(tc_capture 'tmux -V')"
+    check_contains "toolchain.tmux" "tmux 3.8" "$(tc_capture 'tmux -V')"
     check_contains "toolchain.psql" "PostgreSQL" "$(tc_capture 'psql --version')"
     check_contains "toolchain.redis-cli" "redis-cli" "$(tc_capture 'redis-cli --version')"
     check_nonempty "toolchain.sqlite3" "$(tc_capture 'sqlite3 --version')"

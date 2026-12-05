@@ -96,6 +96,43 @@ RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
     rm -rf /tmp/agy-extract /tmp/agy.tar.gz /tmp/agy-manifest.json
 
 # ------------------------------------------------------------------------------
+# Stage: tmux-builder — build pinned tmux 3.8 from source so OSC 8 hyperlinks
+# (`terminal-features ",*:hyperlinks"`) and modern extended-keys work properly.
+# Debian 12 (bookworm) only ships tmux 3.3a, which predates OSC 8 support (3.4).
+# ------------------------------------------------------------------------------
+FROM --platform=linux/amd64 ${DEBIAN_BASE} AS tmux-builder
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    HOLYGRAVITY_DOWNLOAD_CACHE=/var/cache/holygravity/downloads
+
+ARG TMUX_VERSION=3.8
+ARG TMUX_SHA256=e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e
+
+RUN --mount=type=cache,id=holygravity-apt-tmux-builder,target=/var/cache/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    -o APT::Keep-Downloaded-Packages=true \
+    bison build-essential ca-certificates curl libevent-dev libncurses-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --chmod=0755 scripts/download.sh /usr/local/bin/download.sh
+
+RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
+    set -eux; \
+    download.sh \
+      "https://github.com/tmux/tmux/releases/download/${TMUX_VERSION}/tmux-${TMUX_VERSION}.tar.gz" \
+      "$TMUX_SHA256" /tmp/tmux.tar.gz; \
+    mkdir -p /tmp/tmux-src; \
+    tar -xzf /tmp/tmux.tar.gz -C /tmp/tmux-src --strip-components=1; \
+    cd /tmp/tmux-src; \
+    ./configure --prefix=/usr/local; \
+    make -j"$(nproc)"; \
+    make DESTDIR=/out install; \
+    strip /out/usr/local/bin/tmux; \
+    test "$(/out/usr/local/bin/tmux -V)" = "tmux ${TMUX_VERSION}"; \
+    rm -rf /tmp/tmux-src /tmp/tmux.tar.gz
+
+# ------------------------------------------------------------------------------
 # Stage: python-runtime — the pinned Python 3.14.10 with development headers.
 # Only /usr/local is copied forward, matching the v1.7.5 reference.
 # ------------------------------------------------------------------------------
@@ -145,6 +182,7 @@ ARG GLAB_SHA256=45d86ac243d76370c5c9e0bcd7766e4fe3096b842a871acf0736d94c8a9a6536
 ARG BRIGHTDATA_CLI_VERSION=0.4.2
 ARG NPM_VERSION=12.2.3
 ARG PLAYWRIGHT_VERSION=1.65.2
+ARG TMUX_VERSION=3.8
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -174,12 +212,12 @@ RUN set -eux; \
     test "$(python3 --version)" = "Python ${PYTHON_VERSION}"; \
     python3 -m pip --version >/dev/null
 
-# Base runtime dependencies: bash login shell, tmux, ttyd, agy, s6-overlay.
+# Base runtime dependencies: bash login shell, libevent (for tmux 3.8), ttyd, agy, s6-overlay.
 RUN --mount=type=cache,id=holygravity-apt-runtime,target=/var/cache/apt,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean \
     && apt-get update && apt-get install -y --no-install-recommends \
     -o APT::Keep-Downloaded-Packages=true \
-    bash ca-certificates curl git less passwd procps tmux tzdata unzip xz-utils \
+    bash ca-certificates curl git less libevent-core-2.1-7 passwd procps tzdata unzip xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # Non-root runtime user. The official Node slim image already owns UID/GID
@@ -194,6 +232,8 @@ RUN usermod -l dev -d /home/dev -m node \
 COPY --from=artifacts /out/s6root/ /
 COPY --from=artifacts /out/usr/local/bin/ttyd /usr/local/bin/ttyd
 COPY --from=artifacts /out/home/dev/.local/bin/agy /home/dev/.local/bin/agy
+COPY --from=tmux-builder /out/usr/local/bin/tmux /usr/local/bin/tmux
+COPY --from=tmux-builder /out/usr/local/share/man/man1/tmux.1 /usr/local/share/man/man1/tmux.1
 
 RUN ln -sfn agy /home/dev/.local/bin/antigravity \
     && chown -R dev:dev /home/dev/.local
@@ -246,11 +286,14 @@ RUN set -eux; \
     runuser -u dev -- env HOME=/home/dev bash -lc 'for cmd in node npm python3 pip gcc g++ clang clang++ llvm-config-14 ld.lld cmake ninja gdb make go rustc cargo dotnet flutter dart tsc uv; do command -v "$cmd" >/dev/null; done'; \
     runuser -u dev -- env HOME=/home/dev bash -lc 'node --version; python3 --version; go version; rustc --version; dotnet --version; tsc --version; uv --version; llvm-config-14 --version; ld.lld --version'
 
-# Build-time assertion: the pinned agy version must be the one in the image.
+# Build-time assertion: the pinned agy and tmux versions must be the ones in the image.
 RUN set -eux; \
     agy_version="$(HOME=/tmp /home/dev/.local/bin/agy --version 2>&1)"; \
     printf '[build] agy --version: %s\n' "$agy_version"; \
-    printf '%s\n' "$agy_version" | grep -Fq "1.5.24"
+    printf '%s\n' "$agy_version" | grep -Fq "1.5.24"; \
+    tmux_version="$(/usr/local/bin/tmux -V 2>&1)"; \
+    printf '[build] tmux -V: %s\n' "$tmux_version"; \
+    test "$tmux_version" = "tmux ${TMUX_VERSION}"
 
 # Runtime-UID-independent toolchain writability (#23). The runtime dev user is
 # remapped to PUID:PGID, so its UID normally differs from this build's 1000.

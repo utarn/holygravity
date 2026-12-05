@@ -101,6 +101,7 @@ const pinnedArgNames = [
   'PLAYWRIGHT_VERSION',
   'AGY_VERSION',
   'TTYD_VERSION',
+  'TMUX_VERSION',
 ];
 
 test('every .env.example variable is documented', () => {

@@ -11,7 +11,9 @@
 #     ttyd WebSocket, and leaves a tmux session named `agy` running the agy TUI
 #   - reconnecting to /agy resumes the same tmux session
 #   - fresh agy shows the headless Google OAuth login screen
-#   - tmux truecolor/mouse/scrollback settings are in effect
+#   - tmux 3.8 truecolor/hyperlinks/extended-keys/mouse/scrollback settings are in effect
+#   - multi-line OSC 8 hyperlinks (Google OAuth URL) remain clickable across wrapped
+#     lines and survive browser reconnects
 #   - bundled Antigravity CLI skills (utarn/engineer-skills + obra/superpowers)
 #     are staged in /usr/local/share/holygravity/skills and seeded into
 #     /home/dev/.gemini/config/skills with PUID:PGID ownership
@@ -194,6 +196,8 @@ const { chromium } = require('playwright');
 
 const url = process.env.HG_URL;
 const password = process.env.HG_PASSWORD;
+const checkLinks = process.env.HG_CHECK_LINKS === '1';
+const advanceOauth = process.env.HG_ADVANCE_OAUTH === '1';
 
 (async () => {
   const browser = await chromium.launch({
@@ -206,6 +210,11 @@ const password = process.env.HG_PASSWORD;
     viewport: { width: 1280, height: 800 },
   });
   const page = await context.newPage();
+  const dialogs = [];
+  page.on('dialog', async (dialog) => {
+    dialogs.push(dialog.message());
+    await dialog.dismiss();
+  });
   let websocketUrl = null;
   let frames = 0;
   page.on('websocket', (websocket) => {
@@ -234,7 +243,73 @@ const password = process.env.HG_PASSWORD;
   if (frames < 1) {
     throw new Error('no terminal frames received over the WebSocket');
   }
-  console.log(`agy-playwright-ok ws=${websocketUrl} frames=${frames} page=${page.url()}`);
+
+  let linkSummary = '';
+  if (checkLinks) {
+    await page.waitForFunction(() => window.term && window.term._core, { timeout: 15000 });
+    await page.waitForTimeout(800);
+    if (advanceOauth) {
+      await page.keyboard.press('Enter');
+    }
+    const oauthDeadline = Date.now() + 20000;
+    let oauthReady = false;
+    while (Date.now() < oauthDeadline) {
+      oauthReady = await page.evaluate(() => {
+        const buf = window.term._core._bufferService.buffer;
+        for (let y = 0; y < buf.lines.length; y += 1) {
+          const line = buf.lines.get(y);
+          if (line && line.translateToString(true).includes('accounts.google.com/o/oauth2/auth')) {
+            return true;
+          }
+        }
+        return false;
+      });
+      if (oauthReady) break;
+      await page.waitForTimeout(300);
+    }
+    if (!oauthReady) {
+      throw new Error('OAuth URL did not appear in /agy terminal');
+    }
+    await page.waitForTimeout(400);
+
+    const oscInfo = await page.evaluate(async () => {
+      const core = window.term._core;
+      const buf = core._bufferService.buffer;
+      const oscProvider = core._linkProviderService.linkProviders[0];
+      const oscLines = [];
+      for (let y = 0; y < buf.lines.length; y += 1) {
+        const links = await new Promise((resolve) => oscProvider.provideLinks(y + 1, (l) => resolve(l || [])));
+        for (const link of links) {
+          if (link.text.includes('accounts.google.com/o/oauth2/auth') && link.text.includes('&state=')) {
+            oscLines.push({ y: y + 1, len: link.text.length, range: link.range });
+          }
+        }
+      }
+      const rect = core.screenElement.getBoundingClientRect();
+      const cellW = core._renderService.dimensions.css.cell.width;
+      const cellH = core._renderService.dimensions.css.cell.height;
+      return { oscLines, rect: { left: rect.left, top: rect.top }, cellW, cellH };
+    });
+
+    if (oscInfo.oscLines.length < 2) {
+      throw new Error(`expected >= 2 wrapped OSC 8 OAuth URL lines, got ${oscInfo.oscLines.length}`);
+    }
+    // Click the second wrapped line (where WebLinksAddon regex detects nothing).
+    const secondLine = oscInfo.oscLines[1];
+    const clickX = oscInfo.rect.left + oscInfo.cellW * (secondLine.range.start.x + 5);
+    const clickY = oscInfo.rect.top + oscInfo.cellH * (secondLine.y - 0.5);
+    await page.mouse.move(clickX, clickY);
+    await page.waitForTimeout(150);
+    await page.mouse.click(clickX, clickY);
+    await page.waitForTimeout(300);
+
+    if (dialogs.length < 1 || !dialogs[0].includes('accounts.google.com/o/oauth2/auth') || !dialogs[0].includes('&state=')) {
+      throw new Error(`clicking continuation OSC 8 line did not open the full OAuth URL (dialogs=${dialogs.length})`);
+    }
+    linkSummary = ` osc_lines=${oscInfo.oscLines.length} osc_len=${oscInfo.oscLines[0].len}`;
+  }
+
+  console.log(`agy-playwright-ok ws=${websocketUrl} frames=${frames} page=${page.url()}${linkSummary}`);
   await context.close();
   await browser.close();
 })().catch((error) => {
@@ -244,10 +319,14 @@ const password = process.env.HG_PASSWORD;
 NODE
 
 run_playwright() {
+    local check_links="${1:-0}"
+    local advance_oauth="${2:-0}"
     compose exec -T -u dev -e HOME="$PW_HOME" \
         -e NODE_PATH=/usr/local/lib/node_modules \
         -e HG_URL="http://127.0.0.1:7681/agy" \
         -e HG_PASSWORD="$PASSWORD" \
+        -e HG_CHECK_LINKS="$check_links" \
+        -e HG_ADVANCE_OAUTH="$advance_oauth" \
         "$SERVICE" taskset -c 0-3 node /tmp/hg-agy-playwright.cjs 2>&1 | tr -d '\r'
 }
 
@@ -287,18 +366,41 @@ done
 printf '[agy-session] agy login screen: %s\n' "$login_line"
 
 # ---------- tmux configuration in effect ----------
+tmux_version="$(tmux_exec -V | tr -d '\r')"
+[ "$tmux_version" = "tmux 3.8" ] \
+    || fail "tmux version is '${tmux_version}', expected 'tmux 3.8'"
+
 global_options="$(tmux_exec show-options -g | tr -d '\r')"
 printf '%s\n' "$global_options" | grep -qx 'history-limit 50000' \
     || fail "tmux history-limit is not 50000"
 printf '%s\n' "$global_options" | grep -qx 'mouse on' \
     || fail "tmux mouse is not on"
 
+window_options="$(tmux_exec show-options -gw | tr -d '\r')"
+printf '%s\n' "$window_options" | grep -qx 'allow-passthrough on' \
+    || fail "tmux allow-passthrough is not on"
+
 server_options="$(tmux_exec show-options -s | tr -d '\r')"
 printf '%s\n' "$server_options" | grep -qx 'default-terminal tmux-256color' \
     || fail "tmux default-terminal is not tmux-256color"
-printf '%s\n' "$server_options" | grep -Fq 'terminal-overrides[0] *256col*:Tc' \
+printf '%s\n' "$server_options" | grep -qx 'extended-keys on' \
+    || fail "tmux extended-keys is not on"
+printf '%s\n' "$server_options" | grep -Eq '^terminal-overrides\[[0-9]+\] \*256col\*:Tc$' \
     || fail "tmux truecolor terminal-overrides are missing"
-printf '[agy-session] tmux config: history-limit=50000 mouse=on default-terminal=tmux-256color truecolor=on\n'
+printf '%s\n' "$server_options" | grep -Eq '^terminal-features\[[0-9]+\] \*:hyperlinks$' \
+    || fail "tmux hyperlinks terminal-features are missing"
+printf '%s\n' "$server_options" | grep -Eq '^terminal-features\[[0-9]+\] \*:extkeys$' \
+    || fail "tmux extkeys terminal-features are missing"
+printf '[agy-session] tmux config: version=%s history-limit=50000 mouse=on default-terminal=tmux-256color truecolor=on hyperlinks=on extkeys=on passthrough=on\n' "$tmux_version"
+
+# ---------- Multi-line OSC 8 hyperlinks (Google OAuth URL) ----------
+if ! osc_out="$(run_playwright 1 1)"; then
+    printf '%s\n' "$osc_out" >&2
+    fail "Playwright multi-line OSC 8 hyperlink check failed on /agy"
+fi
+printf '[agy-session] playwright osc8 %s\n' "$osc_out"
+printf '%s\n' "$osc_out" | grep -q 'osc_lines=' \
+    || fail "Playwright did not verify multi-line OSC 8 hyperlinks"
 
 # ---------- Bundled Antigravity CLI skills ----------
 # shellcheck disable=SC2016  # $HOME and loop vars expand inside the container subshell
@@ -332,14 +434,16 @@ skills_summary="$(exec_dev bash -ec '
 ' | tr -d '\r')" || fail "Antigravity CLI skills were not seeded properly into ~/.gemini/config/skills"
 printf '[agy-session] skills %s\n' "$skills_summary"
 
-# ---------- Reconnect resumes the same session ----------
-if ! reconnect_out="$(run_playwright)"; then
+# ---------- Reconnect resumes the same session and preserves OSC 8 links ----------
+if ! reconnect_out="$(run_playwright 1 0)"; then
     printf '%s\n' "$reconnect_out" >&2
-    fail "Playwright could not reconnect to /agy"
+    fail "Playwright could not reconnect to /agy or OSC 8 links did not survive reconnect"
 fi
 printf '[agy-session] playwright reconnect %s\n' "$reconnect_out"
 printf '%s\n' "$reconnect_out" | grep -q 'agy-playwright-ok' \
     || fail "reconnect did not establish the /agy terminal"
+printf '%s\n' "$reconnect_out" | grep -q 'osc_lines=' \
+    || fail "reconnect did not preserve multi-line OSC 8 hyperlinks"
 
 if ! tmux_exec has-session -t agy >/dev/null 2>&1; then
     fail "tmux session 'agy' did not survive the browser reconnect"

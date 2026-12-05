@@ -1,5 +1,25 @@
 # HolyGravity
 
+**Run it in one line.** The setup script clones the repository, writes a `.env`
+with generated terminal and PostgreSQL passwords, creates the bind-mount
+directories, pulls the published image (falling back to a local build), and
+starts the stack. It prints the terminal URL and password when it finishes.
+
+Linux and macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/utarn/holygravity/main/scripts/setup.sh | bash
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/utarn/holygravity/main/scripts/setup.ps1 | iex
+```
+
+Prefer the manual path, or need the annotated Compose file? Use the
+[manual quick start](#manual-quick-start).
+
 HolyGravity is an **Antigravity-first coding container**: a standalone, amd64 Linux
 image that vendors the pinned Antigravity CLI (`agy`), a password-protected browser
 terminal, and a broad language/compiler toolchain. It runs on any Docker host as a
@@ -12,7 +32,7 @@ mounts, and exposes exactly one authenticated port.
 - The image is `linux/amd64` only. Native on Linux x86_64; emulated or virtualized
   elsewhere (see the [platform matrix](#platform-support-matrix)).
 
-## Quick start
+## Manual quick start
 
 Prerequisites: Docker Engine or Docker Desktop with Compose v2, network reach to
 `registry2.zarimpun.com` for the publicly pullable `ddmt/debian-dev` base image
@@ -60,6 +80,22 @@ archives in parallel (four at a time by default; set
 Dockerfile or script change reuses those cached files instead of downloading
 them again. The cache lives in the local builder cache; `docker builder prune`
 clears it and `--no-cache` forces a from-scratch build.
+
+### Setup script options
+
+Both scripts accept the same settings as environment variables, which is how
+you pass options through the one-liners (`irm | iex` cannot forward arguments).
+Bash also accepts the equivalent flags.
+
+| Variable | Flag (bash) | Default | Meaning |
+| --- | --- | --- | --- |
+| `HOLYGRAVITY_SETUP_DIR` | `--dir` | `./holygravity` | Directory to clone into when not already in a checkout. |
+| `HOLYGRAVITY_SETUP_REF` | `--ref` | `main` | Branch or tag to clone. |
+| `HOLYGRAVITY_SETUP_START` | `--no-start` | `1` | Set to `0` to configure only and start nothing. |
+| `HOLYGRAVITY_SETUP_BUILD` | `--build` | `0` | Set to `1` to skip the pull and build locally. |
+| `HOLYGRAVITY_SETUP_COMPOSE` | `--full` | `quick` | Set to `full` to use `docker-compose.full.yaml`. |
+
+An existing `.env` is never modified. Re-running the script is safe.
 
 ### Sign in to Antigravity (`agy`)
 
@@ -414,7 +450,8 @@ with `TTYD_PASSWORD`.
 │   └── runner-provisioning.md # self-hosted publish runner runbook
 ├── s6-overlay/s6-rc.d/        # supervised terminal services
 ├── scripts/                   # entrypoint, router, installers, release gate,
-│                              # and publish-debian-dev.mjs
+│                              # auto-setup (setup.sh / setup.ps1), and
+│                              # publish-debian-dev.mjs
 └── tests/                     # smoke suites and contract tests
 ```
 

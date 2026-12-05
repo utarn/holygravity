@@ -248,3 +248,33 @@ test('setup.ps1 preserves an existing CRLF .env and paths with spaces when pwsh 
   assert.ok(existsSync(join(dir, 'agent area')));
   assert.equal(statSync(join(dir, 'agent area')).mode & 0o777, 0o700);
 });
+
+test('README puts both one-liners above the manual quick start', () => {
+  const readme = read('README.md');
+  const manual = readme.indexOf('## Manual quick start');
+  assert.notEqual(manual, -1, 'README must have a Manual quick start section');
+
+  const bashLine =
+    'curl -fsSL https://raw.githubusercontent.com/utarn/holygravity/main/scripts/setup.sh | bash';
+  const psLine =
+    'irm https://raw.githubusercontent.com/utarn/holygravity/main/scripts/setup.ps1 | iex';
+
+  const bashAt = readme.indexOf(bashLine);
+  const psAt = readme.indexOf(psLine);
+  assert.ok(bashAt > -1 && bashAt < manual, 'bash one-liner must precede manual steps');
+  assert.ok(psAt > -1 && psAt < manual, 'PowerShell one-liner must precede manual steps');
+
+  const firstThirtyLines = readme.split('\n').slice(0, 30).join('\n');
+  assert.ok(firstThirtyLines.includes(bashLine), 'bash one-liner must be in the top 30 lines');
+  assert.ok(firstThirtyLines.includes(psLine), 'PowerShell one-liner must be in the top 30 lines');
+
+  for (const name of [
+    'HOLYGRAVITY_SETUP_DIR',
+    'HOLYGRAVITY_SETUP_REF',
+    'HOLYGRAVITY_SETUP_START',
+    'HOLYGRAVITY_SETUP_BUILD',
+    'HOLYGRAVITY_SETUP_COMPOSE',
+  ]) {
+    assert.ok(readme.includes(name), `README must document ${name}`);
+  }
+});

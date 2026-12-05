@@ -30,6 +30,7 @@ set -Eeuo pipefail
 : "${BRIGHTDATA_CLI_VERSION:?BRIGHTDATA_CLI_VERSION is required}"
 : "${NPM_VERSION:?NPM_VERSION is required}"
 : "${PNPM_VERSION:?PNPM_VERSION is required}"
+: "${PGDG_KEY_SHA256:?PGDG_KEY_SHA256 is required}"
 : "${PLAYWRIGHT_VERSION:?PLAYWRIGHT_VERSION is required}"
 : "${DOCKER_CLI_VERSION:?DOCKER_CLI_VERSION is required}"
 : "${DOCKER_CLI_SHA256:?DOCKER_CLI_SHA256 is required}"
@@ -70,9 +71,23 @@ apt_packages=(
   htop btop iotop sysstat lsof strace ncdu iftop nethogs psmisc pciutils usbutils
   lm-sensors smartmontools nvme-cli net-tools iproute2 iputils-ping dnsutils
   mtr-tiny tcpdump linux-perf
-  postgresql-client redis-tools sqlite3 default-mysql-client
+  postgresql-client-19 redis-tools sqlite3 default-mysql-client
   fonts-liberation2 fonts-dejavu-core fonts-noto-core fonts-noto-color-emoji
 )
+
+# The Debian bookworm archive only ships the PostgreSQL 15 client, but the
+# companion database service is PostgreSQL 19. Add the PGDG archive (its key
+# pinned by SHA-256) and install postgresql-client-19 from there.
+echo "[developer-tools] adding the PGDG PostgreSQL 19 apt repository"
+install -d -m 0755 /usr/share/postgresql-common/pgdg
+"$DOWNLOAD_SCRIPT" \
+  "https://www.postgresql.org/media/keys/ACCC4CF8.asc" \
+  "$PGDG_KEY_SHA256" /tmp/pgdg.asc
+install -m 0644 /tmp/pgdg.asc /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+rm -f /tmp/pgdg.asc
+printf '%s\n' \
+  'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main' \
+  > /etc/apt/sources.list.d/pgdg.list
 
 echo "[developer-tools] installing apt packages"
 # Keep downloaded .debs in the BuildKit cache mount instead of letting the
@@ -287,7 +302,15 @@ assert_nonempty "fd --version" "$(fd --version)"
 assert_nonempty "bat --version" "$(bat --version | head -n 1)"
 assert_nonempty "fzf --version" "$(fzf --version)"
 assert_nonempty "tmux -V" "$(tmux -V)"
-assert_nonempty "psql --version" "$(psql --version)"
+psql_version="$(psql --version)"
+assert_nonempty "psql --version" "$psql_version"
+case "$psql_version" in
+  *"(PostgreSQL) 19."*) ;;
+  *)
+    echo "[developer-tools] ERROR: expected the PostgreSQL 19 client, got: ${psql_version}" >&2
+    exit 1
+    ;;
+esac
 assert_nonempty "redis-cli --version" "$(redis-cli --version)"
 assert_nonempty "sqlite3 --version" "$(sqlite3 --version)"
 assert_nonempty "mysql --version" "$(mysql --version)"

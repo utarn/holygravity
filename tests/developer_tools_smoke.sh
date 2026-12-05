@@ -196,7 +196,7 @@ fi
 printf '[devtools] %-20s %s\n' "sshd host mapping" "none (container network only)"
 
 # ---------- Database clients ----------
-check_contains "psql --version" "PostgreSQL" "$(dev_exec psql --version | tr -d '\r')"
+check_contains "psql --version" "(PostgreSQL) 19." "$(dev_exec psql --version | tr -d '\r')"
 check_contains "redis-cli --version" "redis-cli" "$(dev_exec redis-cli --version | tr -d '\r')"
 check_nonempty "sqlite3 --version" "$(dev_exec sqlite3 --version | tr -d '\r')"
 check_nonempty "mysql --version" "$(dev_exec mysql --version | tr -d '\r')"

@@ -174,6 +174,7 @@ closed.
 | Docker Buildx plugin (`docker buildx`) | 0.39.1 | Installed in `/usr/local/lib/docker/cli-plugins`. |
 | Antigravity skills (`utarn/engineer-skills`, `obra/superpowers`) | 1.8.4 / 7.0.2 | 68 skills staged in `/usr/local/share/holygravity/skills` and auto-seeded into `~/.gemini/config/skills`. |
 | PostgreSQL (Compose service) | 19.0-trixie | Companion database container on the shared bridge network with persistent volume `postgres_data:/var/lib/postgresql`. |
+| PostgreSQL client (`psql`) | 19.x | Installed from the PGDG PostgreSQL 19 apt repository (Debian bookworm only ships the 15 client); connects to the companion `postgres:19.0-trixie` service. |
 
 The C/C++ toolchain includes `gcc`/`g++` (`build-essential`), `clang`/`LLD`/`LLVM 14`,
 CMake, Ninja, gdb, make, `pkg-config`, autotools, and `libpq-dev` for native PostgreSQL
@@ -341,7 +342,7 @@ is written with mode `0600`; `agy` is the only writer.
 
 Images are published as `registry2.zarimpun.com/ddmt/holygravity` for
 `linux/amd64` by `.github/workflows/publish-image.yml`. The image and application
-version lives in [VERSION](VERSION) (currently `1.0.4`).
+version lives in [VERSION](VERSION) (currently `1.0.5`).
 
 | Tag | When |
 | --- | --- |
@@ -505,7 +506,7 @@ with `TTYD_PASSWORD`.
 
 ```text
 .
-├── VERSION                    # HolyGravity image and application version (1.0.4)
+├── VERSION                    # HolyGravity image and application version (1.0.5)
 ├── Dockerfile                 # amd64 build; pinned downloads and checksums
 ├── Dockerfile.debian-dev      # reusable Debian build base (deps + tmux 3.8)
 ├── docker-compose.yaml        # quick stack

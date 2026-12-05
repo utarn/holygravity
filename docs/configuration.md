@@ -57,9 +57,9 @@ profile on a workstation.
 Both Compose files run a companion `postgres` service (official PostgreSQL 19.0)
 on the shared `holygravity` user-defined bridge network and pass standard
 `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, and `DATABASE_URL`
-connection variables into the `holygravity` container so `psql` and Go, Rust,
-C/C++, Node, and Python database drivers connect immediately without extra
-setup.
+connection variables into the `holygravity` container so the bundled PostgreSQL
+19 `psql` client and Go, Rust, C/C++, Node, and Python database drivers connect
+immediately without extra setup.
 
 | Variable | Default | Meaning / override |
 | --- | --- | --- |

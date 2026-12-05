@@ -156,6 +156,8 @@ ARG GLAB_SHA256=45d86ac243d76370c5c9e0bcd7766e4fe3096b842a871acf0736d94c8a9a6536
 ARG BRIGHTDATA_CLI_VERSION=0.4.2
 ARG NPM_VERSION=12.2.3
 ARG PNPM_VERSION=12.16.1
+# PostgreSQL apt archive signing key (ACCC4CF8), pinned by file SHA-256.
+ARG PGDG_KEY_SHA256=0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76
 ARG PLAYWRIGHT_VERSION=1.65.2
 ARG TMUX_VERSION=3.8
 ARG DOCKER_CLI_VERSION=29.10.1
@@ -370,7 +372,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # s6-overlay runs as PID 1; the entrypoint prepares the filesystem first.
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
-ARG HOLYGRAVITY_VERSION=1.0.4
+ARG HOLYGRAVITY_VERSION=1.0.5
 COPY VERSION /usr/local/share/holygravity/VERSION
 ENV HOLYGRAVITY_VERSION=${HOLYGRAVITY_VERSION}
 LABEL org.opencontainers.image.title="HolyGravity" \

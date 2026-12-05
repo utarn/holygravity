@@ -81,16 +81,24 @@ test('the tag unit tests run before the build', () => {
     assert.ok(nodeTest < build, 'node tests should precede the build');
 });
 
-test('the built image is pushed directly without a release gate', () => {
-    const build = indexOfOrFail('docker buildx build');
-    const push = indexOfOrFail('docker push');
-    assert.ok(build < push, 'the build must complete before docker push');
+test('the image is built and pushed directly without a local load or release gate', () => {
+    assert.match(workflow, /docker buildx build "\$\{build_args\[@\]\}"/);
+    assert.match(workflow, /build_args=\(--platform linux\/amd64 --push\)/);
+    assert.doesNotMatch(workflow, /docker tag /);
+    assert.doesNotMatch(workflow, /docker push /);
+    assert.doesNotMatch(workflow, /--load/);
     assert.doesNotMatch(workflow, /release-verify\.sh/);
     assert.doesNotMatch(workflow, /upload-artifact/);
 });
 
+test('registry login happens before the push-capable build', () => {
+    const login = indexOfOrFail('docker login "$REGISTRY"');
+    const build = indexOfOrFail('docker buildx build');
+    assert.ok(login < build, 'registry login must precede the build that pushes');
+});
+
 test('the build is linux/amd64 only with no emulation and passes HOLYGRAVITY_VERSION', () => {
-    assert.match(workflow, /docker buildx build --platform linux\/amd64 --load -t "\$LOCAL_IMAGE"/);
+    assert.match(workflow, /build_args=\(--platform linux\/amd64 --push\)/);
     assert.match(workflow, /--build-arg "HOLYGRAVITY_VERSION=\$\{build_version\}"/);
     assert.doesNotMatch(workflow, /arm64/i);
     assert.doesNotMatch(workflow, /platforms:/);
@@ -108,12 +116,12 @@ test('Docker credentials are isolated and never printed', () => {
     assert.doesNotMatch(workflow, /echo[^\n]*REGISTRY_USERNAME/);
 });
 
-test('every computed tag is tagged and pushed and failures are fatal', () => {
+test('every computed tag is passed to buildx and the digest is reported', () => {
     assert.match(workflow, /read -r -a tag_list <<< "\$TAGS"/);
-    assert.match(workflow, /docker tag "\$LOCAL_IMAGE" "\$\{IMAGE_NAME\}:\$\{tag\}"/);
-    assert.match(workflow, /docker push "\$\{IMAGE_NAME\}:\$\{tag\}"/);
+    assert.match(workflow, /build_args\+=\(--tag "\$\{IMAGE_NAME\}:\$\{tag\}"\)/);
+    assert.match(workflow, /--metadata-file "\$\{RUNNER_TEMP\}\/build-metadata\.json"/);
+    assert.match(workflow, /containerimage\.digest/);
     assert.match(workflow, /set -euo pipefail/);
-    assert.match(workflow, /docker inspect --format '\{\{index \.RepoDigests 0\}\}'/);
     assert.match(workflow, /GITHUB_STEP_SUMMARY/);
 });
 

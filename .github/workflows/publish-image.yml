@@ -13,9 +13,10 @@ run-name: >-
 #   registry2.zarimpun.com/ddmt/holygravity:v<version>    v-prefixed version tag
 #   registry2.zarimpun.com/ddmt/holygravity:sha-<commit>  immutable per-commit tag
 #
-# Builds run natively on the dedicated self-hosted x86_64 runner. The image is
-# built locally and the pre-computed tags are pushed directly. No emulation and
-# no multi-platform manifest.
+# Builds run natively on the dedicated self-hosted x86_64 runner. BuildKit
+# pushes the pre-computed tags directly to the registry, so the runner never
+# exports or imports a full local image. No emulation and no multi-platform
+# manifest.
 #
 # Required repository secrets (rotated separately in #27):
 #   REGISTRY_USERNAME  registry2.zarimpun.com account with push access.
@@ -52,7 +53,6 @@ permissions:
 env:
   REGISTRY: registry2.zarimpun.com
   IMAGE_NAME: registry2.zarimpun.com/ddmt/holygravity
-  LOCAL_IMAGE: holygravity:publish-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   publish:
@@ -115,26 +115,6 @@ jobs:
             echo "- Primary tag: \`${PRIMARY_TAG}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          # Stable name + keep-state persist the BuildKit state volume across
-          # jobs on this self-hosted runner, so the Dockerfile's cache mounts
-          # (pinned toolchain downloads, npm/pip/apt) survive between runs.
-          name: holygravity-linux
-          keep-state: true
-
-      - name: Build local linux/amd64 image
-        shell: bash
-        env:
-          VERSION: ${{ steps.tags.outputs.version }}
-        run: |
-          set -euo pipefail
-          build_version="${VERSION:-$(tr -d '[:space:]' < VERSION)}"
-          docker buildx build --platform linux/amd64 --load -t "$LOCAL_IMAGE" \
-            --build-arg "HOLYGRAVITY_VERSION=${build_version}" \
-            --resource cpu-quota=400000 --resource cpu-period=100000 .
-
       - name: Log in to the internal registry
         shell: bash
         env:
@@ -147,25 +127,38 @@ jobs:
           printf '%s' "$REGISTRY_PASSWORD" | docker login "$REGISTRY" \
             --username "$REGISTRY_USERNAME" --password-stdin
 
-      - name: Tag and push every computed tag
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Stable name + keep-state persist the BuildKit state volume across
+          # jobs on this self-hosted runner, so the Dockerfile's cache mounts
+          # (pinned toolchain downloads, npm/pip/apt) survive between runs.
+          name: holygravity-linux
+          keep-state: true
+
+      - name: Build and push every computed tag
         shell: bash
         env:
+          VERSION: ${{ steps.tags.outputs.version }}
           TAGS: ${{ steps.tags.outputs.tags }}
           PRIMARY_TAG: ${{ steps.tags.outputs.primary_tag }}
         run: |
           set -euo pipefail
+          build_version="${VERSION:-$(tr -d '[:space:]' < VERSION)}"
           IFS=',' read -r -a tag_list <<< "$TAGS"
+          build_args=(--platform linux/amd64 --push)
           for tag in "${tag_list[@]}"; do
             if [ -z "$tag" ]; then
               echo "::error::empty tag in computed tag list '$TAGS'"
               exit 1
             fi
-            docker tag "$LOCAL_IMAGE" "${IMAGE_NAME}:${tag}"
+            build_args+=(--tag "${IMAGE_NAME}:${tag}")
           done
-          for tag in "${tag_list[@]}"; do
-            docker push "${IMAGE_NAME}:${tag}"
-          done
-          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE_NAME}:${PRIMARY_TAG}")"
+          docker buildx build "${build_args[@]}" \
+            --build-arg "HOLYGRAVITY_VERSION=${build_version}" \
+            --metadata-file "${RUNNER_TEMP}/build-metadata.json" \
+            --resource cpu-quota=400000 --resource cpu-period=100000 .
+          digest="$(node -e 'const fs = require("fs"); const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); process.stdout.write(m["containerimage.digest"] || "");' "${RUNNER_TEMP}/build-metadata.json")"
           if [ -z "$digest" ]; then
             echo "::error::could not resolve a pushed digest for ${PRIMARY_TAG}"
             exit 1

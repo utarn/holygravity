@@ -95,7 +95,10 @@ Bash also accepts the equivalent flags.
 | `HOLYGRAVITY_SETUP_BUILD` | `--build` | `0` | Set to `1` to skip the pull and build locally. |
 | `HOLYGRAVITY_SETUP_COMPOSE` | `--full` | `quick` | Set to `full` to use `docker-compose.full.yaml`. |
 
-An existing `.env` is never modified. Re-running the script is safe.
+An existing `.env` is never modified. Re-running the script is safe. Run it as
+your normal user: it refuses to run as root unless
+`HOLYGRAVITY_SETUP_ALLOW_ROOT=1` is set, because root-owned bind mounts are
+unsupported.
 
 ### Sign in to Antigravity (`agy`)
 

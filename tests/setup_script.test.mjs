@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdtempSync,
@@ -42,7 +43,11 @@ function fixtureRepo(t) {
 function runSetup(dir, args = [], env = {}) {
   return execFileSync('bash', [setupSh, ...args], {
     cwd: dir,
-    env: { ...process.env, ...env },
+    env: {
+      ...process.env,
+      HOLYGRAVITY_SETUP_ALLOW_ROOT: '1',
+      ...env,
+    },
     encoding: 'utf8',
     stdio: 'pipe',
   });
@@ -205,7 +210,7 @@ test('setup.ps1 -NoStart configures a fixture checkout when pwsh is available', 
   const result = spawnSync(
     'pwsh',
     ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
-    { cwd: dir, env: { ...process.env }, encoding: 'utf8' },
+    { cwd: dir, env: { ...process.env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1' }, encoding: 'utf8' },
   );
   assert.equal(result.status, 0, result.stderr);
 
@@ -237,7 +242,7 @@ test('setup.ps1 preserves an existing CRLF .env and paths with spaces when pwsh 
   const result = spawnSync(
     'pwsh',
     ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
-    { cwd: dir, env: { ...process.env }, encoding: 'utf8' },
+    { cwd: dir, env: { ...process.env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1' }, encoding: 'utf8' },
   );
   assert.equal(result.status, 0, result.stderr);
 
@@ -277,4 +282,208 @@ test('README puts both one-liners above the manual quick start', () => {
   ]) {
     assert.ok(readme.includes(name), `README must document ${name}`);
   }
+});
+
+function fakeRootBin(t) {
+  const bin = mkdtempSync(join(tmpdir(), 'holygravity-root-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  writeFileSync(
+    join(bin, 'id'),
+    '#!/bin/sh\nif [ "$1" = "-u" ]; then echo 0; elif [ "$1" = "-g" ]; then echo 0; else exit 1; fi\n',
+    { mode: 0o755 },
+  );
+  return bin;
+}
+
+test('setup.sh treats empty .env values as Compose defaults and never chmods the repo root', (t) => {
+  const dir = fixtureRepo(t);
+  chmodSync(dir, 0o755);
+  writeFileSync(
+    join(dir, '.env'),
+    [
+      'TTYD_PASSWORD=',
+      'POSTGRES_PASSWORD=',
+      'HOLYGRAVITY_AGENT_DIR=',
+      'HOLYGRAVITY_TERMINAL_PORT=',
+      '',
+    ].join('\n'),
+  );
+
+  const output = runSetup(dir, ['--no-start']);
+
+  assert.equal(statSync(dir).mode & 0o777, 0o755, 'repo root must not be chmodded');
+  assert.ok(existsSync(join(dir, 'data/agent')), 'default agent dir must be created');
+  assert.equal(statSync(join(dir, 'data/agent')).mode & 0o777, 0o700);
+  assert.match(output, /http:\/\/127\.0\.0\.1:7681/);
+  assert.match(output, /Password: mdmt/);
+});
+
+test('setup.sh refuses to use the repository root as a credential mount', (t) => {
+  const dir = fixtureRepo(t);
+  chmodSync(dir, 0o755);
+  writeFileSync(join(dir, '.env'), 'HOLYGRAVITY_AGENT_DIR=.\n');
+
+  assert.throws(() => runSetup(dir, ['--no-start']), /repository root|credential/i);
+  assert.equal(statSync(dir).mode & 0o777, 0o755);
+});
+
+test('setup.sh parses inline comments and trailing whitespace like Compose', (t) => {
+  const dir = fixtureRepo(t);
+  writeFileSync(
+    join(dir, '.env'),
+    [
+      'TTYD_PASSWORD=keep-this-password   # old value',
+      'HOLYGRAVITY_WORKSPACE=./work space   # projects',
+      'HOLYGRAVITY_AGENT_DIR=./agent   # creds',
+      'HOLYGRAVITY_GH_CONFIG_DIR="./gh dir"   # gh',
+      '',
+    ].join('\n'),
+  );
+
+  const output = runSetup(dir, ['--no-start']);
+
+  assert.ok(existsSync(join(dir, 'work space')));
+  assert.ok(existsSync(join(dir, 'agent')));
+  assert.ok(!existsSync(join(dir, 'agent   # creds')));
+  assert.ok(existsSync(join(dir, 'gh dir')));
+  assert.equal(statSync(join(dir, 'agent')).mode & 0o777, 0o700);
+  assert.match(output, /Password: keep-this-password/);
+});
+
+test('setup.sh refuses to run as root unless HOLYGRAVITY_SETUP_ALLOW_ROOT=1', (t) => {
+  const dir = fixtureRepo(t);
+  const bin = fakeRootBin(t);
+  const env = { PATH: `${bin}:${process.env.PATH}` };
+
+  assert.throws(
+    () => runSetup(dir, ['--no-start'], { ...env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '0' }),
+    /root/i,
+  );
+
+  const output = runSetup(dir, ['--no-start'], { ...env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1' });
+  assert.match(output, /http:\/\/127\.0\.0\.1:7681/);
+});
+
+test('setup.ps1 treats empty .env values as Compose defaults and never chmods the repo root when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const dir = fixtureRepo(t);
+  chmodSync(dir, 0o755);
+  writeFileSync(
+    join(dir, '.env'),
+    [
+      'TTYD_PASSWORD=',
+      'POSTGRES_PASSWORD=',
+      'HOLYGRAVITY_AGENT_DIR=',
+      'HOLYGRAVITY_TERMINAL_PORT=',
+      '',
+    ].join('\n'),
+  );
+
+  const result = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
+    { cwd: dir, env: { ...process.env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1' }, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(statSync(dir).mode & 0o777, 0o755, 'repo root must not be chmodded');
+  assert.ok(existsSync(join(dir, 'data/agent')));
+  assert.equal(statSync(join(dir, 'data/agent')).mode & 0o777, 0o700);
+  assert.match(result.stdout, /URL:.*7681/);
+  assert.match(result.stdout, /Password: mdmt/);
+});
+
+test('setup.ps1 parses inline comments and trailing whitespace like Compose when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const dir = fixtureRepo(t);
+  writeFileSync(
+    join(dir, '.env'),
+    [
+      'TTYD_PASSWORD=keep-this-password   # old value',
+      'HOLYGRAVITY_WORKSPACE=./work space   # projects',
+      'HOLYGRAVITY_AGENT_DIR=./agent   # creds',
+      'HOLYGRAVITY_GH_CONFIG_DIR="./gh dir"   # gh',
+      '',
+    ].join('\n'),
+  );
+
+  const result = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
+    { cwd: dir, env: { ...process.env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1' }, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(existsSync(join(dir, 'work space')));
+  assert.ok(existsSync(join(dir, 'agent')));
+  assert.ok(!existsSync(join(dir, 'agent   # creds')));
+  assert.ok(existsSync(join(dir, 'gh dir')));
+  assert.equal(statSync(join(dir, 'agent')).mode & 0o777, 0o700);
+});
+
+test('setup.ps1 refuses to run as root unless HOLYGRAVITY_SETUP_ALLOW_ROOT=1 when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  if (process.platform === 'win32') {
+    t.skip('no root guard on Windows');
+    return;
+  }
+  const dir = fixtureRepo(t);
+  const bin = fakeRootBin(t);
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+
+  const refused = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
+    { cwd: dir, env: { ...env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '0' }, encoding: 'utf8' },
+  );
+  assert.notEqual(refused.status, 0);
+
+  const allowed = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
+    { cwd: dir, env: { ...env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1' }, encoding: 'utf8' },
+  );
+  assert.equal(allowed.status, 0, allowed.stderr);
+});
+
+test('setup.ps1 does not leak state when invoked through iex when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const dir = fixtureRepo(t);
+  const pathLiteral = `'${setupPs1.replace(/'/g, "''")}'`;
+  const command = [
+    '$before = $ErrorActionPreference',
+    `$content = Get-Content -LiteralPath ${pathLiteral} -Raw`,
+    'Invoke-Expression $content',
+    '$after = $ErrorActionPreference',
+    'if ($before -ne $after) { Write-Error "preference leaked: $before -> $after"; exit 1 }',
+    "$leaked = @('RepoUrl','ImageRepo','ScriptRoot','SetupDir','SetupRef','SetupStart','SetupBuild','SetupCompose','repoRoot','exitCode','pushed') | Where-Object { Get-Variable -Name $_ -ErrorAction SilentlyContinue }",
+    'if ($leaked) { Write-Error "variables leaked: $($leaked -join \', \')"; exit 1 }',
+    "$leakedFunctions = @('Get-EnvValue','New-MountRoot','Get-RepoRoot') | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }",
+    'if ($leakedFunctions) { Write-Error "functions leaked: $($leakedFunctions -join \', \')"; exit 1 }',
+  ].join('; ');
+
+  const result = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-Command', command],
+    {
+      cwd: dir,
+      env: {
+        ...process.env,
+        HOLYGRAVITY_SETUP_START: '0',
+        HOLYGRAVITY_SETUP_ALLOW_ROOT: '1',
+      },
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
 });

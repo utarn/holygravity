@@ -88,6 +88,13 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ "$(id -u 2>/dev/null || echo 1)" = "0" ]; then
+  if [ "${HOLYGRAVITY_SETUP_ALLOW_ROOT:-0}" != "1" ]; then
+    die "Refusing to run as root. Run setup.sh as the user who will own the workspace, or set HOLYGRAVITY_SETUP_ALLOW_ROOT=1 if you accept root-owned files."
+  fi
+  warn "Running as root; bind-mount roots and .env may be root-owned."
+fi
+
 find_repo_root() {
   if [ -f docker-compose.yaml ] && [ -f .env.example ]; then
     pwd
@@ -145,7 +152,9 @@ resolve_host_gid() {
   printf '%s\n' "$gid"
 }
 
-# Read KEY from an env file without executing it.
+# Read KEY from an env file without executing it. Mirrors Compose's dotenv
+# rules: trim unquoted whitespace, strip whitespace-preceded `#` comments,
+# accept quoted values, and treat an empty value as unset (the default).
 env_get() {
   local file="$1" key="$2" default="$3" line value
   line="$(grep -E "^[[:space:]]*${key}=" "$file" 2>/dev/null | tail -n 1 || true)"
@@ -155,10 +164,32 @@ env_get() {
   fi
   value="${line#*=}"
   value="${value%$'\r'}"
+  value="${value#"${value%%[![:space:]]*}"}"
   case "$value" in
-    \"*\") value="${value#\"}" && value="${value%\"}" ;;
-    \'*\') value="${value#\'}" && value="${value%\'}" ;;
+    \"*)
+      value="${value#\"}"
+      case "$value" in
+        *\"*) value="${value%%\"*}" ;;
+      esac
+      ;;
+    \'*)
+      value="${value#\'}"
+      case "$value" in
+        *\'*) value="${value%%\'*}" ;;
+      esac
+      ;;
+    *)
+      if [ "${value#\#}" != "$value" ]; then
+        value=""
+      else
+        value="${value%%[[:space:]]#*}"
+        value="${value%"${value##*[![:space:]]}"}"
+      fi
+      ;;
   esac
+  if [ -z "$value" ]; then
+    value="$default"
+  fi
   printf '%s' "$value"
 }
 
@@ -176,13 +207,18 @@ env_set() {
 }
 
 ensure_dir() {
-  local repo_root="$1" value="$2" mode="$3" target
+  local repo_root="$1" value="$2" mode="$3" target canonical resolved
   case "$value" in
     /*) target="$value" ;;
     *) target="$repo_root/${value#./}" ;;
   esac
   mkdir -p "$target"
   if [ "$mode" = "700" ]; then
+    canonical="$(cd "$repo_root" 2>/dev/null && pwd -P)" || canonical=""
+    resolved="$(cd "$target" 2>/dev/null && pwd -P)" || resolved=""
+    if [ -n "$resolved" ] && [ "$resolved" = "$canonical" ]; then
+      die "refusing to use the repository root as a credential mount ($value)"
+    fi
     chmod 700 "$target"
   fi
   info "  $target"

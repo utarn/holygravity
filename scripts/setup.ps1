@@ -158,7 +158,13 @@ usage: setup.ps1 [options]
             $text += "$Key=$Value`n"
         }
         $utf8 = New-Object System.Text.UTF8Encoding($false)
-        [System.IO.File]::WriteAllText($Path, $text, $utf8)
+        # [System.IO.File] resolves a relative path against the *process* working
+        # directory, which PowerShell's Push-Location does not update. The
+        # one-liner starts in the caller's directory (not the clone), so resolve
+        # through the PowerShell provider first; otherwise .env is written
+        # outside the checkout and Compose keeps .env.example's local image tag.
+        $resolved = (Resolve-Path -LiteralPath $Path).Path
+        [System.IO.File]::WriteAllText($resolved, $text, $utf8)
     }
 
     function Get-RepoRoot {
@@ -326,6 +332,10 @@ usage: setup.ps1 [options]
             $existingPassword = Get-EnvValue -Path '.env' -Key 'TTYD_PASSWORD' -Default 'mdmt'
             if ([string]::IsNullOrEmpty($existingPassword) -or $existingPassword -eq 'mdmt') {
                 Write-Warn 'Existing .env uses the public default TTYD_PASSWORD. Change it before exposing the terminal.'
+            }
+            $existingImage = Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_IMAGE' -Default 'holygravity:local'
+            if ($SetupBuild -ne '1' -and ($existingImage -eq 'holygravity:local' -or $existingImage -eq '')) {
+                Write-Warn "Existing .env pins HOLYGRAVITY_IMAGE=$existingImage, so the pull uses the local tag. Delete .env or set HOLYGRAVITY_IMAGE=$image to pull the published image."
             }
             Write-Info 'Using existing .env (left unchanged)'
         }

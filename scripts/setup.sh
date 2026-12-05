@@ -286,6 +286,11 @@ else
       warn "Existing .env uses the public default TTYD_PASSWORD. Change it before exposing the terminal."
       ;;
   esac
+  existing_image="$(env_get .env HOLYGRAVITY_IMAGE holygravity:local)"
+  if [ "$SETUP_BUILD" != "1" ] &&
+    { [ -z "$existing_image" ] || [ "$existing_image" = "holygravity:local" ]; }; then
+    warn "Existing .env pins HOLYGRAVITY_IMAGE=${existing_image:-holygravity:local}, so the pull uses the local tag. Delete .env or set HOLYGRAVITY_IMAGE=$image to pull the published image."
+  fi
   info "Using existing .env (left unchanged)"
 fi
 

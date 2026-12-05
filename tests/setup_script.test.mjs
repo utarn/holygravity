@@ -4,6 +4,7 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -217,9 +218,60 @@ test('setup.ps1 -NoStart configures a fixture checkout when pwsh is available', 
   const envText = readFileSync(join(dir, '.env'), 'utf8');
   assert.notEqual(envValue(envText, 'TTYD_PASSWORD'), 'mdmt');
   assert.match(envValue(envText, 'POSTGRES_PASSWORD'), /^[0-9a-f]{48}$/);
+  assert.equal(
+    envValue(envText, 'HOLYGRAVITY_IMAGE'),
+    `registry2.zarimpun.com/ddmt/holygravity:${read('VERSION').trim()}`,
+  );
   assert.ok(existsSync(join(dir, 'workspace')));
   assert.ok(existsSync(join(dir, 'data/agent')));
   assert.equal(statSync(join(dir, 'data/agent')).mode & 0o777, 0o700);
+});
+
+test('setup.ps1 writes .env into the checkout, not the process working directory', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  // The README one-liner starts in the caller's directory and clones into a
+  // subdirectory. [System.IO.File] resolves relative paths against the process
+  // CWD, which Push-Location does not change, so this layout used to write the
+  // generated .env outside the checkout and leave Compose with the local tag.
+  const parent = mkdtempSync(join(tmpdir(), 'holygravity-setup-cwd-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const dir = join(parent, 'holygravity');
+  mkdirSync(join(dir, 'scripts'), { recursive: true });
+  for (const file of ['.env.example', 'docker-compose.yaml', 'VERSION']) {
+    cpSync(join(root, file), join(dir, file));
+  }
+  cpSync(setupPs1, join(dir, 'scripts', 'setup.ps1'));
+
+  const result = spawnSync(
+    'pwsh',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-File',
+      join(dir, 'scripts', 'setup.ps1'),
+      '-NoStart',
+    ],
+    {
+      cwd: parent,
+      env: { ...process.env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1' },
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+
+  const envText = readFileSync(join(dir, '.env'), 'utf8');
+  assert.equal(
+    envValue(envText, 'HOLYGRAVITY_IMAGE'),
+    `registry2.zarimpun.com/ddmt/holygravity:${read('VERSION').trim()}`,
+  );
+  assert.notEqual(envValue(envText, 'TTYD_PASSWORD'), 'mdmt');
+  assert.ok(
+    !existsSync(join(parent, '.env')),
+    '.env must not be written to the process working directory',
+  );
 });
 
 test('setup.ps1 preserves an existing CRLF .env and paths with spaces when pwsh is available', (t) => {

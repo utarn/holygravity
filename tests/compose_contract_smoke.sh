@@ -89,6 +89,7 @@ reach_compose() {
         HOLYGRAVITY_IMAGE="$IMAGE" \
         HOLYGRAVITY_CONTAINER_NAME="$REACH_CONTAINER_NAME" \
         HOLYGRAVITY_TERMINAL_PORT="$REACH_PORT" \
+        HOLYGRAVITY_PUBLISHED_PORTS="${REACH_DEV_PORT}:${CONTAINER_DEV_PORT}" \
         HOLYGRAVITY_WORKSPACE="$REACH_DIR/workspace" \
         HOLYGRAVITY_AGENT_DIR="$REACH_DIR/agent" \
         HOLYGRAVITY_TERMINAL_STATE="$REACH_DIR/terminal" \
@@ -137,8 +138,10 @@ compose_config() {
         -u HOLYGRAVITY_GH_CONFIG_DIR \
         -u HOLYGRAVITY_GLAB_CONFIG_DIR \
         -u HOLYGRAVITY_BDATA_CONFIG_DIR \
+        -u HOLYGRAVITY_DOCKER_SOCKET \
         -u HOLYGRAVITY_TERMINAL_PORT \
         -u HOLYGRAVITY_WEB_PORT \
+        -u HOLYGRAVITY_PUBLISHED_PORTS \
         -u HOLYGRAVITY_IMAGE \
         -u HOLYGRAVITY_CONTAINER_NAME \
         -u HOLYGRAVITY_POSTGRES_IMAGE \
@@ -274,15 +277,28 @@ expected_volumes = {
         os.path.join(repo_root, "data", "bdata")
     ),
 }
-if norm_volumes(quick) != norm_volumes(full):
-    error(f"bind mounts differ: quick={norm_volumes(quick)} full={norm_volumes(full)}")
-for label, service in (("quick", quick), ("full", full)):
+full_expected_volumes = {
+    **expected_volumes,
+    "/var/run/docker.sock": "/var/run/docker.sock",
+}
+full_core_volumes = [
+    entry for entry in norm_volumes(full) if entry[2] != "/var/run/docker.sock"
+]
+if norm_volumes(quick) != full_core_volumes:
+    error(
+        f"core bind mounts differ: quick={norm_volumes(quick)} "
+        f"full(core)={full_core_volumes}"
+    )
+for label, service, expected_map in (
+    ("quick", quick, expected_volumes),
+    ("full", full, full_expected_volumes),
+):
     by_target = {
         volume.get("target"): volume for volume in service.get("volumes") or []
     }
-    if len(by_target) != len(expected_volumes):
-        error(f"{label}: expected {len(expected_volumes)} bind mounts, got {len(by_target)}")
-    for target, source in expected_volumes.items():
+    if len(by_target) != len(expected_map):
+        error(f"{label}: expected {len(expected_map)} bind mounts, got {len(by_target)}")
+    for target, source in expected_map.items():
         volume = by_target.get(target)
         if volume is None:
             error(f"{label}: missing bind mount for {target}")
@@ -303,6 +319,7 @@ required_env = {
     "PGID": "1000",
     "NODE_OPTIONS": "",
     "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+    "HOLYGRAVITY_PUBLISHED_PORTS": "",
     "PGHOST": "postgres",
     "PGPORT": "5432",
     "PGUSER": "holygravity",
@@ -435,7 +452,7 @@ if errors:
 
 print(
     "[compose-contract] parity: terminal=127.0.0.1:7681->7681 "
-    "mounts=6(workspace+agent+terminal+gh+glab+bdata) env=12 keys "
+    "mounts=6(quick)+docker.sock(full) env=13 keys "
     "postgres=19.0-trixie(postgres_data:/var/lib/postgresql,shm=256m,pg_isready) "
     "restart=unless-stopped shm=2g network=bridge(holygravity) extra_hosts=host-gateway"
 )
@@ -479,12 +496,15 @@ check_full_annotations() {
     local -a markers=(
         'HOLYGRAVITY_TERMINAL_PORT'
         'HOLYGRAVITY_WEB_PORT'
+        'HOLYGRAVITY_PUBLISHED_PORTS'
         'HOLYGRAVITY_WORKSPACE'
         'HOLYGRAVITY_AGENT_DIR'
         'HOLYGRAVITY_TERMINAL_STATE'
         'HOLYGRAVITY_GH_CONFIG_DIR'
         'HOLYGRAVITY_GLAB_CONFIG_DIR'
         'HOLYGRAVITY_BDATA_CONFIG_DIR'
+        'HOLYGRAVITY_DOCKER_SOCKET'
+        '/var/run/docker.sock'
         'HOLYGRAVITY_IMAGE'
         'HOLYGRAVITY_POSTGRES_IMAGE'
         'HOLYGRAVITY_POSTGRES_CONTAINER_NAME'
@@ -593,7 +613,7 @@ PY
 }
 
 check_reachability() {
-    local sentinel sentinel_body deadline running body pg_probe
+    local sentinel sentinel_body deadline running body pg_probe ports_rule docker_probe
     sentinel="reachability-sentinel-$$.txt"
     sentinel_body="holygravity-reachability-ok-$$"
 
@@ -671,6 +691,18 @@ check_reachability() {
     [ "$pg_probe" = "holygravity:holygravity:ok" ] \
         || fail "psql connectivity from holygravity to postgres failed: ${pg_probe}"
     printf '[compose-contract] postgres connectivity: %s\n' "$pg_probe"
+
+    ports_rule="$(docker exec -u dev -e HOME=/home/dev "$REACH_CONTAINER_ID" \
+        cat /home/dev/.gemini/config/rules/holygravity-ports.md 2>&1 || true)"
+    printf '%s\n' "$ports_rule" | grep -Fq "| 1 | ${CONTAINER_DEV_PORT} | 127.0.0.1:${REACH_DEV_PORT} | tcp |" \
+        || fail "holygravity-ports.md missing expected published port entry: ${ports_rule}"
+    printf '[compose-contract] ports rule verified: %s->%s\n' "$REACH_DEV_PORT" "$CONTAINER_DEV_PORT"
+
+    docker_probe="$(docker exec -u dev -e HOME=/home/dev "$REACH_CONTAINER_ID" \
+        docker version --format '{{.Client.Version}}/{{.Server.Version}}' 2>&1 || true)"
+    printf '%s\n' "$docker_probe" | grep -Eq '^[0-9]+\.[0-9]+.*/[0-9]+\.[0-9]+' \
+        || fail "in-container docker socket access as dev failed: ${docker_probe}"
+    printf '[compose-contract] in-container docker access: %s\n' "$docker_probe"
 
     reach_compose down --volumes --remove-orphans >/dev/null 2>&1 || true
     REACH_CONTAINER_ID=""

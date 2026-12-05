@@ -141,6 +141,12 @@ ARG BRIGHTDATA_CLI_VERSION=0.4.2
 ARG NPM_VERSION=12.2.3
 ARG PLAYWRIGHT_VERSION=1.65.2
 ARG TMUX_VERSION=3.8
+ARG DOCKER_CLI_VERSION=29.10.1
+ARG DOCKER_CLI_SHA256=061642059fa7f2ed9b2f04a327a951cff4249585cf04b2661c2a6539197c9962
+ARG DOCKER_COMPOSE_VERSION=5.8.1
+ARG DOCKER_COMPOSE_SHA256=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+ARG DOCKER_BUILDX_VERSION=0.39.1
+ARG DOCKER_BUILDX_SHA256=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -221,9 +227,9 @@ RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
 # Assert the developer tooling is visible to the non-root dev user in both
 # non-login (s6/`docker exec`) and login (ttyd `bash -l`) environments.
 RUN set -eux; \
-    runuser -u dev -- env HOME=/home/dev bash -ec 'for cmd in gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node playwright chromium htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf; do command -v "$cmd" >/dev/null; done'; \
-    runuser -u dev -- env HOME=/home/dev bash -lec 'for cmd in gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node playwright chromium htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf; do command -v "$cmd" >/dev/null; done'; \
-    runuser -u dev -- env HOME=/home/dev bash -lec 'gh --version; glab --version; bdata --version; brightdata --version; rg --version; fd --version; bat --version; fzf --version; tmux -V; psql --version; redis-cli --version; sqlite3 --version; mysql --version; node --version; playwright --version; chromium --version'
+    runuser -u dev -- env HOME=/home/dev bash -ec 'for cmd in docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node playwright chromium htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf; do command -v "$cmd" >/dev/null; done'; \
+    runuser -u dev -- env HOME=/home/dev bash -lec 'for cmd in docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node playwright chromium htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf; do command -v "$cmd" >/dev/null; done'; \
+    runuser -u dev -- env HOME=/home/dev bash -lec 'docker --version; docker compose version; docker buildx version; gh --version; glab --version; bdata --version; brightdata --version; rg --version; fd --version; bat --version; fzf --version; tmux -V; psql --version; redis-cli --version; sqlite3 --version; mysql --version; node --version; playwright --version; chromium --version'
 
 # Negative assertion: media/document extras are absent from this image.
 RUN set -eux; \
@@ -277,10 +283,12 @@ ARG SUPERPOWERS_SHA256=5f15e6bfa1b628ebabc84f88508b9652f5c7b8cb4529731e266006ba8
 
 COPY scripts/seed-agy-skills.sh /usr/local/bin/seed-agy-skills.sh
 COPY scripts/seed-agy-database-rule.sh /usr/local/bin/seed-agy-database-rule.sh
+COPY scripts/seed-agy-ports-rule.sh /usr/local/bin/seed-agy-ports-rule.sh
 COPY scripts/install-agy-skills.sh /tmp/install-agy-skills.sh
 RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
     chmod 0755 /usr/local/bin/seed-agy-skills.sh \
                /usr/local/bin/seed-agy-database-rule.sh \
+               /usr/local/bin/seed-agy-ports-rule.sh \
     && bash /tmp/install-agy-skills.sh \
     && rm -f /tmp/install-agy-skills.sh
 

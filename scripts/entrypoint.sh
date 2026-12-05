@@ -29,6 +29,8 @@ AGENT_RULES_DIR="$AGENT_CONFIG_DIR/rules"
 SKILLS_STAGE_DIR="${HOLYGRAVITY_SKILLS_STAGE_DIR:-/usr/local/share/holygravity/skills}"
 SEED_SKILLS_SCRIPT="/usr/local/bin/seed-agy-skills.sh"
 SEED_DB_RULE_SCRIPT="/usr/local/bin/seed-agy-database-rule.sh"
+SEED_PORTS_RULE_SCRIPT="/usr/local/bin/seed-agy-ports-rule.sh"
+DOCKER_SOCKET="/var/run/docker.sock"
 CLI_CONFIG_DIR="$DEV_HOME/.config"
 GH_CONFIG_DIR="$CLI_CONFIG_DIR/gh"
 GLAB_CONFIG_DIR="$CLI_CONFIG_DIR/glab-cli"
@@ -89,6 +91,48 @@ prepare_dir() {
     return 0
 }
 
+prepare_docker_socket() {
+    # When the host Docker socket is bind-mounted (docker-compose.full.yaml),
+    # add the runtime `dev` user to the socket's GID group so `docker`,
+    # `docker compose`, and `docker buildx` work without running as root or
+    # modifying permissions on the host socket.
+    [ -S "$DOCKER_SOCKET" ] || return 0
+
+    if is_root; then
+        local sock_gid sock_group
+        sock_gid="$(stat -c '%g' "$DOCKER_SOCKET" 2>/dev/null || true)"
+        if [[ "$sock_gid" =~ ^[0-9]+$ ]] && [ "$sock_gid" -gt 0 ]; then
+            if ! id -G "$DEV_USER" | tr ' ' '\n' | grep -qx "$sock_gid"; then
+                sock_group="$(getent group "$sock_gid" | cut -d: -f1 | head -n1 || true)"
+                if [ -z "$sock_group" ]; then
+                    sock_group="docker"
+                    if getent group "$sock_group" >/dev/null 2>&1; then
+                        groupmod -o -g "$sock_gid" "$sock_group" 2>/dev/null \
+                            || warn "could not update ${sock_group} group to GID ${sock_gid}"
+                    else
+                        groupadd -o -g "$sock_gid" "$sock_group" 2>/dev/null \
+                            || warn "could not create ${sock_group} group with GID ${sock_gid}"
+                    fi
+                fi
+                if usermod -aG "$sock_group" "$DEV_USER" 2>/dev/null; then
+                    log "Added ${DEV_USER} to group ${sock_group} (gid=${sock_gid}) for ${DOCKER_SOCKET}"
+                else
+                    warn "could not add ${DEV_USER} to group ${sock_group} (gid=${sock_gid}) for ${DOCKER_SOCKET}"
+                fi
+            fi
+        fi
+        if ! (runuser -u "$DEV_USER" -- test -r "$DOCKER_SOCKET" 2>/dev/null \
+            && runuser -u "$DEV_USER" -- test -w "$DOCKER_SOCKET" 2>/dev/null); then
+            warn "${DOCKER_SOCKET} is mounted (gid=${sock_gid:-unknown}) but not accessible to ${DEV_USER}; Docker commands may fail"
+        fi
+    else
+        if [ ! -r "$DOCKER_SOCKET" ] || [ ! -w "$DOCKER_SOCKET" ]; then
+            warn "${DOCKER_SOCKET} is mounted but not accessible to $(id -un); Docker commands may fail"
+        fi
+    fi
+    return 0
+}
+
 if [ -z "${TTYD_PASSWORD:-}" ]; then
     log "ERROR: TTYD_PASSWORD is required; there is no default password."
     log "Set TTYD_PASSWORD in the environment (see .env.example) and restart."
@@ -121,6 +165,9 @@ if is_root; then
 else
     log "Non-root startup as $(id -un) (uid=$(id -u), gid=$(id -g)); skipping UID/GID remapping and verifying writability"
 fi
+
+# ---------- Optional host Docker socket ----------
+prepare_docker_socket
 
 # ---------- Directories ----------
 # Bind-mount roots are chowned (root only), never their contents.
@@ -177,6 +224,22 @@ if [ -x "$SEED_DB_RULE_SCRIPT" ]; then
     fi
     "$SEED_DB_RULE_SCRIPT" "${rule_args[@]}" \
         || warn "PostgreSQL rule seeding encountered an error; continuing startup"
+fi
+
+# ---------- Antigravity CLI published-ports rule ----------
+# Write a global rule listing the published application ports from
+# HOLYGRAVITY_PUBLISHED_PORTS so agy prefers running apps on host-reachable
+# ports. Clearing HOLYGRAVITY_PUBLISHED_PORTS removes only a managed rule.
+if [ -x "$SEED_PORTS_RULE_SCRIPT" ]; then
+    ports_rule_args=(
+        --dest-dir "$AGENT_RULES_DIR"
+        --log-prefix "entrypoint"
+    )
+    if is_root; then
+        ports_rule_args+=(--owner "${PUID}:${PGID}" --check-user "$DEV_USER")
+    fi
+    "$SEED_PORTS_RULE_SCRIPT" "${ports_rule_args[@]}" \
+        || warn "Published-ports rule seeding encountered an error; continuing startup"
 fi
 
 # ---------- Terminal configuration ----------

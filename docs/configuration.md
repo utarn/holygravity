@@ -28,6 +28,7 @@ relative to it.
 | --- | --- | --- |
 | `HOLYGRAVITY_TERMINAL_PORT` | `7681` | Host port for the browser terminal. The container side is fixed at `7681`. Published on `127.0.0.1` only. |
 | `HOLYGRAVITY_WEB_PORT` | `8080` | Host and container port used by the overridable web-app mapping in the commented dev-port template. It only takes effect after you uncomment that mapping, and the app inside the container must listen on the same port. Loopback-bound like every other port. |
+| `HOLYGRAVITY_PUBLISHED_PORTS` | empty | Comma- or whitespace-separated list of published application ports (for example `3000,5173,8000` or `13000:3000`). Set this to match any dev ports you uncomment in the Compose file so the entrypoint writes `~/.gemini/config/rules/holygravity-ports.md` with your preferred app ports. Clearing it removes only the HolyGravity-managed rule. |
 | `HOLYGRAVITY_IMAGE` | `holygravity:local` | Image tag Compose runs. Override to pin a published tag or an image built elsewhere. |
 | `HOLYGRAVITY_CONTAINER_NAME` | `holygravity` | Container name. Override when running a second instance beside the normal stack. |
 
@@ -41,6 +42,7 @@ relative to it.
 | `HOLYGRAVITY_GH_CONFIG_DIR` | `./data/gh` | Host directory mounted at `/home/dev/.config/gh`; persisted GitHub CLI (`gh`) auth and config. Treat as a credential store (`chmod 700`). |
 | `HOLYGRAVITY_GLAB_CONFIG_DIR` | `./data/glab` | Host directory mounted at `/home/dev/.config/glab-cli`; persisted GitLab CLI (`glab`) auth and config. Treat as a credential store (`chmod 700`). |
 | `HOLYGRAVITY_BDATA_CONFIG_DIR` | `./data/bdata` | Host directory mounted at `/home/dev/.config/brightdata-cli`; persisted Bright Data CLI (`bdata`/`brightdata`) credentials and scraper config. Treat as a credential store (`chmod 700`). |
+| `HOLYGRAVITY_DOCKER_SOCKET` | `/var/run/docker.sock` | Host Docker daemon socket mounted into `/var/run/docker.sock` by `docker-compose.full.yaml` (not mounted by `docker-compose.yaml`). Override for rootless Docker or a custom socket path. |
 
 ### Companion PostgreSQL database
 
@@ -70,6 +72,19 @@ inside the agent-state mount
 kept current each start (rewritten only when the values change); a user-authored
 file at that path without the marker is preserved. The password is never written:
 the rule tells `agy` to read `$PGPASSWORD` or `$DATABASE_URL` instead.
+
+### Generated Antigravity published-ports rule
+
+When `HOLYGRAVITY_PUBLISHED_PORTS` is non-empty, HolyGravity writes
+`~/.gemini/config/rules/holygravity-ports.md` at startup listing the published
+ports in preference order so `agy` runs web apps and dev servers on
+host-reachable ports (and binds `0.0.0.0` inside the container while avoiding
+the reserved terminal ports `7681`, `7682`, and `7683`). Entries may be plain
+ports (`3000`), `host:container` pairs (`13000:3000`), or `ip:host:container`
+triples (`127.0.0.1:3000:3000`), with optional `/tcp` or `/udp` suffixes. The
+file is marked `<!-- managed-by: holygravity -->` and updated idempotently on
+every start; clearing `HOLYGRAVITY_PUBLISHED_PORTS` removes a managed rule,
+while any user-authored file without the marker is preserved.
 
 ### Optional automation authentication
 
@@ -105,11 +120,13 @@ is.
 
 ## Mounts
 
-The `holygravity` service uses six host bind mounts (on startup the entrypoint
-chowns only each mount root to `PUID:PGID`; it never recursively rewrites
-contents), and the companion `postgres` service uses a Docker-managed named
-volume so database files stay owned by the container's `postgres` user across
-Linux, macOS, and Windows:
+The `holygravity` service uses six core host bind mounts in both Compose files
+(on startup the entrypoint chowns only each mount root to `PUID:PGID`; it never
+recursively rewrites contents), `docker-compose.full.yaml` additionally mounts
+the host Docker daemon socket for Docker-out-of-Docker container creation, and
+the companion `postgres` service uses a Docker-managed named volume so database
+files stay owned by the container's `postgres` user across Linux, macOS, and
+Windows:
 
 | Mapping | Contents and notes |
 | --- | --- |
@@ -119,6 +136,7 @@ Linux, macOS, and Windows:
 | `${HOLYGRAVITY_GH_CONFIG_DIR:-./data/gh}:/home/dev/.config/gh` | GitHub CLI (`gh`) auth and config. Survives `down`/`up` and `--force-recreate`. |
 | `${HOLYGRAVITY_GLAB_CONFIG_DIR:-./data/glab}:/home/dev/.config/glab-cli` | GitLab CLI (`glab`) auth and config. Survives `down`/`up` and `--force-recreate`. |
 | `${HOLYGRAVITY_BDATA_CONFIG_DIR:-./data/bdata}:/home/dev/.config/brightdata-cli` | Bright Data CLI (`bdata`/`brightdata`) credentials (`credentials.json`, `scrapers.json`). Survives `down`/`up` and `--force-recreate`. |
+| `${HOLYGRAVITY_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock` | `docker-compose.full.yaml` only. Host Docker daemon socket (Docker-out-of-Docker) so `docker`, `docker compose`, and `docker buildx` inside the container can create sibling containers on the host daemon. The entrypoint adds `dev` to the socket's GID group automatically. Grants host-root-equivalent control over the Docker daemon; use `docker-compose.yaml` if you do not want Docker socket access. |
 | `postgres_data:/var/lib/postgresql` | Persistent PostgreSQL 19 data volume (`PGDATA=/var/lib/postgresql/19/docker`, per the official PostgreSQL 18+ Docker Hub layout). Survives `docker compose down`/`up` (removed only with `down -v`). |
 
 Optional ADC adds a read-only file mount, which is commented out in the Compose

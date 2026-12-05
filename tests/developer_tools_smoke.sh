@@ -152,7 +152,7 @@ who="$(dev_exec whoami | tr -d '\r')"
 [ "$who" = "dev" ] || fail "whoami is '$who', expected 'dev'"
 printf '[devtools] %-20s %s\n' "whoami" "$who"
 
-PATHTools="gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node playwright chromium"
+PATHTools="docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node playwright chromium"
 MonitoringTools="htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf"
 # shellcheck disable=SC2016
 dev_exec bash -c "for cmd in $PATHTools $MonitoringTools; do command -v \"\$cmd\" >/dev/null || { echo \"missing \$cmd\" >&2; exit 1; }; done" \
@@ -162,6 +162,9 @@ dev_exec bash -lc "for cmd in $PATHTools $MonitoringTools; do command -v \"\$cmd
     || fail "one or more developer commands are missing from the login PATH"
 
 # ---------- Versions ----------
+check_contains "docker --version" "29.10.1" "$(dev_exec docker --version | head -n 1 | tr -d '\r')"
+check_contains "docker compose" "5.8.1" "$(dev_exec docker compose version | head -n 1 | tr -d '\r')"
+check_contains "docker buildx" "0.39.1" "$(dev_exec docker buildx version | head -n 1 | tr -d '\r')"
 check_contains "gh --version" "2.106.1" "$(dev_exec gh --version | head -n 1 | tr -d '\r')"
 check_contains "glab --version" "1.135.0" "$(dev_exec glab --version | head -n 1 | tr -d '\r')"
 check_nonempty "bdata --version" "$(dev_exec bdata --version | tr -d '\r')"

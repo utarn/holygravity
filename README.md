@@ -123,6 +123,9 @@ mismatch fails the build closed.
 | Chromium | 156.0.8078.129-1~deb12u1 | Debian security build, driven by Playwright. |
 | Playwright | 1.65.2 | Node and Python bindings; uses the system Chromium. |
 | fzf | 0.75.0 | |
+| Docker CLI (`docker`) | 29.10.1 | Static client binary; works with the host Docker socket mounted in `docker-compose.full.yaml`. |
+| Docker Compose plugin (`docker compose`) | 5.8.1 | Installed in `/usr/local/lib/docker/cli-plugins`. |
+| Docker Buildx plugin (`docker buildx`) | 0.39.1 | Installed in `/usr/local/lib/docker/cli-plugins`. |
 | Antigravity skills (`utarn/engineer-skills`, `obra/superpowers`) | 1.8.4 / 7.0.2 | 68 skills staged in `/usr/local/share/holygravity/skills` and auto-seeded into `~/.gemini/config/skills`. |
 | PostgreSQL (Compose service) | 19.0-trixie | Companion database container on the shared bridge network with persistent volume `postgres_data:/var/lib/postgresql`. |
 
@@ -152,18 +155,24 @@ Use the built-in `agy` CLI; do not extract its OAuth token for another client.
 
 Two Compose files ship the same stack (`holygravity` plus the companion `postgres`
 database service on a shared user-defined `holygravity` bridge network). Both publish
-only `127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`, declare the same six bind
-mounts, PostgreSQL persistent volume (`postgres_data:/var/lib/postgresql`), active
-environment (including `DATABASE_URL` and `PG*` variables pointing at `postgres:5432`),
-restart policy, and `shm_size`. `tests/compose_contract_smoke.sh` enforces that parity.
-On startup the container also auto-generates an Antigravity global rule telling `agy`
-to prefer the companion PostgreSQL database and use the existing `DATABASE_URL`/`PG*`
-credentials.
+only `127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`, declare the same six core
+bind mounts, PostgreSQL persistent volume (`postgres_data:/var/lib/postgresql`),
+active environment (including `DATABASE_URL` and `PG*` variables pointing at
+`postgres:5432`, and `HOLYGRAVITY_PUBLISHED_PORTS`), restart policy, and `shm_size`.
+`docker-compose.full.yaml` additionally mounts the host Docker daemon socket
+(`${HOLYGRAVITY_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock`) so
+`docker`, `docker compose`, and `docker buildx` inside the container can create
+sibling containers on the host daemon (the entrypoint automatically adds `dev` to
+the socket's GID group). `tests/compose_contract_smoke.sh` enforces the shared
+parity contract. On startup the container also auto-generates Antigravity global
+rules telling `agy` to prefer the companion PostgreSQL database (using the existing
+`DATABASE_URL`/`PG*` credentials) and, when `HOLYGRAVITY_PUBLISHED_PORTS` is set,
+to prefer those published ports for web apps.
 
 | File | Use it when |
 | --- | --- |
-| [docker-compose.yaml](docker-compose.yaml) | Quick start. Minimal, essential options only. |
-| [docker-compose.full.yaml](docker-compose.full.yaml) | You want every option and the security rationale annotated inline. |
+| [docker-compose.yaml](docker-compose.yaml) | Quick start. Minimal, essential options only (no host Docker socket mount). |
+| [docker-compose.full.yaml](docker-compose.full.yaml) | You want every option annotated inline plus host Docker socket access (`docker` / `docker compose` inside the container). |
 
 Use the full file with `docker compose -f docker-compose.full.yaml up -d --build`.
 Every environment variable, port, and mount is described in
@@ -184,7 +193,10 @@ need; the host side stays bound to `127.0.0.1`.
 | `127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}` | Arbitrary app on one overridable port |
 
 The app inside the container must listen on the same port. For the last row,
-`HOLYGRAVITY_WEB_PORT` must match what the app listens on.
+`HOLYGRAVITY_WEB_PORT` must match what the app listens on. Also set
+`HOLYGRAVITY_PUBLISHED_PORTS` in `.env` (for example `3000,5173,8000`) to match
+the dev ports you uncommented so the entrypoint updates
+`~/.gemini/config/rules/holygravity-ports.md` and `agy` prefers those ports.
 
 > **Loopback is the security boundary.** Every published port binds
 > `127.0.0.1` by default. The terminal's HTTP Basic auth is only base64-encoded,

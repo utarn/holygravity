@@ -11,9 +11,11 @@
 # the box).
 #
 # This is the quick file. docker-compose.full.yaml is the same stack with every
-# option documented inline; keep the two in sync (tests/compose_contract_smoke.sh
-# checks that services, ports, mounts, environment, restart, shm_size, network,
-# healthcheck, and volumes agree).
+# option documented inline plus the host Docker socket mount for creating
+# containers from inside HolyGravity; keep the shared contract in sync
+# (tests/compose_contract_smoke.sh checks that services, ports, the six core
+# bind mounts, environment, restart, shm_size, network, healthcheck, and
+# volumes agree).
 #
 # All published ports bind 127.0.0.1 by default. On Linux set PUID/PGID to
 # `id -u`/`id -g` so files in the bind mounts are owned by your host user.
@@ -46,6 +48,8 @@ services:
       # front before widening this binding.
       - "127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681"
       # --- Uncomment dev ports as needed (#24) ---
+      # Also set HOLYGRAVITY_PUBLISHED_PORTS (e.g. 3000,5173,8000) so the
+      # entrypoint updates the Antigravity preferred-ports rule.
       # - "127.0.0.1:3000:3000"  # Dev server (Next.js, Express)
       # - "127.0.0.1:5173:5173"  # Vite dev
       # - "127.0.0.1:4321:4321"  # Astro dev
@@ -74,6 +78,9 @@ services:
       - TTYD_PASSWORD=${TTYD_PASSWORD:?TTYD_PASSWORD must be set; copy .env.example to .env}
       - NODE_OPTIONS=${NODE_OPTIONS:-}
       - AGY_CLI_DISABLE_AUTO_UPDATE=true
+      # Comma- or space-separated list of published dev ports (e.g. 3000,5173,8000
+      # or 13000:3000). When set, the entrypoint writes ~/.gemini/config/rules/holygravity-ports.md.
+      - HOLYGRAVITY_PUBLISHED_PORTS=${HOLYGRAVITY_PUBLISHED_PORTS:-}
       # PostgreSQL connection settings for psql and app drivers (Go, Rust, C/C++, Node, Python).
       - PGHOST=postgres
       - PGPORT=5432

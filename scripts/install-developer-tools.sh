@@ -30,6 +30,12 @@ set -Eeuo pipefail
 : "${BRIGHTDATA_CLI_VERSION:?BRIGHTDATA_CLI_VERSION is required}"
 : "${NPM_VERSION:?NPM_VERSION is required}"
 : "${PLAYWRIGHT_VERSION:?PLAYWRIGHT_VERSION is required}"
+: "${DOCKER_CLI_VERSION:?DOCKER_CLI_VERSION is required}"
+: "${DOCKER_CLI_SHA256:?DOCKER_CLI_SHA256 is required}"
+: "${DOCKER_COMPOSE_VERSION:?DOCKER_COMPOSE_VERSION is required}"
+: "${DOCKER_COMPOSE_SHA256:?DOCKER_COMPOSE_SHA256 is required}"
+: "${DOCKER_BUILDX_VERSION:?DOCKER_BUILDX_VERSION is required}"
+: "${DOCKER_BUILDX_SHA256:?DOCKER_BUILDX_SHA256 is required}"
 
 DOWNLOAD_SCRIPT="${HOLYGRAVITY_DOWNLOAD_SCRIPT:-/usr/local/bin/download.sh}"
 if [ ! -x "$DOWNLOAD_SCRIPT" ]; then
@@ -82,6 +88,9 @@ ln -sfn /usr/bin/batcat /usr/local/bin/bat
 FZF_ASSET="fzf-${FZF_VERSION}-linux_${DEB_ARCH}.tar.gz"
 GITHUB_CLI_PACKAGE="gh_${GITHUB_CLI_VERSION}_linux_${DEB_ARCH}.deb"
 GLAB_ASSET="glab_${GLAB_VERSION}_linux_${DEB_ARCH}.tar.gz"
+DOCKER_CLI_ASSET="docker-${DOCKER_CLI_VERSION}.tgz"
+DOCKER_COMPOSE_ASSET="docker-compose-linux-x86_64"
+DOCKER_BUILDX_ASSET="buildx-v${DOCKER_BUILDX_VERSION}.linux-${DEB_ARCH}"
 
 # Fetch the pinned CLI archives concurrently; installs below then run serially.
 echo "[developer-tools] fetching pinned CLI archives in parallel"
@@ -95,6 +104,15 @@ echo "[developer-tools] fetching pinned CLI archives in parallel"
   printf '%s %s %s\n' \
     "https://gitlab.com/gitlab-org/cli/-/releases/v${GLAB_VERSION}/downloads/${GLAB_ASSET}" \
     "$GLAB_SHA256" "/tmp/${GLAB_ASSET}"
+  printf '%s %s %s\n' \
+    "https://download.docker.com/linux/static/stable/x86_64/${DOCKER_CLI_ASSET}" \
+    "$DOCKER_CLI_SHA256" "/tmp/${DOCKER_CLI_ASSET}"
+  printf '%s %s %s\n' \
+    "https://github.com/docker/compose/releases/download/v${DOCKER_COMPOSE_VERSION}/${DOCKER_COMPOSE_ASSET}" \
+    "$DOCKER_COMPOSE_SHA256" "/tmp/${DOCKER_COMPOSE_ASSET}"
+  printf '%s %s %s\n' \
+    "https://github.com/docker/buildx/releases/download/v${DOCKER_BUILDX_VERSION}/${DOCKER_BUILDX_ASSET}" \
+    "$DOCKER_BUILDX_SHA256" "/tmp/${DOCKER_BUILDX_ASSET}"
 } | "$DOWNLOAD_SCRIPT" --parallel
 
 # ------------------------------------------------------------------------------
@@ -155,6 +173,24 @@ tar -C /tmp/glab-extract -xzf "/tmp/${GLAB_ASSET}" bin/glab
 install -m 0755 /tmp/glab-extract/bin/glab /usr/local/bin/glab
 rm -rf /tmp/glab-extract "/tmp/${GLAB_ASSET}"
 glab --version
+
+# ------------------------------------------------------------------------------
+# Docker CLI + Compose and Buildx plugins: pinned static binaries, SHA-256
+# verified. Only the `docker` client binary is extracted from the static archive
+# (no daemon binaries); CLI plugins live in the standard system plugin path so
+# `docker compose` and `docker buildx` work for the non-root `dev` user.
+# ------------------------------------------------------------------------------
+echo "[developer-tools] installing Docker CLI ${DOCKER_CLI_VERSION}, Compose ${DOCKER_COMPOSE_VERSION}, Buildx ${DOCKER_BUILDX_VERSION}"
+rm -rf /tmp/docker-cli-extract
+mkdir -p /tmp/docker-cli-extract /usr/local/lib/docker/cli-plugins
+tar -C /tmp/docker-cli-extract -xzf "/tmp/${DOCKER_CLI_ASSET}" docker/docker
+install -m 0755 /tmp/docker-cli-extract/docker/docker /usr/local/bin/docker
+install -m 0755 "/tmp/${DOCKER_COMPOSE_ASSET}" /usr/local/lib/docker/cli-plugins/docker-compose
+install -m 0755 "/tmp/${DOCKER_BUILDX_ASSET}" /usr/local/lib/docker/cli-plugins/docker-buildx
+rm -rf /tmp/docker-cli-extract "/tmp/${DOCKER_CLI_ASSET}" "/tmp/${DOCKER_COMPOSE_ASSET}" "/tmp/${DOCKER_BUILDX_ASSET}"
+docker --version | grep -Fq "${DOCKER_CLI_VERSION}"
+docker compose version | grep -Fq "${DOCKER_COMPOSE_VERSION}"
+docker buildx version | grep -Fq "${DOCKER_BUILDX_VERSION}"
 
 # Everything from here on needs no apt metadata.
 rm -rf /var/lib/apt/lists/*
@@ -236,6 +272,9 @@ assert_nonempty() {
   }
 }
 
+assert_nonempty "docker --version" "$(docker --version)"
+assert_nonempty "docker compose version" "$(docker compose version)"
+assert_nonempty "docker buildx version" "$(docker buildx version)"
 assert_nonempty "gh --version" "$(gh --version | head -n 1)"
 assert_nonempty "glab --version" "$(glab --version | head -n 1)"
 assert_nonempty "bdata --version" "$(bdata --version)"

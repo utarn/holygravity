@@ -10,12 +10,15 @@
 # `DATABASE_URL` and standard `PG*` environment variables (`psql` connects with
 # no extra flags).
 #
-# This file documents every option inline. docker-compose.yaml is the same
-# stack with only the essentials; the two must agree on both services
-# (holygravity and postgres), the published terminal port, the six bind mounts,
-# the Postgres named volume, the active environment, the restart policies,
-# shm_size, bridge network, and healthcheck. tests/compose_contract_smoke.sh
-# enforces that parity, so change both files together.
+# This file documents every option inline and additionally mounts the host
+# Docker socket (/var/run/docker.sock) so `docker`, `docker compose`, and
+# `docker buildx` inside the container can create sibling containers on the
+# host daemon. docker-compose.yaml is the same stack without the Docker socket
+# mount; the two must agree on both services (holygravity and postgres), the
+# published terminal port, the six core bind mounts, the Postgres named volume,
+# the active environment, the restart policies, shm_size, bridge network, and
+# healthcheck. tests/compose_contract_smoke.sh enforces that parity, so change
+# both files together.
 #
 # Every host path is overridable through .env (or the process environment);
 # every published port is loopback-bound by default. Never add host networking,
@@ -90,8 +93,11 @@ services:
       # --- Dev-app port template (uncomment only what you need) ---------------
       # Each mapping follows the same rule: host 127.0.0.1 only. A dev server
       # started in the container is then reachable from the host at the same
-      # port. If you need remote access, do not widen these bindings — put TLS
-      # and authentication (a reverse proxy or a tunnel) in front of them.
+      # port. When you uncomment ports here, also list them in
+      # HOLYGRAVITY_PUBLISHED_PORTS (in .env or environment below) so the
+      # entrypoint writes ~/.gemini/config/rules/holygravity-ports.md and agy
+      # prefers them. If you need remote access, do not widen these bindings —
+      # put TLS and authentication (a reverse proxy or a tunnel) in front of them.
       #
       # Next.js / Express / generic Node dev server
       # - "127.0.0.1:3000:3000"
@@ -142,6 +148,17 @@ services:
       # `scrapers.json`). Treat as a credential store (`chmod 700 ./data/bdata`).
       - ${HOLYGRAVITY_BDATA_CONFIG_DIR:-./data/bdata}:/home/dev/.config/brightdata-cli
 
+      # Host Docker daemon socket (Docker-out-of-Docker). Allows `docker`,
+      # `docker compose`, and `docker buildx` inside the container to build
+      # images and start sibling containers on the host daemon. On startup the
+      # entrypoint adds `dev` to the socket's group automatically without
+      # modifying permissions on the host socket.
+      # Security note: mounting the Docker socket grants host-root-equivalent
+      # control over the Docker daemon, which is why it is enabled here and
+      # omitted from the minimal docker-compose.yaml. Override
+      # HOLYGRAVITY_DOCKER_SOCKET for rootless Docker or a custom socket path.
+      - ${HOLYGRAVITY_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+
     # --------------------------------------------------------------------------
     # Environment
     #
@@ -168,6 +185,14 @@ services:
 
       # Keep the pinned agy binary pinned: never auto-update it at runtime.
       - AGY_CLI_DISABLE_AUTO_UPDATE=true
+
+      # Comma- or whitespace-separated list of published application ports
+      # (empty by default because the dev-app ports above are commented out).
+      # Set this to match any ports you uncomment above (for example
+      # `3000,5173,8000` or `13000:3000`) so the entrypoint idempotently
+      # updates ~/.gemini/config/rules/holygravity-ports.md with your preferred
+      # app ports. Clearing this variable removes the managed rule.
+      - HOLYGRAVITY_PUBLISHED_PORTS=${HOLYGRAVITY_PUBLISHED_PORTS:-}
 
       # Companion PostgreSQL connection variables. Because both services share
       # the `holygravity` bridge network, `postgres` resolves directly to the

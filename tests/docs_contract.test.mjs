@@ -102,6 +102,9 @@ const pinnedArgNames = [
   'AGY_VERSION',
   'TTYD_VERSION',
   'TMUX_VERSION',
+  'DOCKER_CLI_VERSION',
+  'DOCKER_COMPOSE_VERSION',
+  'DOCKER_BUILDX_VERSION',
 ];
 
 test('every .env.example variable is documented', () => {
@@ -112,12 +115,12 @@ test('every .env.example variable is documented', () => {
 });
 
 test('every compose volume (host substitution and target) is documented in both files', () => {
-  for (const [label, compose] of [
-    ['docker-compose.yaml', quickCompose],
-    ['docker-compose.full.yaml', fullCompose],
+  for (const [label, compose, expectedCount] of [
+    ['docker-compose.yaml', quickCompose, 6],
+    ['docker-compose.full.yaml', fullCompose, 7],
   ]) {
     const volumes = composeVolumes(compose);
-    assert.equal(volumes.length, 6, `${label} should declare six bind mounts`);
+    assert.equal(volumes.length, expectedCount, `${label} should declare ${expectedCount} bind mounts`);
     for (const { host, target } of volumes) {
       assert.ok(docs.includes(host), `${label}: host ${host} is undocumented`);
       assert.ok(docs.includes(target), `${label}: target ${target} is undocumented`);

@@ -171,6 +171,12 @@ The first workflow run performs its own preflight:
   `df -h /var/lib/docker` instead.
 - Runs are serialized through the workflow's `concurrency` group because the
   release gate starts fixed host ports. Do not enable `cancel-in-progress`.
+- **Second workflow on this runner.** The same `holygravity-linux` runner also
+  serves `.github/workflows/publish-debian-dev.yml` (daily at `17 4 * * *` and
+  manual dispatch). It has its own concurrency group
+  (`holygravity-debian-dev-publish`) but uses the same Buildx builder name
+  `holygravity-linux`; if a scheduled base publish overlaps an app publish, the
+  two runs share that builder and its kept state.
 - The runner work directory and action cache stay under
   `/home/coding/actions-runners/holygravity`; the SELinux drop-in is what lets
   the unconfined service write there.

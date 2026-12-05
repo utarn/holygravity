@@ -14,8 +14,9 @@ mounts, and exposes exactly one authenticated port.
 
 ## Quick start
 
-Prerequisites: Docker Engine or Docker Desktop with Compose v2, and enough disk for
-the image plus your workspace.
+Prerequisites: Docker Engine or Docker Desktop with Compose v2, network reach to
+`registry2.zarimpun.com` for the publicly pullable `ddmt/debian-dev` base image
+(no credentials required), and enough disk for the image plus your workspace.
 
 ```bash
 # 1. Get the repository and enter it (Compose uses relative paths from here).
@@ -46,8 +47,11 @@ On Windows, run the same commands in PowerShell (the image is still Linux; Docke
 Desktop provides the Linux VM). `xdg-open` is optional — open
 `http://127.0.0.1:7681` yourself.
 
-The first build compiles nothing locally, but it downloads and checksum-verifies
-the pinned toolchains, so it takes a while. Later starts reuse the image.
+The first build compiles nothing locally. It pulls the Debian build layer as the
+pinned `registry2.zarimpun.com/ddmt/debian-dev:12.15` base image (apt build
+dependencies and compiled tmux 3.8) and downloads and checksum-verifies the
+pinned toolchains, so it takes a while. Ordinary application builds no longer
+compile tmux. Later starts reuse the image.
 
 Builds use BuildKit cache mounts for the checksum-verified downloads
 (`scripts/download.sh`), npm, pip, and apt archives, and fetch the pinned
@@ -101,9 +105,9 @@ mismatch fails the build closed.
 | --- | --- | --- |
 | Antigravity CLI (`agy`) | 1.5.24 | Auto-update disabled (`AGY_CLI_DISABLE_AUTO_UPDATE=true`). |
 | ttyd | 1.7.7 | Two loopback instances behind the authenticated router. |
-| tmux | 3.8 | Built from source for OSC 8 hyperlinks and extended keys in `/agy`. |
+| tmux | 3.8 | Compiled into the Debian dev base for OSC 8 hyperlinks and extended keys in `/agy`. |
 | s6-overlay | 3.2.3.2 | PID 1 process supervision. |
-| Debian | bookworm (12) | Base for the artifacts and runtime stages. |
+| Debian | bookworm (12.x) | Base for the `artifacts` stage. `registry2.zarimpun.com/ddmt/debian-dev:12.15` carries the build dependencies and compiled tmux 3.8. |
 | Node.js | 26.14.0 | Runtime image base. |
 | npm | 12.2.3 | Pinned global npm CLI. |
 | Python | 3.14.10 | Includes development headers (`libpython3.14.so`). |
@@ -254,6 +258,26 @@ Runner setup, SELinux notes, and operational rules are in
 [docs/runner-provisioning.md](docs/runner-provisioning.md). First-publish results
 are recorded separately when the pipeline runs; this document does not claim any.
 
+### Debian dev base image
+
+The slow Debian build layer (apt build dependencies plus compiled tmux 3.8) is
+published separately as `registry2.zarimpun.com/ddmt/debian-dev`, so ordinary app
+builds pull it instead of compiling tmux.
+
+- **Tag rule:** `<Debian major.minor>`, currently `12.15`. It is the point
+  release printed by the base image's `/etc/debian_version`.
+- **Workflow:** `.github/workflows/publish-debian-dev.yml` runs daily
+  (`17 4 * * *`) and by manual dispatch, on the `holygravity-linux` runner.
+- **Idempotent:** `scripts/publish-debian-dev.mjs` resolves the version, skips
+  the build when the tag already exists, and otherwise builds, verifies, and
+  pushes it. A daily run against an unchanged point release is a no-op.
+- **Force a rebuild:** dispatch the workflow with `force` enabled, or run
+  `node scripts/publish-debian-dev.mjs --force`. `--dry-run` prints the plan
+  and `--no-push` builds and verifies without pushing.
+- **Pinned by the app:** the app `Dockerfile` pins the exact tag
+  (`registry2.zarimpun.com/ddmt/debian-dev:12.15`). Bump that pin when Debian
+  publishes a new point release and the workflow has published its tag.
+
 ## Troubleshooting
 
 ### Headless OAuth
@@ -325,11 +349,13 @@ Then open `http://127.0.0.1:17681`. The container side stays `7681`.
 
 ### Docker Hub pull rate limits
 
-The build pulls `debian:12`, `node:26.14.0-bookworm-slim`, and
-`python:3.14.10-slim-bookworm` (and Compose pulls `postgres:19.0-trixie`). Anonymous Docker Hub pulls are rate-limited. If a
-build fails with `toomanyrequests`, authenticate (`docker login`) or use a
-registry mirror; retry when the limit resets. Published HolyGravity images come
-from the internal registry, not Docker Hub.
+The build pulls the Debian dev base from the internal registry, plus
+`node:26.14.0-bookworm-slim` and `python:3.14.10-slim-bookworm` (and Compose
+pulls `postgres:19.0-trixie`). `debian:12` is only needed when rebuilding the
+base image, not for ordinary application builds. Anonymous Docker Hub pulls are
+rate-limited. If a build fails with `toomanyrequests`, authenticate
+(`docker login`) or use a registry mirror; retry when the limit resets.
+Published HolyGravity images come from the internal registry, not Docker Hub.
 
 ### Healthcheck reports 401
 
@@ -349,7 +375,8 @@ with `TTYD_PASSWORD`.
 - The Antigravity Claude proxy (`antigravity-claude-proxy`)
 - Other third-party AI CLIs
 - Per-OS launcher scripts
-- Scheduled automatic dependency/tool bumps
+- Scheduled automatic dependency/tool bumps, with one deliberate exception: the
+  daily Debian point-release base image workflow (`publish-debian-dev.yml`)
 - SBOM generation and slim/minimal image variants
 
 ## Repository layout
@@ -358,6 +385,7 @@ with `TTYD_PASSWORD`.
 .
 ├── VERSION                    # HolyGravity image and application version (1.0.0)
 ├── Dockerfile                 # amd64 build; pinned downloads and checksums
+├── Dockerfile.debian-dev      # reusable Debian build base (deps + tmux 3.8)
 ├── docker-compose.yaml        # quick stack
 ├── docker-compose.full.yaml   # annotated stack
 ├── .env.example               # every supported setting with defaults
@@ -367,7 +395,8 @@ with `TTYD_PASSWORD`.
 │   ├── configuration.md       # env vars, ports, and mounts reference
 │   └── runner-provisioning.md # self-hosted publish runner runbook
 ├── s6-overlay/s6-rc.d/        # supervised terminal services
-├── scripts/                   # entrypoint, router, installers, release gate
+├── scripts/                   # entrypoint, router, installers, release gate,
+│                              # and publish-debian-dev.mjs
 └── tests/                     # smoke suites and contract tests
 ```
 

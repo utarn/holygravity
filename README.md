@@ -169,7 +169,7 @@ closed.
 | Bright Data CLI (`bdata`, `brightdata`) | 0.4.2 | Persisted at `/home/dev/.config/brightdata-cli`. |
 | Chromium | 156.0.8078.129-1~deb12u1 | Debian security build, driven by Playwright. |
 | Playwright | 1.65.2 | Node and Python bindings; uses the system Chromium. |
-| OpenSSH server | Debian bookworm | `sshd` on container port 22. Internal to the container network; never published to the host. |
+| OpenSSH server | Debian bookworm | `sshd` on container port 22, published on loopback host port 2222 (`127.0.0.1:2222:22`). |
 | fzf | 0.75.0 | |
 | Docker CLI (`docker`) | 29.10.1 | Static client binary; works with the host Docker socket mounted in `docker-compose.full.yaml`. |
 | Docker Compose plugin (`docker compose`) | 5.8.1 | Installed in `/usr/local/lib/docker/cli-plugins`. |
@@ -261,7 +261,7 @@ only needs changing if you alter the mappings.
 > authentication (a reverse proxy or a tunnel such as SSH, Tailscale, or
 > Cloudflare Tunnel) sit in front. Never use `network_mode: host`.
 
-### SSH (container network only)
+### SSH
 
 The image runs OpenSSH `sshd` on container port `22`. Compose publishes it on
 loopback host port `2222` (`127.0.0.1:2222:22`), so from the Docker host connect
@@ -507,7 +507,7 @@ with `TTYD_PASSWORD`.
 - arm64 images and native arm64 hosts
 - Windows on Arm
 - GPU passthrough
-- Mosh access and host-published SSH (SSH is available only on the container network)
+- Mosh access (SSH itself is published on loopback host port 2222)
 - `CloudCLI`
 - `Claude Code`
 - The Antigravity Claude proxy (`antigravity-claude-proxy`)

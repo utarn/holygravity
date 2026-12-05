@@ -185,15 +185,16 @@ check_contains "pnpm --version" "12.16.1" "$(dev_exec pnpm --version | tr -d '\r
 check_contains "ssh -V" "OpenSSH" "$(dev_exec ssh -V 2>&1 | head -n 1 | tr -d '\r')"
 check_contains "sshd -V" "OpenSSH" "$(dev_exec sshd -V 2>&1 | head -n 1 | tr -d '\r')"
 
-# ---------- SSH server (container network only) ----------
+# ---------- SSH server ----------
 ssh_listen="$(dev_exec sh -c 'ss -ltn 2>/dev/null | grep -E ":22[[:space:]]" || true' | tr -d '\r')"
 [ -n "$ssh_listen" ] || fail "sshd is not listening on container port 22"
 printf '[devtools] %-20s %s\n' "sshd listen" "$ssh_listen"
-# The SSH port must not be published to the host.
-if docker port "$CONTAINER_ID" 22/tcp 2>/dev/null | grep -q .; then
-    fail "SSH port 22 must not be published to the Docker host"
+# Compose publishes SSH on loopback host port 2222 only.
+ssh_mapping="$(docker port "$CONTAINER_ID" 22/tcp 2>/dev/null || true)"
+if [ "$ssh_mapping" != "127.0.0.1:2222" ]; then
+    fail "SSH must be published on 127.0.0.1:2222, got ${ssh_mapping:-none}"
 fi
-printf '[devtools] %-20s %s\n' "sshd host mapping" "none (container network only)"
+printf '[devtools] %-20s %s\n' "sshd host mapping" "$ssh_mapping"
 
 # ---------- Database clients ----------
 check_contains "psql --version" "(PostgreSQL) 19." "$(dev_exec psql --version | tr -d '\r')"

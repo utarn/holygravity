@@ -181,8 +181,9 @@ fi
 # ---------- Optional host Docker socket ----------
 prepare_docker_socket
 
-# ---------- SSH server (container network only) ----------
-# sshd listens on container port 22 and is never published to the Docker host.
+# ---------- SSH server ----------
+# sshd listens on container port 22; Compose publishes it on loopback host
+# port 2222 (127.0.0.1:2222:22).
 # Host keys are generated per container instead of being baked into the image,
 # and the dev account password mirrors TTYD_PASSWORD so SSH is usable without a
 # second credential store. Runs as root only; a non-root container cannot bind

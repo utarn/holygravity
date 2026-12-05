@@ -80,6 +80,82 @@ export function shouldBuild({ force, exists }) {
     return force || !exists;
 }
 
+// The argv (without the leading "docker") that resolves the base's Debian
+// version. --pull=always keeps the mutable debian:12 tag fresh; the persistent
+// self-hosted runner would otherwise reuse a cached point release forever.
+export function resolveDebianVersionArgs(debianBase) {
+    return [
+        'run',
+        '--rm',
+        '--pull=always',
+        '--platform',
+        'linux/amd64',
+        debianBase,
+        'cat',
+        '/etc/debian_version',
+    ];
+}
+
+// The argv (without the leading "docker") for the buildx build. --pull stops
+// BuildKit from satisfying the mutable debian:12 tag from a stale resolution.
+export function buildArgs(ref, debianBase, version) {
+    return [
+        'buildx',
+        'build',
+        '--pull',
+        '--platform',
+        'linux/amd64',
+        '--resource',
+        'cpu-quota=400000',
+        '--resource',
+        'cpu-period=100000',
+        '-f',
+        'Dockerfile.debian-dev',
+        '--build-arg',
+        `DEBIAN_BASE=${debianBase}`,
+        '--build-arg',
+        `TMUX_VERSION=${DEFAULT_TMUX_VERSION}`,
+        '--build-arg',
+        `DEBIAN_VERSION=${version}`,
+        '--load',
+        '-t',
+        ref,
+        '.',
+    ];
+}
+
+// The pre-push contract check, run inside the built image with bash -ec. The
+// dpkg-query format must reach the shell as the literal ${Status}; a bare
+// ${Status} would be expanded (and abort under set -u) before dpkg-query runs.
+export function verifyScript() {
+    return [
+        'set -eux',
+        'test "$(cat /etc/debian_version)" = "$EXPECTED_VERSION"',
+        `test "$(tmux -V)" = "tmux ${DEFAULT_TMUX_VERSION}"`,
+        `for pkg in ${BUILTIN_APT_PACKAGES.join(' ')}; do`,
+        '  dpkg-query -W -f="\\${Status}" "$pkg" | grep -q "install ok installed"',
+        'done',
+    ].join('\n');
+}
+
+// The argv (without the leading "docker") for the pre-push verification.
+// EXPECTED_VERSION must be passed with -e: the docker CLI's own environment
+// does not propagate into the container.
+export function verifyArgs(ref, version) {
+    return [
+        'run',
+        '--rm',
+        '--platform',
+        'linux/amd64',
+        '-e',
+        `EXPECTED_VERSION=${version}`,
+        ref,
+        'bash',
+        '-ec',
+        verifyScript(),
+    ];
+}
+
 export function parseArgs(argv) {
     const parsed = {
         force: false,
@@ -118,19 +194,9 @@ export function parseArgs(argv) {
 }
 
 function resolveDebianVersion(debianBase) {
-    const result = spawnSync(
-        'docker',
-        [
-            'run',
-            '--rm',
-            '--platform',
-            'linux/amd64',
-            debianBase,
-            'cat',
-            '/etc/debian_version',
-        ],
-        { encoding: 'utf8' },
-    );
+    const result = spawnSync('docker', resolveDebianVersionArgs(debianBase), {
+        encoding: 'utf8',
+    });
     if (result.error) {
         fail(
             `cannot resolve Debian version from '${debianBase}': ` +
@@ -161,29 +227,11 @@ function imageExists(ref) {
 }
 
 function build(ref, debianBase, version) {
-    const args = [
-        'buildx',
-        'build',
-        '--platform',
-        'linux/amd64',
-        '--resource',
-        'cpu-quota=400000',
-        '--resource',
-        'cpu-period=100000',
-        '-f',
-        'Dockerfile.debian-dev',
-        '--build-arg',
-        `DEBIAN_BASE=${debianBase}`,
-        '--build-arg',
-        `TMUX_VERSION=${DEFAULT_TMUX_VERSION}`,
-        '--build-arg',
-        `DEBIAN_VERSION=${version}`,
-        '--load',
-        '-t',
-        ref,
-        '.',
-    ];
-    const result = spawnSync('docker', args, { stdio: 'inherit' });
+    const result = spawnSync(
+        'docker',
+        buildArgs(ref, debianBase, version),
+        { stdio: 'inherit' },
+    );
     if (result.error) {
         fail(`cannot build '${ref}': ${result.error.message}`);
     }
@@ -193,22 +241,9 @@ function build(ref, debianBase, version) {
 }
 
 function verify(ref, version) {
-    const script = [
-        'set -eux',
-        'test "$(cat /etc/debian_version)" = "$EXPECTED_VERSION"',
-        `test "$(tmux -V)" = "tmux ${DEFAULT_TMUX_VERSION}"`,
-        `for pkg in ${BUILTIN_APT_PACKAGES.join(' ')}; do`,
-        '  dpkg-query -W -f="${Status}" "$pkg" | grep -q "install ok installed"',
-        'done',
-    ].join('\n');
-    const result = spawnSync(
-        'docker',
-        ['run', '--rm', '--platform', 'linux/amd64', ref, 'bash', '-ec', script],
-        {
-            stdio: 'inherit',
-            env: { ...process.env, EXPECTED_VERSION: version },
-        },
-    );
+    const result = spawnSync('docker', verifyArgs(ref, version), {
+        stdio: 'inherit',
+    });
     if (result.error) {
         fail(`cannot verify '${ref}': ${result.error.message}`);
     }
@@ -230,7 +265,7 @@ function push(ref) {
     }
 }
 
-function emit({ version, tag, action }) {
+function emit({ version, tag, action, image }) {
     const rendered = [`version=${version}`, `tag=${tag}`, `action=${action}`].join(
         '\n',
     ) + '\n';
@@ -244,7 +279,7 @@ function emit({ version, tag, action }) {
             [
                 '### Debian dev base publish',
                 '',
-                `- Image: \`${DEFAULT_IMAGE}\``,
+                `- Image: \`${image}\``,
                 `- Debian version: \`${version}\``,
                 `- Tag: \`${tag}\``,
                 `- Action: \`${action}\``,
@@ -280,14 +315,14 @@ export function main(argv = process.argv.slice(2)) {
                 `  action:  dry-run (no build, no push)`,
             ].join('\n') + '\n',
         );
-        emit({ version, tag, action: 'dry-run' });
+        emit({ version, tag, action: 'dry-run', image: args.image });
         return;
     }
 
     const exists = imageExists(ref);
     if (!shouldBuild({ force: args.force, exists })) {
         process.stdout.write(`Tag ${ref} already exists; skipping (use --force to rebuild).\n`);
-        emit({ version, tag, action: 'skip' });
+        emit({ version, tag, action: 'skip', image: args.image });
         return;
     }
 
@@ -297,7 +332,7 @@ export function main(argv = process.argv.slice(2)) {
     if (!args.noPush) {
         push(ref);
     }
-    emit({ version, tag, action: 'build' });
+    emit({ version, tag, action: 'build', image: args.image });
 }
 
 const invoked = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;

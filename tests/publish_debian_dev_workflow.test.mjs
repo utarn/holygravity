@@ -35,7 +35,7 @@ test('logs in with secrets via stdin', () => {
 });
 
 test('runs the publisher and wires the force input', () => {
-  assert.match(workflow, /node scripts\/publish-debian-dev\.mjs/);
+  assert.match(workflow, /node scripts\/publish-debian-dev\.mjs --image "\$IMAGE_NAME"/);
   assert.match(workflow, /--force/);
   assert.match(workflow, /inputs\.force/);
 });

@@ -7,10 +7,14 @@ import {
   DEFAULT_DEBIAN_BASE,
   DEFAULT_IMAGE,
   DEFAULT_TMUX_VERSION,
+  buildArgs,
   parseArgs,
   parseDebianVersion,
+  resolveDebianVersionArgs,
   shouldBuild,
   tagForVersion,
+  verifyArgs,
+  verifyScript,
 } from '../scripts/publish-debian-dev.mjs';
 
 test('parseDebianVersion keeps the Debian major.minor', () => {
@@ -86,4 +90,46 @@ test('defaults match the base Dockerfile', () => {
   const tmux = dockerfile.match(/^ARG TMUX_VERSION=(\S+)$/m);
   assert.equal(base?.[1], DEFAULT_DEBIAN_BASE);
   assert.equal(tmux?.[1], DEFAULT_TMUX_VERSION);
+});
+
+test('resolveDebianVersionArgs pulls the base freshly over amd64', () => {
+  const args = resolveDebianVersionArgs('debian:12');
+  assert.ok(args.includes('--pull=always'), 'must refresh the mutable base tag');
+  assert.ok(args.includes('--platform'));
+  assert.equal(args[args.indexOf('--platform') + 1], 'linux/amd64');
+  assert.deepEqual(args.slice(-3), ['debian:12', 'cat', '/etc/debian_version']);
+});
+
+test('buildArgs pulls, keeps amd64, and caps the build at 4 vCPUs', () => {
+  const args = buildArgs('example/dev:12.15', 'debian:12', '12.15');
+  assert.deepEqual(args.slice(0, 3), ['buildx', 'build', '--pull']);
+  assert.equal(args[args.indexOf('--platform') + 1], 'linux/amd64');
+  assert.ok(args.includes('cpu-quota=400000'));
+  assert.ok(args.includes('cpu-period=100000'));
+  assert.ok(args.includes('DEBIAN_BASE=debian:12'));
+  assert.ok(args.includes('DEBIAN_VERSION=12.15'));
+  assert.equal(args[args.indexOf('-t') + 1], 'example/dev:12.15');
+});
+
+test('verifyScript passes the literal ${Status} to dpkg-query', () => {
+  const script = verifyScript();
+  // bash must receive -f="\${Status}", not -f="${Status}" (which it would
+  // expand and abort under set -u before dpkg-query ever runs).
+  assert.ok(script.includes('-f="\\${Status}"'), 'format must be shell-escaped');
+  assert.ok(!script.includes('-f="${Status}"'), 'format must not be unescaped');
+  assert.match(script, /install ok installed/);
+  assert.match(script, /cat \/etc\/debian_version/);
+  assert.match(script, /tmux -V/);
+});
+
+test('verifyArgs passes EXPECTED_VERSION into the container', () => {
+  const args = verifyArgs('example/dev:12.15', '12.15');
+  assert.deepEqual(args.slice(0, 2), ['run', '--rm']);
+  assert.equal(args[args.indexOf('--platform') + 1], 'linux/amd64');
+  // spawnSync's env configures the docker CLI, not the container; the value
+  // must be injected with -e or bash -u aborts on unbound EXPECTED_VERSION.
+  assert.equal(args[args.indexOf('-e') + 1], 'EXPECTED_VERSION=12.15');
+  assert.equal(args[args.indexOf('-e') - 1], 'linux/amd64');
+  assert.ok(args.includes('example/dev:12.15'));
+  assert.deepEqual(args.slice(-2), ['-ec', verifyScript()]);
 });

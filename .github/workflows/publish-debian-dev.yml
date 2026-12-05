@@ -85,4 +85,4 @@ jobs:
           set -euo pipefail
           args=()
           if [ "${FORCE:-false}" = "true" ]; then args+=(--force); fi
-          node scripts/publish-debian-dev.mjs "${args[@]}"
+          node scripts/publish-debian-dev.mjs --image "$IMAGE_NAME" "${args[@]}"

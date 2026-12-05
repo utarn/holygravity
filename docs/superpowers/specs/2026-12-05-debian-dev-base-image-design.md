@@ -70,7 +70,7 @@ would force a base rebuild every time one tool moves.
   libncurses-dev pkg-config`. Keep the BuildKit apt cache mount and the
   `APT::Keep-Downloaded-Packages` pattern already used by the repo.
 - `COPY scripts/download.sh`, download tmux `3.8` by pinned SHA-256, configure
-  with `--prefix=/usr/local`, build, `make DESTDIR=/out install`, strip the
+  with `--prefix=/usr/local`, build, `make install` into `/usr/local`, strip the
   binary, assert `tmux -V` equals `tmux 3.8`, and remove sources.
 - Emit OCI labels recording the Debian point release and tmux version.
 - No `CMD`/`ENTRYPOINT`; the image is a build base.

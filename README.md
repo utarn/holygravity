@@ -1,0 +1,357 @@
+# HolyGravity
+
+HolyGravity is an **Antigravity-first coding container**: a standalone, amd64 Linux
+image that vendors the pinned Antigravity CLI (`agy`), a password-protected browser
+terminal, and a broad language/compiler toolchain. It runs on any Docker host as a
+single Compose service, keeps your workspace and agent credentials on host bind
+mounts, and exposes exactly one authenticated port.
+
+- `agy` 1.5.24 is installed and pinned; runtime auto-update is disabled.
+- Two terminals share one authenticated port: `/shell` (a login shell) and `/agy`
+  (the Antigravity TUI in a persistent tmux session).
+- The image is `linux/amd64` only. Native on Linux x86_64; emulated or virtualized
+  elsewhere (see the [platform matrix](#platform-support-matrix)).
+
+## Quick start
+
+Prerequisites: Docker Engine or Docker Desktop with Compose v2, and enough disk for
+the image plus your workspace.
+
+```bash
+# 1. Get the repository and enter it (Compose uses relative paths from here).
+git clone git@github.com:utarn/holygravity.git
+cd holygravity
+
+# 2. Create your local configuration.
+cp .env.example .env
+
+# 3. Set a long random terminal password (required; there is no default).
+#    Put the value on the TTYD_PASSWORD line in .env.
+openssl rand -base64 24
+
+# 4. Create the bind-mount roots (Docker can create them, but this keeps
+#    ownership predictable and lets you lock down the credential directory).
+mkdir -p workspace data/agent data/terminal
+chmod 700 data/agent
+
+# 5. Build and start.
+docker compose up -d --build
+
+# 6. Open the browser terminal and log in with an empty username and the
+#    TTYD_PASSWORD you set.
+xdg-open http://127.0.0.1:7681   # or open the URL in any browser
+```
+
+On Windows, run the same commands in PowerShell (the image is still Linux; Docker
+Desktop provides the Linux VM). `xdg-open` is optional — open
+`http://127.0.0.1:7681` yourself.
+
+The first build compiles nothing locally, but it downloads and checksum-verifies
+the pinned toolchains, so it takes a while. Later starts reuse the image.
+
+### Sign in to Antigravity (`agy`)
+
+1. Open `http://127.0.0.1:7681/agy`.
+2. Choose **1. Google OAuth**.
+3. `agy` cannot open a local browser. It prints a Google authorization URL; open
+   that URL on any device with a browser, approve access, and copy the code Google
+   shows.
+4. Paste the code into the `agy` prompt. `agy` writes the OAuth token to the
+   agent bind mount, where it survives restarts.
+
+The full walkthrough — including token paths and permissions, the concurrent-token
+bug, and the `--remote-control` note — is in
+[docs/antigravity-auth.md](docs/antigravity-auth.md). For unattended automation,
+`agy` also supports a `GEMINI_API_KEY` provider mode or Application Default
+Credentials (ADC); both are documented there.
+
+## Platform support matrix
+
+The image is built for `linux/amd64` only. There is no arm64 build. What that
+means per host:
+
+| Host | Status | Honest limits |
+| --- | --- | --- |
+| Linux x86_64 | Native | The reference platform. Needs Docker Engine and Compose v2. |
+| macOS on Apple Silicon (M-series) | Emulated | Runs the amd64 image under Rosetta/QEMU emulation through Docker Desktop. Slower, especially for builds and Chromium. VirtioFS file-event propagation into containers is unreliable, so file watchers may miss host edits; prefer polling in dev servers or edit inside the container. |
+| macOS on Intel | Native architecture | `linux/amd64` matches the host CPU, but the container still runs in Docker Desktop's Linux VM. |
+| Windows 11 x86_64 | Virtualized | PowerShell-first. Docker Desktop manages a Linux VM (WSL2 backend or the optional Docker VMM/Hyper-V backend), so the container itself always runs in a VM. Loopback URLs work from the host browser. |
+| Windows on Arm | Unsupported | Docker's Linux VM there requires WSL2 and arm64 emulation of the amd64 image. This combination is untested and out of scope. |
+| GPU (CUDA, etc.) | Unsupported | GPU passthrough needs host-specific configuration and WSL2 on Windows; it is undocumented and out of scope. Chromium runs CPU-only with `--disable-gpu`. |
+
+Deployment on Windows beyond a single developer workstation — including
+**Docker Desktop licensing** for larger organizations — is the operator's
+responsibility. Docker Desktop requires a paid subscription for larger companies;
+Docker Engine in a Linux VM avoids that, at the cost of managing the VM yourself.
+
+## Toolstack
+
+Every version is pinned in the `Dockerfile` and verified at build time. A checksum
+mismatch fails the build closed.
+
+| Component | Pinned version | Notes |
+| --- | --- | --- |
+| Antigravity CLI (`agy`) | 1.5.24 | Auto-update disabled (`AGY_CLI_DISABLE_AUTO_UPDATE=true`). |
+| ttyd | 1.7.7 | Two loopback instances behind the authenticated router. |
+| s6-overlay | 3.2.3.2 | PID 1 process supervision. |
+| Debian | bookworm (12) | Base for the artifacts and runtime stages. |
+| Node.js | 26.13.1 | Runtime image base. |
+| npm | 12.2.2 | Pinned global npm CLI. |
+| Python | 3.14.10 | Includes development headers (`libpython3.14.so`). |
+| Go | 1.27.4 | |
+| Rust | 1.100.1 | `rustc` and `cargo`. |
+| .NET SDK | 10.0.404 | |
+| Flutter / Dart | 3.50.1 | Linux x64 SDK. |
+| uv | 0.13.10 | Python package manager. |
+| TypeScript | 7.0.2 | `tsc`; `tsx` 4.23.15 is also installed. |
+| GitHub CLI (`gh`) | 2.103.3 | |
+| GitLab CLI (`glab`) | 1.112.0 | |
+| Bright Data CLI (`bdata`, `brightdata`) | 0.4.1 | |
+| Chromium | 156.0.8078.129-1~deb12u1 | Debian security build, driven by Playwright. |
+| Playwright | 1.64.1 | Node and Python bindings; uses the system Chromium. |
+| fzf | 0.74.5 | |
+
+The C/C++ toolchain is clang/LLD/LLVM 14 plus CMake, Ninja, gdb, and make. Database
+clients (`psql`, `redis-cli`, `sqlite3`, `mysql`), search tools (`rg`, `fd`, `bat`,
+`fzf`, `tmux`), and Linux monitoring utilities (`htop`, `btop`, `iotop`, `sar`,
+`ncdu`, `lsof`, `strace`, `iftop`, `nethogs`, `tcpdump`, and more) are included.
+
+### Intentionally not included
+
+The image keeps a deliberately slim surface.
+
+- `pandoc`, `ffmpeg`, and `libvips` are intentionally **excluded** as
+  media/document extras, along with the PDF/office/imaging Python modules.
+- ImageMagick, Xvfb, and Marp are intentionally **excluded** as well.
+- `CloudCLI` is out of scope and not shipped.
+- The Antigravity Claude proxy (`antigravity-claude-proxy`) is out of scope and
+  not shipped.
+- `Claude Code` is out of scope and not shipped.
+- Other third-party AI CLIs are out of scope and not shipped.
+
+Use the built-in `agy` CLI; do not extract its OAuth token for another client.
+
+## Compose: quick versus full
+
+Two Compose files ship the same stack. Both publish only
+`127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`, declare the same three bind
+mounts and active environment, and use the same restart policy, `shm_size: 2g`,
+and bridge network. `tests/compose_contract_smoke.sh` enforces that parity.
+
+| File | Use it when |
+| --- | --- |
+| [docker-compose.yaml](docker-compose.yaml) | Quick start. Minimal, essential options only. |
+| [docker-compose.full.yaml](docker-compose.full.yaml) | You want every option and the security rationale annotated inline. |
+
+Use the full file with `docker compose -f docker-compose.full.yaml up -d --build`.
+Every environment variable, port, and mount is described in
+[docs/configuration.md](docs/configuration.md).
+
+### Dev-app port template
+
+Both files carry the same commented template. Uncomment only the mappings you
+need; the host side stays bound to `127.0.0.1`.
+
+| Host mapping | Typical consumer |
+| --- | --- |
+| `127.0.0.1:3000:3000` | Next.js, Express, generic Node dev server |
+| `127.0.0.1:5173:5173` | Vite dev server |
+| `127.0.0.1:4321:4321` | Astro dev server |
+| `127.0.0.1:4173:4173` | Vite preview server |
+| `127.0.0.1:8000:8000` | Django, Flask, `python3 -m http.server`, `http-server` |
+| `127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}` | Arbitrary app on one overridable port |
+
+The app inside the container must listen on the same port. For the last row,
+`HOLYGRAVITY_WEB_PORT` must match what the app listens on.
+
+> **Loopback is the security boundary.** Every published port binds
+> `127.0.0.1` by default. The terminal's HTTP Basic auth is only base64-encoded,
+> not encrypted. Do not widen a binding to `0.0.0.0` unless TLS and
+> authentication (a reverse proxy or a tunnel such as SSH, Tailscale, or
+> Cloudflare Tunnel) sit in front. Never use `network_mode: host`.
+
+## Persistence and backup
+
+Three host directories are mounted into the container. Defaults are relative to
+the repository root, so run Compose from there; every path is overridable.
+
+| Host default | Container path | Contents |
+| --- | --- | --- |
+| `./workspace` (`HOLYGRAVITY_WORKSPACE`) | `/workspace` | Your projects; the container's working directory. |
+| `./data/agent` (`HOLYGRAVITY_AGENT_DIR`) | `/home/dev/.gemini` | OAuth token, CLI settings, conversation and project state. |
+| `./data/terminal` (`HOLYGRAVITY_TERMINAL_STATE`) | `/home/dev/.local/state` | Terminal/tmux history, independent of agent state. |
+
+Back up `./data/agent` to preserve the login, and `./workspace` for your work. A
+restored `./data/agent` is a credential move, so treat it as a secret: keep it
+`chmod 700` on the host, never commit it (`.gitignore` covers `data/` and
+`workspace/`), and avoid copying it to untrusted machines. The OAuth token inside
+is written with mode `0600`; `agy` is the only writer.
+
+## Security posture
+
+- **Required password, no default.** Compose refuses to start unless
+  `TTYD_PASSWORD` is set. The image ships no password.
+- **Basic auth is not encryption.** Credentials and terminal traffic are only
+  base64-encoded. Keep the port on loopback, or terminate TLS in front.
+- **Loopback by default.** The only published port is `127.0.0.1:7681`; the inner
+  ttyd instances listen on loopback-only `7682`/`7683` and are never published.
+- **Deliberately minimal privileges.** No `SYS_ADMIN`, no `SYS_PTRACE`, no
+  `seccomp=unconfined`, no `cap_add`, no `security_opt`, and no privileged mode.
+  This is the intended posture, not an omission.
+- **Chromium runs container-safe.** Every launch uses
+  `--no-sandbox --disable-dev-shm-usage` (via `CHROMIUM_FLAGS` and
+  `scripts/holygravity-chromium`) because the container has no usable browser
+  sandbox; `shm_size: 2g` supplies enough `/dev/shm`.
+- **`agy`'s own sandbox may degrade.** Inside the container it can fall back to
+  `request-review`; that is expected and does not require extra capabilities.
+- **Credentials stay on the bind mount.** The OAuth token is mode `0600`; the
+  agent directory should be `0700` on the host.
+- **PUID/PGID ownership.** The entrypoint remaps the `dev` user to `PUID:PGID`.
+  On Linux set these to `id -u`/`id -g` so files in the workspace and state
+  directories are owned by you, not root. `0` is rejected.
+
+## Publishing
+
+Images are published as `registry2.zarimpun.com/ddmt/holygravity` for
+`linux/amd64` by `.github/workflows/publish-image.yml`:
+
+| Tag | When |
+| --- | --- |
+| `sha-<12>` | Every publish, from the commit SHA. |
+| `latest` | Push to `main`, version tags, and manual runs that request it. |
+| `X.Y.Z` and `vX.Y.Z` | Push of a `vX.Y.Z` tag or a manual run with a version. |
+
+Builds run on the dedicated self-hosted runner labeled `holygravity-linux`. The
+release verification gate (`scripts/release-verify.sh`) must pass against the
+locally built image **before** any registry login or push. Publishing does not
+build for arm64 and does not create a multi-platform manifest.
+
+Runner setup, SELinux notes, and operational rules are in
+[docs/runner-provisioning.md](docs/runner-provisioning.md). First-publish results
+are recorded separately when the pipeline runs; this document does not claim any.
+
+## Troubleshooting
+
+### Headless OAuth
+
+- **No browser in the container.** `agy` prints an authorization URL. Open it on
+  your laptop or phone, approve, and paste the code back into the terminal. No
+  callback port needs to be published.
+- **Do not start a second `agy`.** Only one process should own the token. Use the
+  existing tmux session:
+  `docker exec -it -u dev -e HOME=/home/dev holygravity tmux attach -t agy`.
+- **Recover a bad token.** Stop extra `agy` processes, delete
+  `~/.gemini/antigravity-cli/antigravity-oauth-token`, reconnect to `/agy`, and
+  sign in again. Concurrent `agy` processes can overwrite the token with
+  `{"token": null}`; keep a single tmux session.
+- **Still signed out?** Check file ownership and mode as described in
+  [docs/antigravity-auth.md](docs/antigravity-auth.md).
+
+### CRLF line endings
+
+A Windows checkout can convert shell scripts and the Dockerfile to CRLF, which
+fails on Linux/macOS with `bad interpreter: /bin/bash^M` or similar. The
+repository's [.gitattributes](.gitattributes) forces `eol=lf` for scripts,
+Dockerfile, Compose, s6, and config files. If you already have a bad checkout:
+
+```bash
+git config --global core.autocrlf false   # or input on macOS/Linux
+git rm --cached -r . && git reset --hard  # re-checkout with LF
+```
+
+The second command discards uncommitted changes — commit or stash first. Then
+re-open the file: `file Dockerfile` should not report `CRLF`.
+
+Do not edit repository files with an editor that writes CRLF.
+
+### Bind-mount permissions
+
+- Set `PUID`/`PGID` in `.env` to your host user (`id -u`, `id -g` on Linux). The
+  entrypoint chowns only the mount roots, never your project contents.
+- If a directory is not writable, the entrypoint logs a warning. Fix ownership on
+  the host (`chown -R "$(id -u):$(id -g)" ./workspace`) or match `PUID`/`PGID` to
+  the owner.
+- Never mount user files read-only and expect to write them; use a read-only mount
+  only for inputs such as a service-account file.
+- Root-owned files usually mean the container ran with a mismatched `PUID`/`PGID`.
+
+### Terminal rendering
+
+- The terminal exports `TERM=xterm-256color` and the image seeds a tmux config with
+  truecolor (`tmux-256color`), mouse support, and a large scrollback.
+- If colors or mouse behavior are wrong, verify your browser isn't forcing a
+  reduced palette, and run `tmux -V` inside `/shell`. Re-seed the config by
+  removing `~/.tmux.conf` only if you have not customized it (it lives on the
+  container home, not a bind mount).
+- Very small browser windows can clip the TUI; enlarge the window or detach and
+  reattach the tmux session.
+
+### Port already in use
+
+If `docker compose up` fails binding `7681`, another process holds the port. Set a
+different host port in `.env`:
+
+```bash
+HOLYGRAVITY_TERMINAL_PORT=17681
+docker compose up -d
+```
+
+Then open `http://127.0.0.1:17681`. The container side stays `7681`.
+
+### Docker Hub pull rate limits
+
+The build pulls `debian:12`, `node:26.13.1-bookworm-slim`, and
+`python:3.14.10-slim-bookworm`. Anonymous Docker Hub pulls are rate-limited. If a
+build fails with `toomanyrequests`, authenticate (`docker login`) or use a
+registry mirror; retry when the limit resets. Published HolyGravity images come
+from the internal registry, not Docker Hub.
+
+### Healthcheck reports 401
+
+The healthcheck treats an unauthenticated `401` as healthy — that is the correct
+response for every request without credentials. `docker ps` showing `healthy`
+with a `401` is expected, not an error. An authenticated `200` is only available
+with `TTYD_PASSWORD`.
+
+## Out of scope
+
+- arm64 images and native arm64 hosts
+- Windows on Arm
+- GPU passthrough
+- SSH and Mosh access (the terminal is HTTP/WebSocket only)
+- `CloudCLI`
+- `Claude Code`
+- The Antigravity Claude proxy (`antigravity-claude-proxy`)
+- Other third-party AI CLIs
+- Per-OS launcher scripts
+- Scheduled automatic dependency/tool bumps
+- SBOM generation and slim/minimal image variants
+
+## Repository layout
+
+```text
+.
+├── Dockerfile                 # amd64 build; pinned downloads and checksums
+├── docker-compose.yaml        # quick stack
+├── docker-compose.full.yaml   # annotated stack
+├── .env.example               # every supported setting with defaults
+├── config/tmux.conf           # seeded tmux defaults
+├── docs/
+│   ├── antigravity-auth.md    # headless OAuth and agent state
+│   ├── configuration.md       # env vars, ports, and mounts reference
+│   └── runner-provisioning.md # self-hosted publish runner runbook
+├── s6-overlay/s6-rc.d/        # supervised terminal services
+├── scripts/                   # entrypoint, router, installers, release gate
+└── tests/                     # smoke suites and contract tests
+```
+
+## Where to go next
+
+- [docs/configuration.md](docs/configuration.md) — every environment variable,
+  port, and mount with defaults and overrides.
+- [docs/antigravity-auth.md](docs/antigravity-auth.md) — authentication, token
+  recovery, persistence, and remote-control notes.
+- [docs/runner-provisioning.md](docs/runner-provisioning.md) — publishing runner
+  setup.
+- [docker-compose.full.yaml](docker-compose.full.yaml) — the annotated stack.
+- `.github/workflows/publish-image.yml` — the registry publish pipeline.

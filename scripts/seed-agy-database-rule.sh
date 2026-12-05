@@ -65,6 +65,7 @@ if [ -z "${PGHOST:-}" ] && [ -z "${DATABASE_URL:-}" ]; then
     exit 0
 fi
 
+PGHOST="${PGHOST:-postgres}"
 PGPORT="${PGPORT:-5432}"
 PGUSER="${PGUSER:-holygravity}"
 PGDATABASE="${PGDATABASE:-holygravity}"
@@ -118,6 +119,11 @@ fi
 
 target="${DEST_DIR}/${RULE_NAME}"
 
+if [ -d "$target" ]; then
+    warn "preserving user-managed rule at ${target} (directory)"
+    exit 0
+fi
+
 if [ -L "$target" ]; then
     warn "preserving user-managed rule at ${target} (symlink)"
     exit 0
@@ -138,10 +144,10 @@ The companion PostgreSQL database is available on the private Compose network.
 
 | Setting | Value |
 | --- | --- |
-| Host | __PGHOST__ |
-| Port | __PGPORT__ |
-| Database | __PGDATABASE__ |
-| User | __PGUSER__ |
+| Host | %s |
+| Port | %s |
+| Database | %s |
+| User | %s |
 | Password | from $PGPASSWORD or $DATABASE_URL — never write it into source |
 
 Connection details come from the environment variables `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, and `DATABASE_URL`. Never hardcode, print, or commit the password.
@@ -163,10 +169,11 @@ psql -c 'select 1'
 RULE
 )"
 
-body="${body//__PGHOST__/${PGHOST:-}}"
-body="${body//__PGPORT__/$PGPORT}"
-body="${body//__PGDATABASE__/$PGDATABASE}"
-body="${body//__PGUSER__/$PGUSER}"
+# Render the four table cells with printf rather than ${body//...}: bash 5.2's
+# patsub_replacement treats "&" in the replacement as the matched text, which
+# would corrupt values containing an ampersand.
+# shellcheck disable=SC2059 # the rule body is the trusted format string (literal text + %s cells)
+printf -v body "$body" "$PGHOST" "$PGPORT" "$PGDATABASE" "$PGUSER"
 
 if [ -f "$target" ] && printf '%s\n' "$body" | cmp -s - "$target"; then
     log "unchanged ${target}"
@@ -186,8 +193,14 @@ if ! tmp_file="$(mktemp "${DEST_DIR}/.${RULE_NAME}.XXXXXX")"; then
     exit 0
 fi
 
-printf '%s\n' "$body" > "$tmp_file"
-chmod 0644 "$tmp_file"
+if ! printf '%s\n' "$body" > "$tmp_file"; then
+    warn "cannot write temporary rule file ${tmp_file}; skipping PostgreSQL rule seeding"
+    exit 0
+fi
+if ! chmod 0644 "$tmp_file"; then
+    warn "cannot set mode on ${tmp_file}; skipping PostgreSQL rule seeding"
+    exit 0
+fi
 if is_root && [ -n "$OWNER" ]; then
     chown "$OWNER" "$tmp_file" 2>/dev/null \
         || warn "could not chown ${tmp_file} to ${OWNER}"

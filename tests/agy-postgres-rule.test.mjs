@@ -50,6 +50,7 @@ test('writes a managed rule with literal connection details and no secrets', () 
   const root = makeTempDir();
   try {
     const destDir = join(root, 'rules');
+    const databaseUrl = 'postgresql://holygravity:s3cr3t-pa$$@postgres:5432/holygravity';
     const res = runRule(
       ['--dest-dir', destDir],
       cleanEnv({
@@ -58,7 +59,7 @@ test('writes a managed rule with literal connection details and no secrets', () 
         PGUSER: 'holygravity',
         PGDATABASE: 'holygravity',
         PGPASSWORD: 's3cr3t-pa$$',
-        DATABASE_URL: 'postgresql://holygravity:s3cr3t-pa$$@postgres:5432/holygravity',
+        DATABASE_URL: databaseUrl,
       }),
     );
 
@@ -74,6 +75,7 @@ test('writes a managed rule with literal connection details and no secrets', () 
     assert.ok(content.includes('$PGPASSWORD'), 'rule should name the PGPASSWORD variable');
     assert.ok(content.includes('$DATABASE_URL'), 'rule should name the DATABASE_URL variable');
     assert.ok(!content.includes('s3cr3t-pa$$'), 'rule must not contain the password value');
+    assert.ok(!content.includes(databaseUrl), 'rule must not contain the DATABASE_URL value');
     assert.equal(statSync(target).mode & 0o777, 0o644);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -100,6 +102,70 @@ test('honors overridden connection values', () => {
     assert.ok(content.includes('| Port | 6543 |'));
     assert.ok(content.includes('| User | appuser |'));
     assert.ok(content.includes('| Database | appdb |'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('defaults PGHOST to postgres when only DATABASE_URL is set', () => {
+  const root = makeTempDir();
+  try {
+    const destDir = join(root, 'rules');
+    const res = runRule(
+      ['--dest-dir', destDir],
+      cleanEnv({
+        DATABASE_URL: 'postgresql://holygravity@postgres:5432/holygravity',
+        PGPORT: '5432',
+        PGUSER: 'holygravity',
+        PGDATABASE: 'holygravity',
+      }),
+    );
+
+    assert.equal(res.status, 0, res.stderr);
+    const content = readFileSync(join(destDir, ruleName), 'utf8');
+    assert.ok(content.includes('| Host | postgres |'), 'PGHOST should default to postgres');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('renders connection values containing an ampersand literally', () => {
+  const root = makeTempDir();
+  try {
+    const destDir = join(root, 'rules');
+    const res = runRule(
+      ['--dest-dir', destDir],
+      cleanEnv({
+        PGHOST: 'a&b',
+        PGPORT: '5432',
+        PGUSER: 'holygravity',
+        PGDATABASE: 'holygravity',
+      }),
+    );
+
+    assert.equal(res.status, 0, res.stderr);
+    const content = readFileSync(join(destDir, ruleName), 'utf8');
+    assert.ok(content.includes('| Host | a&b |'), 'ampersand must not be treated as a replacement token');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('preserves a directory at the target path', () => {
+  const root = makeTempDir();
+  try {
+    const destDir = join(root, 'rules');
+    const target = join(destDir, ruleName);
+    mkdirSync(target, { recursive: true });
+
+    const res = runRule(
+      ['--dest-dir', destDir],
+      cleanEnv({ PGHOST: 'postgres', PGPORT: '5432', PGUSER: 'holygravity', PGDATABASE: 'holygravity' }),
+    );
+
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stderr, /WARNING:.*preserv.*directory/i);
+    assert.ok(statSync(target).isDirectory(), 'target should still be a directory');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

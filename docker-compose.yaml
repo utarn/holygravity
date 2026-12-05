@@ -65,17 +65,15 @@ services:
       - "127.0.0.1:8001:8001"  # Generic HTTP server (second instance)
       - "127.0.0.1:8002:8002"  # Generic HTTP server (third instance)
       - "127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}"  # Arbitrary app web port
-    # SSH is available to containers on the holygravity network on port 22.
-    # `expose` documents it without publishing it to the Docker host.
-    expose:
-      - "22"
+      - "127.0.0.1:2222:22"    # SSH Server
+
     volumes:
       # Run Compose from the repository root; these defaults are relative to it.
       # Every host path is overridable (HOLYGRAVITY_* in .env) and each mount
       # root is chowned to PUID:PGID at startup without touching its contents.
       - ${HOLYGRAVITY_WORKSPACE:-./workspace}:/workspace
       # agy OAuth token, settings, and agent state.
-      - ${HOLYGRAVITY_AGENT_DIR:-./data/agent}:/home/dev/.gemini
+      - ${HOLYGRAVITY_AGENT_DIR:-gemini}:/home/dev/.gemini
       # Dedicated terminal/tmux state.
       - ${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}:/home/dev/.local/state
       # Persisted CLI auth/config for gh, glab, and Bright Data CLI.
@@ -141,3 +139,4 @@ networks:
 
 volumes:
   postgres_data:
+  gemini:

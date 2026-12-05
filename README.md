@@ -255,7 +255,7 @@ is written with mode `0600`; `agy` is the only writer.
 
 Images are published as `registry2.zarimpun.com/ddmt/holygravity` for
 `linux/amd64` by `.github/workflows/publish-image.yml`. The image and application
-version lives in [VERSION](VERSION) (currently `1.0.0`).
+version lives in [VERSION](VERSION) (currently `1.0.1`).
 
 | Tag | When |
 | --- | --- |
@@ -267,6 +267,10 @@ Builds run on the dedicated self-hosted runner labeled `holygravity-linux`. The
 release verification gate (`scripts/release-verify.sh`) must pass against the
 locally built image **before** any registry login or push. Publishing does not
 build for arm64 and does not create a multi-platform manifest.
+
+Bump the version with `node scripts/bump-version.mjs patch` (or `minor`,
+`major`, or an explicit `X.Y.Z`). It updates `VERSION`, the `Dockerfile`
+default, and the two version mentions in this README.
 
 Runner setup, SELinux notes, and operational rules are in
 [docs/runner-provisioning.md](docs/runner-provisioning.md). First-publish results
@@ -397,7 +401,7 @@ with `TTYD_PASSWORD`.
 
 ```text
 .
-├── VERSION                    # HolyGravity image and application version (1.0.0)
+├── VERSION                    # HolyGravity image and application version (1.0.1)
 ├── Dockerfile                 # amd64 build; pinned downloads and checksums
 ├── Dockerfile.debian-dev      # reusable Debian build base (deps + tmux 3.8)
 ├── docker-compose.yaml        # quick stack

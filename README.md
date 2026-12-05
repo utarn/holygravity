@@ -27,7 +27,7 @@ terminal, and a broad language/compiler toolchain. It runs on any Docker host as
 single Compose service, keeps your workspace and agent credentials on host bind
 mounts, and exposes exactly one authenticated port.
 
-- `agy` 1.5.24 is installed and pinned; runtime auto-update is disabled.
+- `agy` 1.5.25 is installed and pinned; runtime auto-update is disabled.
 - Two terminals share one authenticated port: `/shell` (a login shell) and `/agy`
   (the Antigravity TUI in a persistent tmux session, started with
   `--dangerously-skip-permissions` so tool requests are auto-approved).
@@ -144,7 +144,7 @@ mismatch fails the build closed.
 
 | Component | Pinned version | Notes |
 | --- | --- | --- |
-| Antigravity CLI (`agy`) | 1.5.24 | Auto-update disabled (`AGY_CLI_DISABLE_AUTO_UPDATE=true`). |
+| Antigravity CLI (`agy`) | 1.5.25 | Auto-update disabled (`AGY_CLI_DISABLE_AUTO_UPDATE=true`). |
 | ttyd | 1.7.7 | Two loopback instances behind the authenticated router. |
 | tmux | 3.8 | Compiled into the Debian dev base for OSC 8 hyperlinks and extended keys in `/agy`. |
 | s6-overlay | 3.2.3.2 | PID 1 process supervision. |

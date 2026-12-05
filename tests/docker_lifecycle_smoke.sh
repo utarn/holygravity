@@ -6,7 +6,7 @@
 # behavior only:
 #   - ttyd rejects unauthenticated requests (401/403)
 #   - ttyd accepts the configured Basic auth credential (200)
-#   - `agy --version` reports the pinned 1.5.24
+#   - `agy --version` reports the pinned 1.5.25
 #   - the auto-updater is disabled
 #   - `docker stop` completes and the container exits 0
 #
@@ -127,7 +127,7 @@ auth_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -u ":${PASSWOR
 
 agy_version="$(compose exec -T -u dev -e HOME=/home/dev holygravity agy --version | tr -d '\r')"
 printf '[smoke] agy --version: %s\n' "$agy_version"
-printf '%s\n' "$agy_version" | grep -Fq "1.5.24" || fail "agy --version did not report 1.5.24"
+printf '%s\n' "$agy_version" | grep -Fq "1.5.25" || fail "agy --version did not report 1.5.25"
 
 auto_update="$(compose exec -T holygravity printenv AGY_CLI_DISABLE_AUTO_UPDATE | tr -d '\r')"
 [ "$auto_update" = "true" ] || fail "AGY_CLI_DISABLE_AUTO_UPDATE is '${auto_update}', expected 'true'"

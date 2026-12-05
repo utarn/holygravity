@@ -43,12 +43,12 @@ ARG S6_OVERLAY_VERSION=3.2.3.2
 ARG S6_OVERLAY_NOARCH_SHA256=5379750ed30a84bbd2e2dd74847ba6b5bd29cd0b2e3ea2ec58049b57eb2eda12
 ARG S6_OVERLAY_AMD64_SHA256=e6befcc96a437a3831386ecfc51808c5d3e939dc5fe3c02ae9284599e8aa2408
 
-# --- Antigravity CLI 1.5.24 (linux_amd64) -------------------------------------
-ARG AGY_VERSION=1.5.24
-ARG AGY_BUILD=1.5.24-5270640559783936
+# --- Antigravity CLI 1.5.25 (linux_amd64) -------------------------------------
+ARG AGY_VERSION=1.5.25
+ARG AGY_BUILD=1.5.25-4542227695927296
 ARG AGY_MANIFEST_URL=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json
-ARG AGY_ARTIFACT_URL=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.24-5270640559783936/linux-x64/cli_linux_x64.tar.gz
-ARG AGY_ARTIFACT_SHA512=00366289579d1e30e65a8b98ffff59ede938f3c2faf0b216701e2c78f0e9b71406026a93fced86aec98746e52f4c509cf7f5a2a96831d0441de1f34da1e20fe4
+ARG AGY_ARTIFACT_URL=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64/cli_linux_x64.tar.gz
+ARG AGY_ARTIFACT_SHA512=b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a
 
 # --- ttyd 1.7.7 (static x86_64) -----------------------------------------------
 ARG TTYD_VERSION=1.7.7
@@ -260,7 +260,7 @@ RUN set -eux; \
 RUN set -eux; \
     agy_version="$(HOME=/tmp /home/dev/.local/bin/agy --version 2>&1)"; \
     printf '[build] agy --version: %s\n' "$agy_version"; \
-    printf '%s\n' "$agy_version" | grep -Fq "1.5.24"; \
+    printf '%s\n' "$agy_version" | grep -Fq "1.5.25"; \
     tmux_version="$(/usr/local/bin/tmux -V 2>&1)"; \
     printf '[build] tmux -V: %s\n' "$tmux_version"; \
     test "$tmux_version" = "tmux ${TMUX_VERSION}"

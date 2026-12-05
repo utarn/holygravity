@@ -158,7 +158,7 @@ test('every pinned Dockerfile tool version appears in the README toolstack', () 
     );
   }
   // The two CLI versions called out explicitly by the spec.
-  assert.ok(readme.includes('1.5.24'), 'README must state agy 1.5.24');
+  assert.ok(readme.includes('1.5.25'), 'README must state agy 1.5.25');
   assert.ok(readme.includes('1.7.7'), 'README must state ttyd 1.7.7');
 });
 

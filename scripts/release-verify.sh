@@ -931,7 +931,7 @@ check_toolchains() {
     fi
     pass_check "toolchain.path" "all ${binaries// / } present in the dev PATH"
 
-    check_contains "toolchain.agy" "1.5.24" "$(tc_capture 'agy --version')"
+    check_contains "toolchain.agy" "1.5.25" "$(tc_capture 'agy --version')"
     check_exact "toolchain.node" "v26.14.0" "$(tc_capture 'node --version')"
     check_exact "toolchain.npm" "12.2.3" "$(tc_capture 'npm --version')"
     check_exact "toolchain.python3" "Python 3.14.10" "$(tc_capture 'python3 --version')"

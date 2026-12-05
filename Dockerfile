@@ -139,6 +139,7 @@ ARG GLAB_VERSION=1.135.0
 ARG GLAB_SHA256=45d86ac243d76370c5c9e0bcd7766e4fe3096b842a871acf0736d94c8a9a6536
 ARG BRIGHTDATA_CLI_VERSION=0.4.2
 ARG NPM_VERSION=12.2.3
+ARG PNPM_VERSION=12.16.1
 ARG PLAYWRIGHT_VERSION=1.65.2
 ARG TMUX_VERSION=3.8
 ARG DOCKER_CLI_VERSION=29.10.1
@@ -181,7 +182,7 @@ RUN --mount=type=cache,id=holygravity-apt-runtime,target=/var/cache/apt,sharing=
     rm -f /etc/apt/apt.conf.d/docker-clean \
     && apt-get update && apt-get install -y --no-install-recommends \
     -o APT::Keep-Downloaded-Packages=true \
-    bash ca-certificates curl git less libevent-core-2.1-7 passwd procps tzdata unzip xz-utils \
+    bash ca-certificates curl git less libevent-core-2.1-7 openssh-server passwd procps tzdata unzip xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # Non-root runtime user. The official Node slim image already owns UID/GID
@@ -227,9 +228,9 @@ RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
 # Assert the developer tooling is visible to the non-root dev user in both
 # non-login (s6/`docker exec`) and login (ttyd `bash -l`) environments.
 RUN set -eux; \
-    runuser -u dev -- env HOME=/home/dev bash -ec 'for cmd in docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node playwright chromium htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf; do command -v "$cmd" >/dev/null; done'; \
-    runuser -u dev -- env HOME=/home/dev bash -lec 'for cmd in docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node playwright chromium htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf; do command -v "$cmd" >/dev/null; done'; \
-    runuser -u dev -- env HOME=/home/dev bash -lec 'docker --version; docker compose version; docker buildx version; gh --version; glab --version; bdata --version; brightdata --version; rg --version; fd --version; bat --version; fzf --version; tmux -V; psql --version; redis-cli --version; sqlite3 --version; mysql --version; node --version; playwright --version; chromium --version'
+    runuser -u dev -- env HOME=/home/dev bash -ec 'for cmd in docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node npm pnpm playwright chromium ssh sshd scp sftp htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf; do command -v "$cmd" >/dev/null; done'; \
+    runuser -u dev -- env HOME=/home/dev bash -lec 'for cmd in docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node npm pnpm playwright chromium ssh sshd scp sftp htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf; do command -v "$cmd" >/dev/null; done'; \
+    runuser -u dev -- env HOME=/home/dev bash -lec 'docker --version; docker compose version; docker buildx version; gh --version; glab --version; bdata --version; brightdata --version; rg --version; fd --version; bat --version; fzf --version; tmux -V; psql --version; redis-cli --version; sqlite3 --version; mysql --version; node --version; npm --version; pnpm --version; playwright --version; chromium --version; ssh -V 2>&1; sshd -V 2>&1'
 
 # Negative assertion: media/document extras are absent from this image.
 RUN set -eux; \
@@ -284,18 +285,26 @@ ARG SUPERPOWERS_SHA256=5f15e6bfa1b628ebabc84f88508b9652f5c7b8cb4529731e266006ba8
 COPY scripts/seed-agy-skills.sh /usr/local/bin/seed-agy-skills.sh
 COPY scripts/seed-agy-database-rule.sh /usr/local/bin/seed-agy-database-rule.sh
 COPY scripts/seed-agy-ports-rule.sh /usr/local/bin/seed-agy-ports-rule.sh
+COPY scripts/seed-agy-deployment-rule.sh /usr/local/bin/seed-agy-deployment-rule.sh
+COPY templates/run.sh /usr/local/share/holygravity/templates/run.sh
+COPY templates/run.ps1 /usr/local/share/holygravity/templates/run.ps1
 COPY scripts/install-agy-skills.sh /tmp/install-agy-skills.sh
 RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
     chmod 0755 /usr/local/bin/seed-agy-skills.sh \
                /usr/local/bin/seed-agy-database-rule.sh \
                /usr/local/bin/seed-agy-ports-rule.sh \
+               /usr/local/bin/seed-agy-deployment-rule.sh \
+               /usr/local/share/holygravity/templates/run.sh \
+    && chmod 0644 /usr/local/share/holygravity/templates/run.ps1 \
     && bash /tmp/install-agy-skills.sh \
     && rm -f /tmp/install-agy-skills.sh
 
-# Terminal service definitions and entrypoint. Three long-running services:
+# Service definitions and entrypoint. Four long-running services:
 #   terminal-shell  — ttyd on loopback 7682 serving bash at /shell
 #   terminal-agy    — ttyd on loopback 7683 serving tmux+agy at /agy
 #   terminal-router — aiohttp basic-auth router on the public port 7681
+#   sshd            — OpenSSH on container port 22 (container network only,
+#                     never published to the Docker host)
 COPY s6-overlay/s6-rc.d/terminal-shell/type /etc/s6-overlay/s6-rc.d/terminal-shell/type
 COPY s6-overlay/s6-rc.d/terminal-shell/run /etc/s6-overlay/s6-rc.d/terminal-shell/run
 COPY s6-overlay/s6-rc.d/terminal-agy/type /etc/s6-overlay/s6-rc.d/terminal-agy/type
@@ -304,6 +313,11 @@ COPY s6-overlay/s6-rc.d/terminal-router/type /etc/s6-overlay/s6-rc.d/terminal-ro
 COPY s6-overlay/s6-rc.d/terminal-router/run /etc/s6-overlay/s6-rc.d/terminal-router/run
 COPY s6-overlay/s6-rc.d/terminal-router/dependencies.d/terminal-shell /etc/s6-overlay/s6-rc.d/terminal-router/dependencies.d/terminal-shell
 COPY s6-overlay/s6-rc.d/terminal-router/dependencies.d/terminal-agy /etc/s6-overlay/s6-rc.d/terminal-router/dependencies.d/terminal-agy
+# sshd on container port 22. It listens on every interface inside the container
+# network but is never published to the Docker host (no Compose ports mapping).
+COPY s6-overlay/s6-rc.d/sshd/type /etc/s6-overlay/s6-rc.d/sshd/type
+COPY s6-overlay/s6-rc.d/sshd/run /etc/s6-overlay/s6-rc.d/sshd/run
+COPY config/sshd.conf /etc/ssh/sshd_config.d/holygravity.conf
 COPY scripts/terminal-router.py /usr/local/bin/terminal-router.py
 COPY scripts/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY config/tmux.conf /usr/local/share/holygravity/tmux.conf
@@ -311,14 +325,18 @@ COPY config/tmux.conf /usr/local/share/holygravity/tmux.conf
 RUN chmod 0755 /etc/s6-overlay/s6-rc.d/terminal-shell/run \
       /etc/s6-overlay/s6-rc.d/terminal-agy/run \
       /etc/s6-overlay/s6-rc.d/terminal-router/run \
+      /etc/s6-overlay/s6-rc.d/sshd/run \
       /usr/local/bin/terminal-router.py \
       /usr/local/bin/entrypoint.sh \
+    && chmod 0644 /etc/ssh/sshd_config.d/holygravity.conf \
     && touch /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-shell \
              /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-agy \
-             /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-router
+             /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-router \
+             /etc/s6-overlay/user-bundles.d/user/contents.d/sshd
 
-# The only long-running web surface is the loopback-published browser terminal.
-EXPOSE 7681
+# The web terminal is published on 7681. SSH (22) is intentionally internal to
+# the container network and is never published to the Docker host.
+EXPOSE 7681 22
 
 WORKDIR /workspace
 

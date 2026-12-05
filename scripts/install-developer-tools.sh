@@ -29,6 +29,7 @@ set -Eeuo pipefail
 : "${GLAB_SHA256:?GLAB_SHA256 is required}"
 : "${BRIGHTDATA_CLI_VERSION:?BRIGHTDATA_CLI_VERSION is required}"
 : "${NPM_VERSION:?NPM_VERSION is required}"
+: "${PNPM_VERSION:?PNPM_VERSION is required}"
 : "${PLAYWRIGHT_VERSION:?PLAYWRIGHT_VERSION is required}"
 : "${DOCKER_CLI_VERSION:?DOCKER_CLI_VERSION is required}"
 : "${DOCKER_CLI_SHA256:?DOCKER_CLI_SHA256 is required}"
@@ -219,11 +220,13 @@ test "$(npm --version)" = "$NPM_VERSION"
 
 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install -g --no-audit --no-fund \
   "playwright@${PLAYWRIGHT_VERSION}" \
-  pnpm@12.16.1 \
+  "pnpm@${PNPM_VERSION}" \
   vite@8.3.5 esbuild@0.28.2 \
   eslint@10.14.0 prettier@3.9.10 \
   serve@14.2.6 nodemon@3.1.14 concurrently@10.0.6 \
   dotenv-cli@11.1.0
+
+test "$(pnpm --version)" = "$PNPM_VERSION"
 
 npm install -g --no-audit --no-fund \
   wrangler@4.157.0 vercel@63.1.2 netlify-cli@27.16.2 \
@@ -288,6 +291,7 @@ assert_nonempty "psql --version" "$(psql --version)"
 assert_nonempty "redis-cli --version" "$(redis-cli --version)"
 assert_nonempty "sqlite3 --version" "$(sqlite3 --version)"
 assert_nonempty "mysql --version" "$(mysql --version)"
+assert_nonempty "pnpm --version" "$(pnpm --version)"
 assert_nonempty "chromium --version" "$(chromium --version)"
 
 assert_node_playwright="$(node -p "require('/usr/local/lib/node_modules/playwright/package.json').version")"

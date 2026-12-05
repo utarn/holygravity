@@ -15,7 +15,7 @@
 # `docker buildx` inside the container can create sibling containers on the
 # host daemon. docker-compose.yaml is the same stack without the Docker socket
 # mount; the two must agree on both services (holygravity and postgres), the
-# published terminal port, the six core bind mounts, the Postgres named volume,
+# published ports, the six core bind mounts, the Postgres named volume,
 # the active environment, the restart policies, shm_size, bridge network, and
 # healthcheck. tests/compose_contract_smoke.sh enforces that parity, so change
 # both files together.
@@ -90,28 +90,32 @@ services:
       # host side with HOLYGRAVITY_TERMINAL_PORT; the container side is fixed.
       - "127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681"
 
-      # --- Dev-app port template (uncomment only what you need) ---------------
-      # Each mapping follows the same rule: host 127.0.0.1 only. A dev server
-      # started in the container is then reachable from the host at the same
-      # port. When you uncomment ports here, also list them in
-      # HOLYGRAVITY_PUBLISHED_PORTS (in .env or environment below) so the
-      # entrypoint writes ~/.gemini/config/rules/holygravity-ports.md and agy
-      # prefers them. If you need remote access, do not widen these bindings —
-      # put TLS and authentication (a reverse proxy or a tunnel) in front of them.
-      #
-      # Next.js / Express / generic Node dev server
-      # - "127.0.0.1:3000:3000"
-      # Vite dev server
-      # - "127.0.0.1:5173:5173"
-      # Astro dev server
-      # - "127.0.0.1:4321:4321"
-      # Vite preview server
-      # - "127.0.0.1:4173:4173"
-      # Django / Flask / `python3 -m http.server` / `http-server`
-      # - "127.0.0.1:8000:8000"
-      # Arbitrary web app on an overridable port (both sides use the variable,
-      # so HOLYGRAVITY_WEB_PORT must match the port the app listens on).
-      # - "127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}"
+      # --- Dev-server ports (loopback-only) ---
+      # Published by default so a dev server running in the container is
+      # reachable from the host at the same port. Keep
+      # HOLYGRAVITY_PUBLISHED_PORTS in sync so agy prefers these ports.
+      # Each mapping follows the same rule: host 127.0.0.1 only. If you need
+      # remote access, do not widen these bindings — put TLS and authentication
+      # (a reverse proxy or a tunnel) in front of them.
+      - "127.0.0.1:3000:3000"  # Next.js / Express / generic Node dev server
+      - "127.0.0.1:5173:5173"  # Vite dev server
+      - "127.0.0.1:5174:5174"  # Vite dev server (second instance)
+      - "127.0.0.1:5175:5175"  # Vite dev server (third instance)
+      - "127.0.0.1:4321:4321"  # Astro dev server
+      - "127.0.0.1:4322:4322"  # Astro dev server (second instance)
+      - "127.0.0.1:4323:4323"  # Astro dev server (third instance)
+      - "127.0.0.1:4173:4173"  # Vite preview server
+      - "127.0.0.1:4174:4174"  # Vite preview server (second instance)
+      - "127.0.0.1:4175:4175"  # Vite preview server (third instance)
+      - "127.0.0.1:8000:8000"  # Django / Flask / python3 -m http.server / http-server
+      - "127.0.0.1:8001:8001"  # Generic HTTP server (second instance)
+      - "127.0.0.1:8002:8002"  # Generic HTTP server (third instance)
+      - "127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}"  # Arbitrary app web port
+
+      # The SSH server listens on container port 22. It is exposed to the
+      # holygravity bridge network but deliberately not published to the host.
+    expose:
+      - "22"
 
     # --------------------------------------------------------------------------
     # Volumes
@@ -186,13 +190,12 @@ services:
       # Keep the pinned agy binary pinned: never auto-update it at runtime.
       - AGY_CLI_DISABLE_AUTO_UPDATE=true
 
-      # Comma- or whitespace-separated list of published application ports
-      # (empty by default because the dev-app ports above are commented out).
-      # Set this to match any ports you uncomment above (for example
-      # `3000,5173,8000` or `13000:3000`) so the entrypoint idempotently
-      # updates ~/.gemini/config/rules/holygravity-ports.md with your preferred
-      # app ports. Clearing this variable removes the managed rule.
-      - HOLYGRAVITY_PUBLISHED_PORTS=${HOLYGRAVITY_PUBLISHED_PORTS:-}
+      # Comma- or whitespace-separated list of published application ports.
+      # Defaults to the thirteen dev ports published above so the entrypoint
+      # always writes ~/.gemini/config/rules/holygravity-ports.md with those
+      # preferred ports. Change it only if you alter the mappings (for example
+      # `13000:3000`). Clearing this variable removes the managed rule.
+      - HOLYGRAVITY_PUBLISHED_PORTS=${HOLYGRAVITY_PUBLISHED_PORTS-3000,5173,5174,5175,4321,4322,4323,4173,4174,4175,8000,8001,8002}
 
       # Companion PostgreSQL connection variables. Because both services share
       # the `holygravity` bridge network, `postgres` resolves directly to the
@@ -233,8 +236,9 @@ services:
     # --disable-gpu --disable-dev-shm-usage" (see scripts/holygravity-chromium
     # and scripts/profile.d-toolchains.sh). agy's own sandbox may degrade to
     # request-review inside the container; that is expected and does not
-    # require added capabilities. The only published surface is the
-    # loopback-bound terminal port.
+    # require added capabilities. The published surfaces are the terminal
+    # port, the thirteen loopback dev-server ports, the web port, and the
+    # loopback Postgres port. All bind to 127.0.0.1.
     # --------------------------------------------------------------------------
 
   postgres:
@@ -265,15 +269,14 @@ services:
       - holygravity
 
     # --------------------------------------------------------------------------
-    # Ports (internal-only by default)
+    # Ports (loopback-only host access)
     #
     # Applications inside `holygravity` connect directly to `postgres:5432` over
-    # the internal bridge network without publishing any host port. Uncomment
-    # below only if you want host GUI tools (DBeaver, DataGrip, TablePlus, host
-    # `psql`) to connect; keep it bound to 127.0.0.1.
+    # the internal bridge network. The mapping below only adds loopback-only
+    # access for host GUI tools (DBeaver, DataGrip, TablePlus, host `psql`).
     # --------------------------------------------------------------------------
-    # ports:
-    #   - "127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432"
+    ports:
+      - "127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432"
 
     # --------------------------------------------------------------------------
     # Persistent storage (PostgreSQL 18+ / 19 layout)

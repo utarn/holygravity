@@ -152,7 +152,7 @@ who="$(dev_exec whoami | tr -d '\r')"
 [ "$who" = "dev" ] || fail "whoami is '$who', expected 'dev'"
 printf '[devtools] %-20s %s\n' "whoami" "$who"
 
-PATHTools="docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node playwright chromium"
+PATHTools="docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node npm pnpm playwright chromium ssh sshd scp sftp"
 MonitoringTools="htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf"
 # shellcheck disable=SC2016
 dev_exec bash -c "for cmd in $PATHTools $MonitoringTools; do command -v \"\$cmd\" >/dev/null || { echo \"missing \$cmd\" >&2; exit 1; }; done" \
@@ -176,6 +176,19 @@ check_contains "fzf --version" "0.75.0" "$(dev_exec fzf --version | tr -d '\r')"
 check_contains "tmux -V" "tmux" "$(dev_exec tmux -V | tr -d '\r')"
 check_exact "node --version" "v26.14.0" "$(dev_exec node --version | tr -d '\r')"
 check_contains "playwright --version" "1.65.2" "$(dev_exec playwright --version | tr -d '\r')"
+check_contains "pnpm --version" "12.16.1" "$(dev_exec pnpm --version | tr -d '\r')"
+check_contains "ssh -V" "OpenSSH" "$(dev_exec ssh -V 2>&1 | head -n 1 | tr -d '\r')"
+check_contains "sshd -V" "OpenSSH" "$(dev_exec sshd -V 2>&1 | head -n 1 | tr -d '\r')"
+
+# ---------- SSH server (container network only) ----------
+ssh_listen="$(dev_exec sh -c 'ss -ltn 2>/dev/null | grep -E ":22[[:space:]]" || true' | tr -d '\r')"
+[ -n "$ssh_listen" ] || fail "sshd is not listening on container port 22"
+printf '[devtools] %-20s %s\n' "sshd listen" "$ssh_listen"
+# The SSH port must not be published to the host.
+if docker port "$CONTAINER_ID" 22/tcp 2>/dev/null | grep -q .; then
+    fail "SSH port 22 must not be published to the Docker host"
+fi
+printf '[devtools] %-20s %s\n' "sshd host mapping" "none (container network only)"
 
 # ---------- Database clients ----------
 check_contains "psql --version" "PostgreSQL" "$(dev_exec psql --version | tr -d '\r')"

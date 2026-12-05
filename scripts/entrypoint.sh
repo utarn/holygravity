@@ -7,7 +7,8 @@
 #
 # The entrypoint (and s6-supervise) may run as root because remapping the user
 # requires it. Every user-facing process — both ttyd instances, the terminal
-# router, tmux, agy, and login shells — is launched with s6-setuidgid dev.
+# router, tmux, agy, and login shells — is launched with s6-setuidgid dev. sshd
+# runs as root because it authenticates users and binds the privileged port 22.
 # ==============================================================================
 set -Eeuo pipefail
 
@@ -30,6 +31,7 @@ SKILLS_STAGE_DIR="${HOLYGRAVITY_SKILLS_STAGE_DIR:-/usr/local/share/holygravity/s
 SEED_SKILLS_SCRIPT="/usr/local/bin/seed-agy-skills.sh"
 SEED_DB_RULE_SCRIPT="/usr/local/bin/seed-agy-database-rule.sh"
 SEED_PORTS_RULE_SCRIPT="/usr/local/bin/seed-agy-ports-rule.sh"
+SEED_DEPLOY_RULE_SCRIPT="/usr/local/bin/seed-agy-deployment-rule.sh"
 DOCKER_SOCKET="/var/run/docker.sock"
 CLI_CONFIG_DIR="$DEV_HOME/.config"
 GH_CONFIG_DIR="$CLI_CONFIG_DIR/gh"
@@ -169,6 +171,22 @@ fi
 # ---------- Optional host Docker socket ----------
 prepare_docker_socket
 
+# ---------- SSH server (container network only) ----------
+# sshd listens on container port 22 and is never published to the Docker host.
+# Host keys are generated per container instead of being baked into the image,
+# and the dev account password mirrors TTYD_PASSWORD so SSH is usable without a
+# second credential store. Runs as root only; a non-root container cannot bind
+# port 22 or write /etc/ssh.
+if is_root; then
+    ssh-keygen -A >/dev/null 2>&1 \
+        || warn "could not generate SSH host keys; sshd will not start"
+    if printf '%s:%s\n' "$DEV_USER" "$TTYD_PASSWORD" | chpasswd 2>/dev/null; then
+        log "Configured ${DEV_USER} SSH password from TTYD_PASSWORD"
+    else
+        warn "could not set ${DEV_USER} password for sshd"
+    fi
+fi
+
 # ---------- Directories ----------
 # Bind-mount roots are chowned (root only), never their contents.
 prepare_dir "$WORKSPACE_DIR"
@@ -240,6 +258,22 @@ if [ -x "$SEED_PORTS_RULE_SCRIPT" ]; then
     fi
     "$SEED_PORTS_RULE_SCRIPT" "${ports_rule_args[@]}" \
         || warn "Published-ports rule seeding encountered an error; continuing startup"
+fi
+
+# ---------- Antigravity CLI app-deployment rule ----------
+# Write a global rule requiring every app to deploy with Docker Compose, ship
+# run.sh/run.ps1, and persist with PostgreSQL. The reference scripts are
+# installed in the image at /usr/local/share/holygravity/templates.
+if [ -x "$SEED_DEPLOY_RULE_SCRIPT" ]; then
+    deploy_rule_args=(
+        --dest-dir "$AGENT_RULES_DIR"
+        --log-prefix "entrypoint"
+    )
+    if is_root; then
+        deploy_rule_args+=(--owner "${PUID}:${PGID}" --check-user "$DEV_USER")
+    fi
+    "$SEED_DEPLOY_RULE_SCRIPT" "${deploy_rule_args[@]}" \
+        || warn "App-deployment rule seeding encountered an error; continuing startup"
 fi
 
 # ---------- Terminal configuration ----------

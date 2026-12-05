@@ -47,15 +47,28 @@ services:
       # base64-encoded, so keep it on loopback or put TLS/reverse-proxy auth in
       # front before widening this binding.
       - "127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681"
-      # --- Uncomment dev ports as needed (#24) ---
-      # Also set HOLYGRAVITY_PUBLISHED_PORTS (e.g. 3000,5173,8000) so the
-      # entrypoint updates the Antigravity preferred-ports rule.
-      # - "127.0.0.1:3000:3000"  # Dev server (Next.js, Express)
-      # - "127.0.0.1:5173:5173"  # Vite dev
-      # - "127.0.0.1:4321:4321"  # Astro dev
-      # - "127.0.0.1:4173:4173"  # Vite preview
-      # - "127.0.0.1:8000:8000"  # Generic HTTP server
-      # - "127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}"  # App web port
+      # --- Dev-server ports (loopback-only) ---
+      # Published by default so a dev server running in the container is
+      # reachable from the host at the same port. Keep
+      # HOLYGRAVITY_PUBLISHED_PORTS in sync so agy prefers these ports.
+      - "127.0.0.1:3000:3000"  # Next.js / Express / generic Node dev server
+      - "127.0.0.1:5173:5173"  # Vite dev server
+      - "127.0.0.1:5174:5174"  # Vite dev server (second instance)
+      - "127.0.0.1:5175:5175"  # Vite dev server (third instance)
+      - "127.0.0.1:4321:4321"  # Astro dev server
+      - "127.0.0.1:4322:4322"  # Astro dev server (second instance)
+      - "127.0.0.1:4323:4323"  # Astro dev server (third instance)
+      - "127.0.0.1:4173:4173"  # Vite preview server
+      - "127.0.0.1:4174:4174"  # Vite preview server (second instance)
+      - "127.0.0.1:4175:4175"  # Vite preview server (third instance)
+      - "127.0.0.1:8000:8000"  # Django / Flask / python3 -m http.server / http-server
+      - "127.0.0.1:8001:8001"  # Generic HTTP server (second instance)
+      - "127.0.0.1:8002:8002"  # Generic HTTP server (third instance)
+      - "127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}"  # Arbitrary app web port
+    # SSH is available to containers on the holygravity network on port 22.
+    # `expose` documents it without publishing it to the Docker host.
+    expose:
+      - "22"
     volumes:
       # Run Compose from the repository root; these defaults are relative to it.
       # Every host path is overridable (HOLYGRAVITY_* in .env) and each mount
@@ -79,8 +92,10 @@ services:
       - NODE_OPTIONS=${NODE_OPTIONS:-}
       - AGY_CLI_DISABLE_AUTO_UPDATE=true
       # Comma- or space-separated list of published dev ports (e.g. 3000,5173,8000
-      # or 13000:3000). When set, the entrypoint writes ~/.gemini/config/rules/holygravity-ports.md.
-      - HOLYGRAVITY_PUBLISHED_PORTS=${HOLYGRAVITY_PUBLISHED_PORTS:-}
+      # or 13000:3000). Defaults to the thirteen dev ports above; change it only
+      # when you alter the mappings. The entrypoint writes
+      # ~/.gemini/config/rules/holygravity-ports.md.
+      - HOLYGRAVITY_PUBLISHED_PORTS=${HOLYGRAVITY_PUBLISHED_PORTS-3000,5173,5174,5175,4321,4322,4323,4173,4174,4175,8000,8001,8002}
       # PostgreSQL connection settings for psql and app drivers (Go, Rust, C/C++, Node, Python).
       - PGHOST=postgres
       - PGPORT=5432
@@ -100,10 +115,10 @@ services:
     shm_size: 256m
     networks:
       - holygravity
-    # Internal-only on the bridge network by default (`postgres:5432`).
-    # Uncomment to connect from tools on the Docker host (loopback-only):
-    # ports:
-    #   - "127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432"
+    # Loopback-only host access to PostgreSQL for GUI tools (DBeaver, DataGrip,
+    # TablePlus, host psql). Containers on the bridge network use postgres:5432.
+    ports:
+      - "127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432"
     volumes:
       # PostgreSQL 18+ stores PGDATA at /var/lib/postgresql/<major>/docker and
       # declares VOLUME /var/lib/postgresql (do NOT mount /var/lib/postgresql/data).

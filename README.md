@@ -27,7 +27,8 @@ terminal, and a broad language/compiler toolchain. It runs on any Docker host as
 single Compose service, keeps your workspace and agent credentials on host bind
 mounts, and exposes exactly one authenticated port.
 
-- `agy` 1.5.25 is installed and pinned; runtime auto-update is disabled.
+- `agy` is fetched from the upstream auto-updater manifest at image build time
+  and verified against the manifest's SHA-512; runtime auto-update is disabled.
 - Two terminals share one authenticated port: `/shell` (a login shell) and `/agy`
   (the Antigravity TUI in a persistent tmux session, started with
   `--dangerously-skip-permissions` so tool requests are auto-approved).
@@ -139,12 +140,14 @@ Docker Engine in a Linux VM avoids that, at the cost of managing the VM yourself
 
 ## Toolstack
 
-Every version is pinned in the `Dockerfile` and verified at build time. A checksum
-mismatch fails the build closed.
+Every version is pinned in the `Dockerfile` and verified at build time, except
+`agy`, which is fetched from the upstream auto-updater manifest at build time and
+verified against that manifest's SHA-512. A checksum mismatch fails the build
+closed.
 
-| Component | Pinned version | Notes |
+| Component | Version | Notes |
 | --- | --- | --- |
-| Antigravity CLI (`agy`) | 1.5.25 | Auto-update disabled (`AGY_CLI_DISABLE_AUTO_UPDATE=true`). |
+| Antigravity CLI (`agy`) | latest at build | Fetched from the upstream manifest on every CI build (SHA-512 verified). Runtime auto-update is disabled (`AGY_CLI_DISABLE_AUTO_UPDATE=true`). |
 | ttyd | 1.7.7 | Two loopback instances behind the authenticated router. |
 | tmux | 3.8 | Compiled into the Debian dev base for OSC 8 hyperlinks and extended keys in `/agy`. |
 | s6-overlay | 3.2.3.2 | PID 1 process supervision. |
@@ -338,7 +341,7 @@ is written with mode `0600`; `agy` is the only writer.
 
 Images are published as `registry2.zarimpun.com/ddmt/holygravity` for
 `linux/amd64` by `.github/workflows/publish-image.yml`. The image and application
-version lives in [VERSION](VERSION) (currently `1.0.3`).
+version lives in [VERSION](VERSION) (currently `1.0.4`).
 
 | Tag | When |
 | --- | --- |
@@ -502,7 +505,7 @@ with `TTYD_PASSWORD`.
 
 ```text
 .
-├── VERSION                    # HolyGravity image and application version (1.0.3)
+├── VERSION                    # HolyGravity image and application version (1.0.4)
 ├── Dockerfile                 # amd64 build; pinned downloads and checksums
 ├── Dockerfile.debian-dev      # reusable Debian build base (deps + tmux 3.8)
 ├── docker-compose.yaml        # quick stack

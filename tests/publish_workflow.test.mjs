@@ -105,6 +105,13 @@ test('the build is linux/amd64 only with no emulation and passes HOLYGRAVITY_VER
     assert.doesNotMatch(workflow, /--platform linux\/amd64,linux\/amd64/);
 });
 
+test('every build re-fetches the latest agy manifest', () => {
+    assert.match(
+        workflow,
+        /--build-arg "AGY_FETCH_NONCE=\$\(date -u \+%s\)-\$\{GITHUB_RUN_ID:-local\}"/,
+    );
+});
+
 test('Docker credentials are isolated and never printed', () => {
     assert.match(workflow, /DOCKER_CONFIG=\$\{RUNNER_TEMP\}\/docker-config/);
     assert.match(workflow, /secrets\.REGISTRY_USERNAME/);

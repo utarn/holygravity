@@ -156,6 +156,7 @@ jobs:
           done
           docker buildx build "${build_args[@]}" \
             --build-arg "HOLYGRAVITY_VERSION=${build_version}" \
+            --build-arg "AGY_FETCH_NONCE=$(date -u +%s)-${GITHUB_RUN_ID:-local}" \
             --metadata-file "${RUNNER_TEMP}/build-metadata.json" \
             --resource cpu-quota=400000 --resource cpu-period=100000 .
           digest="$(node -e 'const fs = require("fs"); const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); process.stdout.write(m["containerimage.digest"] || "");' "${RUNNER_TEMP}/build-metadata.json")"

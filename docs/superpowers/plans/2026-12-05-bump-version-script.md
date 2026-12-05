@@ -15,7 +15,7 @@
 - The version is exactly `X.Y.Z`, matching `/^\d+\.\d+\.\d+$/`.
 - `VERSION` is the source of truth; the script derives the current version from it.
 - Only these four spots are rewritten: `VERSION`, `Dockerfile: ARG HOLYGRAVITY_VERSION=<v>`, `README.md` `(currently `<v>`)`, `README.md` layout comment `application version (<v>)`.
-- Never rewrite pinned tool versions (`NODE_VERSION`, `AGY_VERSION`, …).
+- Never rewrite pinned tool versions (`NODE_VERSION`, `GO_VERSION`, …).
 - Compute every replacement before writing; if any expected pattern is missing, exit non-zero with no writes.
 - No git commit, tag, or push.
 - Run tests with `taskset -c 0-3` and at most 4 workers. CI runs `node --test tests/*.test.mjs`, so the new test file is picked up automatically.

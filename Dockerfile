@@ -6,8 +6,10 @@
 # Antigravity CLI (`agy`), a password-protected ttyd browser terminal, and the
 # pinned language/compiler toolchains. s6-overlay supervises the terminal.
 #
-# Build:
-#   docker buildx build --platform linux/amd64 -t holygravity:local .
+# Build (agy is fetched from the upstream auto-updater manifest at build time;
+# pass a fresh nonce to force a re-fetch instead of using the cached layer):
+#   docker buildx build --platform linux/amd64 \
+#     --build-arg AGY_FETCH_NONCE="$(date +%s)" -t holygravity:local .
 # ==============================================================================
 
 # Prebuilt Debian build layer (apt build deps + tmux 3.8), published by
@@ -43,20 +45,24 @@ ARG S6_OVERLAY_VERSION=3.2.3.2
 ARG S6_OVERLAY_NOARCH_SHA256=5379750ed30a84bbd2e2dd74847ba6b5bd29cd0b2e3ea2ec58049b57eb2eda12
 ARG S6_OVERLAY_AMD64_SHA256=e6befcc96a437a3831386ecfc51808c5d3e939dc5fe3c02ae9284599e8aa2408
 
-# --- Antigravity CLI 1.5.25 (linux_amd64) -------------------------------------
-ARG AGY_VERSION=1.5.25
-ARG AGY_BUILD=1.5.25-4542227695927296
+# --- Antigravity CLI (linux_amd64) ---------------------------------------------
+# Deliberately not version-pinned: the upstream auto-updater manifest is fetched
+# at build time and its latest advertised artifact is installed. The artifact is
+# still verified against the manifest's SHA-512. AGY_FETCH_NONCE must be given a
+# fresh value (for example `--build-arg AGY_FETCH_NONCE=$(date +%s)`) to force
+# this layer to re-fetch the manifest instead of using the build cache; CI does
+# this on every publish.
 ARG AGY_MANIFEST_URL=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json
-ARG AGY_ARTIFACT_URL=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64/cli_linux_x64.tar.gz
-ARG AGY_ARTIFACT_SHA512=b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a
+ARG AGY_FETCH_NONCE=dev
 
 # --- ttyd 1.7.7 (static x86_64) -----------------------------------------------
 ARG TTYD_VERSION=1.7.7
 ARG TTYD_AMD64_SHA256=8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55
 
-# Download order: s6-overlay (SHA-256), ttyd (SHA-256), agy (manifest SHA-512).
+# Download order: s6-overlay (SHA-256), ttyd (SHA-256), latest agy (manifest SHA-512).
 RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
     set -eux; \
+    echo "[artifacts] agy manifest fetch nonce: ${AGY_FETCH_NONCE}"; \
     mkdir -p /out/s6root /out/usr/local/bin /out/home/dev/.local/bin; \
     { \
       printf '%s %s %s\n' \
@@ -75,15 +81,25 @@ RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
     chmod 0755 /out/usr/local/bin/ttyd; \
     curl --disable --retry 8 --retry-all-errors --retry-max-time 300 \
       --remove-on-error --connect-timeout 15 --max-time 300 -fsSL \
+      -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \
       -o /tmp/agy-manifest.json "$AGY_MANIFEST_URL"; \
     manifest_version="$(jq -r '.version' /tmp/agy-manifest.json)"; \
     manifest_url="$(jq -r '.url' /tmp/agy-manifest.json)"; \
     manifest_sha512="$(jq -r '.sha512' /tmp/agy-manifest.json)"; \
-    test "$manifest_version" = "$AGY_VERSION"; \
-    test "$manifest_url" = "$AGY_ARTIFACT_URL"; \
-    test "$manifest_sha512" = "$AGY_ARTIFACT_SHA512"; \
+    case "$manifest_version" in \
+      '' | null | *[!0-9.]*) echo "[artifacts] ERROR: invalid agy manifest version: ${manifest_version}" >&2; exit 1 ;; \
+    esac; \
+    case "$manifest_sha512" in \
+      '' | null) echo "[artifacts] ERROR: agy manifest has no SHA-512" >&2; exit 1 ;; \
+    esac; \
+    case "$manifest_url" in \
+      https://storage.googleapis.com/antigravity-public/antigravity-cli/*) ;; \
+      *) echo "[artifacts] ERROR: unexpected agy artifact URL: ${manifest_url}" >&2; exit 1 ;; \
+    esac; \
+    printf '%s\n' "$manifest_version" > /out/agy-version; \
+    printf '[artifacts] fetching agy %s from the upstream manifest\n' "$manifest_version"; \
     download.sh --algo sha512 \
-      "$AGY_ARTIFACT_URL" "$manifest_sha512" /tmp/agy.tar.gz; \
+      "$manifest_url" "$manifest_sha512" /tmp/agy.tar.gz; \
     mkdir -p /tmp/agy-extract; \
     tar -xzf /tmp/agy.tar.gz -C /tmp/agy-extract antigravity; \
     install -m 0755 /tmp/agy-extract/antigravity /out/home/dev/.local/bin/agy; \
@@ -197,6 +213,7 @@ RUN usermod -l dev -d /home/dev -m node \
 COPY --from=artifacts /out/s6root/ /
 COPY --from=artifacts /out/usr/local/bin/ttyd /usr/local/bin/ttyd
 COPY --from=artifacts /out/home/dev/.local/bin/agy /home/dev/.local/bin/agy
+COPY --from=artifacts /out/agy-version /usr/local/share/holygravity/agy-version
 COPY --from=artifacts /usr/local/bin/tmux /usr/local/bin/tmux
 COPY --from=artifacts /usr/local/share/man/man1/tmux.1 /usr/local/share/man/man1/tmux.1
 
@@ -256,11 +273,12 @@ RUN set -eux; \
     runuser -u dev -- env HOME=/home/dev bash -lc 'for cmd in node npm python3 pip gcc g++ clang clang++ llvm-config-14 ld.lld cmake ninja gdb make go rustc cargo dotnet flutter dart tsc uv; do command -v "$cmd" >/dev/null; done'; \
     runuser -u dev -- env HOME=/home/dev bash -lc 'node --version; python3 --version; go version; rustc --version; dotnet --version; tsc --version; uv --version; llvm-config-14 --version; ld.lld --version'
 
-# Build-time assertion: the pinned agy and tmux versions must be the ones in the image.
+# Build-time assertion: agy reports the manifest version recorded at download.
 RUN set -eux; \
     agy_version="$(HOME=/tmp /home/dev/.local/bin/agy --version 2>&1)"; \
-    printf '[build] agy --version: %s\n' "$agy_version"; \
-    printf '%s\n' "$agy_version" | grep -Fq "1.5.25"; \
+    expected_agy_version="$(cat /usr/local/share/holygravity/agy-version)"; \
+    printf '[build] agy --version: %s (manifest: %s)\n' "$agy_version" "$expected_agy_version"; \
+    printf '%s\n' "$agy_version" | grep -Fq "$expected_agy_version"; \
     tmux_version="$(/usr/local/bin/tmux -V 2>&1)"; \
     printf '[build] tmux -V: %s\n' "$tmux_version"; \
     test "$tmux_version" = "tmux ${TMUX_VERSION}"
@@ -352,7 +370,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # s6-overlay runs as PID 1; the entrypoint prepares the filesystem first.
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
-ARG HOLYGRAVITY_VERSION=1.0.3
+ARG HOLYGRAVITY_VERSION=1.0.4
 COPY VERSION /usr/local/share/holygravity/VERSION
 ENV HOLYGRAVITY_VERSION=${HOLYGRAVITY_VERSION}
 LABEL org.opencontainers.image.title="HolyGravity" \

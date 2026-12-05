@@ -12,7 +12,7 @@
 //
 // It reads and validates every target before writing anything, so a missing
 // pattern aborts the whole bump with no partial update. Pinned tool versions in
-// the Dockerfile (NODE_VERSION, AGY_VERSION, …) are never touched.
+// the Dockerfile (NODE_VERSION, GO_VERSION, …) are never touched.
 //
 // Usage:
 //   node scripts/bump-version.mjs patch                 # 1.2.3 -> 1.2.4

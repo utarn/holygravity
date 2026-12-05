@@ -101,7 +101,6 @@ const pinnedArgNames = [
   'NPM_VERSION',
   'PNPM_VERSION',
   'PLAYWRIGHT_VERSION',
-  'AGY_VERSION',
   'TTYD_VERSION',
   'TMUX_VERSION',
   'DOCKER_CLI_VERSION',
@@ -157,9 +156,14 @@ test('every pinned Dockerfile tool version appears in the README toolstack', () 
       `README toolstack is missing ${name} (${value})`,
     );
   }
-  // The two CLI versions called out explicitly by the spec.
-  assert.ok(readme.includes('1.5.25'), 'README must state agy 1.5.25');
+  // The CLI version called out explicitly by the spec, and the build-time
+  // latest-version behavior for agy.
   assert.ok(readme.includes('1.7.7'), 'README must state ttyd 1.7.7');
+  assert.match(
+    readme,
+    /agy.*latest at build/i,
+    'README must state that agy is fetched latest at build time',
+  );
 });
 
 test('the platform matrix states the honest limits', () => {

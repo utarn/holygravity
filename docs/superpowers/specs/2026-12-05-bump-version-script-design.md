@@ -24,7 +24,7 @@ updates them. A single script should move the version everywhere it is declared.
 ## Non-goals
 
 - Creating git commits, tags, or running the publish workflow.
-- Changing pinned tool versions in the Dockerfile (`NODE_VERSION`, `AGY_VERSION`,
+- Changing pinned tool versions in the Dockerfile (`NODE_VERSION`, `GO_VERSION`,
   …) or unrelated README version strings.
 - Bumping `Dockerfile.debian-dev` or the Debian dev image version (separate,
   externally resolved).

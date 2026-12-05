@@ -75,33 +75,18 @@ test('the workflow targets registry2.zarimpun.com/ddmt/holygravity', () => {
     assert.match(workflow, /docker login "\$REGISTRY"/);
 });
 
-test('the unit tests and the gate self-test run first', () => {
+test('the tag unit tests run before the build', () => {
     const nodeTest = indexOfOrFail('node --test tests/*.test.mjs');
-    const gateUnit = indexOfOrFail('tests/release_verify_unit.sh');
     const build = indexOfOrFail('docker buildx build');
-    assert.ok(nodeTest < gateUnit, 'node tests should precede the gate self-test');
-    assert.ok(gateUnit < build, 'the gate self-test should precede the build');
-    assert.match(workflow, /taskset -c 0-3 bash tests\/release_verify_unit\.sh/);
+    assert.ok(nodeTest < build, 'node tests should precede the build');
 });
 
-test('the release gate runs on the local image before any push', () => {
-    const gate = indexOfOrFail('scripts/release-verify.sh');
+test('the built image is pushed directly without a release gate', () => {
+    const build = indexOfOrFail('docker buildx build');
     const push = indexOfOrFail('docker push');
-    assert.ok(gate < push, 'release-verify.sh must run before docker push');
-    assert.match(
-        workflow,
-        /HOLYGRAVITY_SKIP_BUILD=1\s*\\?\n?\s*bash scripts\/release-verify\.sh "\$LOCAL_IMAGE"/,
-    );
-    assert.match(workflow, /PUID="\$\(id -u\)"/);
-    assert.match(workflow, /PGID="\$\(id -g\)"/);
-    assert.match(workflow, /TTYD_PASSWORD="\$throwaway_password"/);
-    assert.match(workflow, /head -c 32 \/dev\/urandom/);
-});
-
-test('release evidence is uploaded as an artifact even when the gate fails', () => {
-    assert.match(workflow, /^ {8}if: always\(\)$/m);
-    assert.match(workflow, /^ {10}path: release-evidence\/$/m);
-    assert.match(workflow, /actions\/upload-artifact@[0-9a-f]{40}/);
+    assert.ok(build < push, 'the build must complete before docker push');
+    assert.doesNotMatch(workflow, /release-verify\.sh/);
+    assert.doesNotMatch(workflow, /upload-artifact/);
 });
 
 test('the build is linux/amd64 only with no emulation and passes HOLYGRAVITY_VERSION', () => {

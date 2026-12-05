@@ -304,9 +304,9 @@ version lives in [VERSION](VERSION) (currently `1.0.2`).
 | `latest` | Push to `main`, version tags, and manual runs that request it (default `true`). |
 
 Builds run on the dedicated self-hosted runner labeled `holygravity-linux`. The
-release verification gate (`scripts/release-verify.sh`) must pass against the
-locally built image **before** any registry login or push. Publishing does not
-build for arm64 and does not create a multi-platform manifest.
+locally built image is pushed directly to the registry; no release verification
+gate runs in the workflow. Publishing does not build for arm64 and does not
+create a multi-platform manifest.
 
 Bump the version with `node scripts/bump-version.mjs patch` (or `minor`,
 `major`, or an explicit `X.Y.Z`). It updates `VERSION`, the `Dockerfile`

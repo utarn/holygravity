@@ -161,8 +161,8 @@ These are part of the shipped contract and are not environment-tunable through
 
 ## Release verification variables
 
-These affect `scripts/release-verify.sh` and the publish workflow, not the running
-stack: `HOLYGRAVITY_FORCE_BUILD`, `HOLYGRAVITY_SKIP_BUILD`,
+These affect `scripts/release-verify.sh` for local verification, not the running
+stack or the publish workflow: `HOLYGRAVITY_FORCE_BUILD`, `HOLYGRAVITY_SKIP_BUILD`,
 `HOLYGRAVITY_MAX_IMAGE_BYTES`, `HOLYGRAVITY_MAX_BUILD_SECONDS`,
 `HOLYGRAVITY_ALLOW_OVER_BUDGET`, `HOLYGRAVITY_EVIDENCE_DIR`, and
 `HOLYGRAVITY_CPU_MASK`. See the script header and

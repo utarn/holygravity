@@ -160,17 +160,16 @@ Expected: `ooh-zen2-holygravity` is `online`/`idle` and its labels include
 The first workflow run performs its own preflight:
 
 - `uname -m` must be `x86_64`.
-- `node --test tests/*.test.mjs` and `tests/release_verify_unit.sh` must pass.
-- `scripts/release-verify.sh` must pass against the locally built image
-  **before** any registry login or push.
+- `node --test tests/*.test.mjs` must pass.
+- The locally built image is pushed directly; the workflow has no release gate.
 
 ## Operational notes
 
 - **Never run `docker system prune`** on this shared host. The Docker daemon
   is shared with other runners and unrelated workloads. Check free space with
   `df -h /var/lib/docker` instead.
-- Runs are serialized through the workflow's `concurrency` group because the
-  release gate starts fixed host ports. Do not enable `cancel-in-progress`.
+- Runs are serialized through the workflow's `concurrency` group. Do not enable
+  `cancel-in-progress`.
 - **Second workflow on this runner.** The same `holygravity-linux` runner also
   serves `.github/workflows/publish-debian-dev.yml` (daily at `17 4 * * *` and
   manual dispatch). It has its own concurrency group

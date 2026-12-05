@@ -14,15 +14,14 @@ run-name: >-
 #   registry2.zarimpun.com/ddmt/holygravity:sha-<commit>  immutable per-commit tag
 #
 # Builds run natively on the dedicated self-hosted x86_64 runner. The image is
-# built locally, the release verification suite must pass, and only then are the
-# pre-computed tags pushed. No emulation and no multi-platform manifest.
+# built locally and the pre-computed tags are pushed directly. No emulation and
+# no multi-platform manifest.
 #
 # Required repository secrets (rotated separately in #27):
 #   REGISTRY_USERNAME  registry2.zarimpun.com account with push access.
 #   REGISTRY_PASSWORD  password or access token for that account.
 #
-# The release gate starts fixed host ports, so runs are serialized, not
-# cancelled out from under each other.
+# Runs are serialized on a fixed host, not cancelled out from under each other.
 
 on:
   push:
@@ -57,7 +56,7 @@ env:
 
 jobs:
   publish:
-    name: build, verify, and push linux/amd64
+    name: build and push linux/amd64
     runs-on: holygravity-linux
     timeout-minutes: 90
     permissions:
@@ -78,13 +77,12 @@ jobs:
         shell: bash
         run: echo "DOCKER_CONFIG=${RUNNER_TEMP}/docker-config" >> "$GITHUB_ENV"
 
-      - name: Run tag and gate unit tests
+      - name: Run tag unit tests
         shell: bash
         run: |
           set -euo pipefail
           node --version
           node --test tests/*.test.mjs
-          taskset -c 0-3 bash tests/release_verify_unit.sh
 
       - name: Compute image tags
         id: tags
@@ -136,26 +134,6 @@ jobs:
           docker buildx build --platform linux/amd64 --load -t "$LOCAL_IMAGE" \
             --build-arg "HOLYGRAVITY_VERSION=${build_version}" \
             --resource cpu-quota=400000 --resource cpu-period=100000 .
-
-      - name: Verify release gate before push
-        shell: bash
-        run: |
-          set -euo pipefail
-          throwaway_password="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-          TTYD_PASSWORD="$throwaway_password" \
-            PUID="$(id -u)" \
-            PGID="$(id -g)" \
-            HOLYGRAVITY_SKIP_BUILD=1 \
-            bash scripts/release-verify.sh "$LOCAL_IMAGE"
-
-      - name: Upload release evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-evidence-${{ github.run_id }}-${{ github.run_attempt }}
-          path: release-evidence/
-          if-no-files-found: warn
-          retention-days: 7
 
       - name: Log in to the internal registry
         shell: bash

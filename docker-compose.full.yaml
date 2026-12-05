@@ -111,11 +111,7 @@ services:
       - "127.0.0.1:8001:8001"  # Generic HTTP server (second instance)
       - "127.0.0.1:8002:8002"  # Generic HTTP server (third instance)
       - "127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}"  # Arbitrary app web port
-
-      # The SSH server listens on container port 22. It is exposed to the
-      # holygravity bridge network but deliberately not published to the host.
-    expose:
-      - "22"
+      - "127.0.0.1:2222:22"    # SSH Port
 
     # --------------------------------------------------------------------------
     # Volumes
@@ -134,7 +130,7 @@ services:
       # and project history. Persist it so login survives down/up and
       # --force-recreate. Treat the host directory as a credential store
       # (chmod 700 ./data/agent; the token itself is written 0600 by agy).
-      - ${HOLYGRAVITY_AGENT_DIR:-./data/agent}:/home/dev/.gemini
+      - ${HOLYGRAVITY_AGENT_DIR:-gemini}:/home/dev/.gemini
 
       # Dedicated terminal state (tmux/shell history) kept separate from the
       # agent state so it can be deleted or backed up independently.

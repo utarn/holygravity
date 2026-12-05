@@ -342,13 +342,31 @@ test('Dockerfile installs and makes the rule seeder executable', () => {
     'Dockerfile must copy the rule seeder into /usr/local/bin',
   );
 
-  const chmodBlock = dockerfile.match(
-    /chmod 0755 \/usr\/local\/bin\/seed-agy-skills\.sh[\s\S]*?&& bash \/tmp\/install-agy-skills\.sh/,
+  // Collect logical RUN instructions (joining continuation lines), then find the
+  // pinned-skills chmod segment: the RUN that chmods the skills seeder. Do not
+  // couple the assertion to the other commands in that RUN (e.g. install-agy-skills).
+  const runSegments = [];
+  const lines = dockerfile.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!lines[i].startsWith('RUN ')) {
+      continue;
+    }
+    const segment = [lines[i]];
+    while (segment[segment.length - 1].endsWith('\\') && i + 1 < lines.length) {
+      i += 1;
+      segment.push(lines[i]);
+    }
+    runSegments.push(segment.join('\n'));
+  }
+
+  const chmodRun = runSegments.find(
+    (segment) =>
+      segment.includes('chmod 0755') && segment.includes('/usr/local/bin/seed-agy-skills.sh'),
   );
-  assert.ok(chmodBlock, 'Dockerfile chmod block for the pinned skills should exist');
+  assert.ok(chmodRun, 'Dockerfile should chmod 0755 the pinned skills seeder');
   assert.ok(
-    chmodBlock[0].includes('/usr/local/bin/seed-agy-database-rule.sh'),
-    'chmod 0755 block must include the rule seeder',
+    chmodRun.includes('/usr/local/bin/seed-agy-database-rule.sh'),
+    'the same RUN chmod 0755 segment must include the rule seeder',
   );
 });
 
@@ -363,9 +381,6 @@ test('entrypoint prepares the rules dir and invokes the seeder', () => {
     'AGENT_RULES_DIR="$AGENT_CONFIG_DIR/rules"',
     'SEED_DB_RULE_SCRIPT="/usr/local/bin/seed-agy-database-rule.sh"',
     'prepare_dir "$AGENT_RULES_DIR"',
-    '--dest-dir "$AGENT_RULES_DIR"',
-    '--log-prefix "entrypoint"',
-    '"$SEED_DB_RULE_SCRIPT"',
   ]) {
     assert.ok(entrypoint.includes(expected), `entrypoint.sh missing: ${expected}`);
   }
@@ -375,4 +390,34 @@ test('entrypoint prepares the rules dir and invokes the seeder', () => {
     /for state_dir in [^\n]*"\$AGENT_RULES_DIR"/,
     'entrypoint.sh chmod loop must include $AGENT_RULES_DIR',
   );
+
+  // Scope the invocation assertions to the guarded rules block so they cannot
+  // be satisfied by the preceding (identical) skills seeder block.
+  const rulesBlock = entrypoint.match(/^if \[ -x "\$SEED_DB_RULE_SCRIPT" \]; then[\s\S]*?^fi$/m);
+  assert.ok(rulesBlock, 'entrypoint.sh should have a guarded rules seeder block');
+  const rulesText = rulesBlock[0];
+
+  assert.ok(
+    rulesText.includes('--dest-dir "$AGENT_RULES_DIR"'),
+    'rules seeder must receive --dest-dir "$AGENT_RULES_DIR"',
+  );
+  assert.ok(
+    rulesText.includes('--log-prefix "entrypoint"'),
+    'rules seeder must receive --log-prefix "entrypoint" (scoped to the rules block)',
+  );
+  assert.match(
+    rulesText,
+    /"\$SEED_DB_RULE_SCRIPT"[\s\S]*\|\|\s*warn/,
+    'rules seeder failures must be non-fatal (invocation guarded by || warn)',
+  );
+  assert.match(
+    rulesText,
+    /if is_root; then[\s\S]*?--owner "\$\{PUID\}:\$\{PGID\}" --check-user "\$DEV_USER"[\s\S]*?fi/,
+    'rules seeder must pass --owner/--check-user only inside the root branch',
+  );
+
+  const skillsIndex = entrypoint.indexOf('"$SEED_SKILLS_SCRIPT" "${seed_args[@]}"');
+  const rulesIndex = entrypoint.indexOf('"$SEED_DB_RULE_SCRIPT" "${rule_args[@]}"');
+  assert.ok(skillsIndex >= 0, 'entrypoint.sh must invoke the skills seeder');
+  assert.ok(rulesIndex > skillsIndex, 'rules seeder must run after the skills seeder');
 });

@@ -1,0 +1,341 @@
+#Requires -Version 5.1
+# ==============================================================================
+# HolyGravity — automatic setup (PowerShell)
+#
+# Locates (or shallow-clones) the repository, writes a .env with generated
+# secrets, creates the bind-mount roots, pulls the published image (falling
+# back to a local build), and starts the Compose stack.
+#
+# Usage:
+#   setup.ps1 [-Dir DIR] [-Ref REF] [-NoStart] [-Build] [-Full] [-Help]
+#
+# The same settings can be given as environment variables:
+#   HOLYGRAVITY_SETUP_DIR, HOLYGRAVITY_SETUP_REF, HOLYGRAVITY_SETUP_START,
+#   HOLYGRAVITY_SETUP_BUILD, HOLYGRAVITY_SETUP_COMPOSE
+#
+# Typical one-liner:
+#   irm https://raw.githubusercontent.com/utarn/holygravity/main/scripts/setup.ps1 | iex
+# ==============================================================================
+
+$ErrorActionPreference = 'Stop'
+
+$RepoUrl = 'https://github.com/utarn/holygravity.git'
+$ImageRepo = 'registry2.zarimpun.com/ddmt/holygravity'
+$ScriptRoot = $PSScriptRoot
+
+function Get-SetupEnvValue {
+    param([string]$Name, [string]$Default)
+    $value = [Environment]::GetEnvironmentVariable($Name)
+    if ([string]::IsNullOrWhiteSpace($value)) {
+        return $Default
+    }
+    return $value
+}
+
+$SetupDir = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_DIR' './holygravity'
+$SetupRef = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_REF' 'main'
+$SetupStart = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_START' '1'
+$SetupBuild = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_BUILD' '0'
+$SetupCompose = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_COMPOSE' 'quick'
+
+function Write-Info {
+    param([string]$Message)
+    Write-Host "[holygravity-setup] $Message"
+}
+
+function Write-Warn {
+    param([string]$Message)
+    Write-Warning "[holygravity-setup] $Message"
+}
+
+function Show-Usage {
+    Write-Host @'
+usage: setup.ps1 [options]
+
+  -Dir DIR    Clone destination when not already in a checkout
+               (default: ./holygravity, env HOLYGRAVITY_SETUP_DIR)
+  -Ref REF    Branch or tag to clone (default: main,
+               env HOLYGRAVITY_SETUP_REF)
+  -NoStart    Configure only; do not pull/build/start
+               (env HOLYGRAVITY_SETUP_START=0)
+  -Build      Build locally instead of pulling the published image
+               (env HOLYGRAVITY_SETUP_BUILD=1)
+  -Full       Use docker-compose.full.yaml
+               (env HOLYGRAVITY_SETUP_COMPOSE=full)
+  -Help       Show this help
+'@
+}
+
+function New-Base64UrlSecret {
+    $bytes = New-Object byte[] 24
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $rng.GetBytes($bytes)
+    } finally {
+        $rng.Dispose()
+    }
+    return [Convert]::ToBase64String($bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=')
+}
+
+function New-HexSecret {
+    $bytes = New-Object byte[] 24
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $rng.GetBytes($bytes)
+    } finally {
+        $rng.Dispose()
+    }
+    return (($bytes | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
+function Get-EnvValue {
+    param([string]$Path, [string]$Key, [string]$Default)
+    $pattern = '^\s*' + [regex]::Escape($Key) + '=(.*)$'
+    $line = Get-Content -LiteralPath $Path | Where-Object { $_ -match $pattern } | Select-Object -Last 1
+    if (-not $line) {
+        return $Default
+    }
+    $value = ([regex]::Match($line, $pattern)).Groups[1].Value.Trim()
+    if ($value.Length -ge 2) {
+        if (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'"))) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+    }
+    return $value
+}
+
+function Set-EnvValue {
+    param([string]$Path, [string]$Key, [string]$Value)
+    $lines = @(Get-Content -LiteralPath $Path)
+    $pattern = '^\s*' + [regex]::Escape($Key) + '='
+    $found = $false
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match $pattern) {
+            $lines[$i] = "$Key=$Value"
+            $found = $true
+            break
+        }
+    }
+    $text = ($lines -join "`n")
+    if ($found) {
+        $text += "`n"
+    } else {
+        if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) {
+            $text += "`n"
+        }
+        $text += "$Key=$Value`n"
+    }
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, $text, $utf8)
+}
+
+function Get-RepoRoot {
+    $here = (Get-Location).Path
+    if ((Test-Path -LiteralPath (Join-Path $here 'docker-compose.yaml')) -and
+        (Test-Path -LiteralPath (Join-Path $here '.env.example'))) {
+        return $here
+    }
+    if ($ScriptRoot) {
+        $candidate = Split-Path -Parent $ScriptRoot
+        if ((Test-Path -LiteralPath (Join-Path $candidate 'docker-compose.yaml')) -and
+            (Test-Path -LiteralPath (Join-Path $candidate '.env.example'))) {
+            return $candidate
+        }
+    }
+    return $null
+}
+
+function New-MountRoot {
+    param([string]$RepoRoot, [string]$Relative, [bool]$Credential)
+    if ([System.IO.Path]::IsPathRooted($Relative)) {
+        $path = $Relative
+    } else {
+        $cleaned = $Relative -replace '^\./', ''
+        $path = Join-Path $RepoRoot $cleaned
+    }
+    New-Item -ItemType Directory -Force -Path $path | Out-Null
+    if ($Credential) {
+        if ($env:OS -eq 'Windows_NT') {
+            try {
+                & icacls $path /inheritance:r /grant:r "$($env:USERNAME):(OI)(CI)F" *> $null
+            } catch {
+                # Best effort: Docker Desktop maps permissions through its VM.
+            }
+        } else {
+            $chmod = Get-Command chmod -ErrorAction SilentlyContinue
+            if ($chmod) {
+                try {
+                    & chmod 700 $path
+                } catch {
+                    # Best effort.
+                }
+            }
+        }
+    }
+    Write-Info "  $path"
+}
+
+$exitCode = 0
+$pushed = $false
+
+try {
+    for ($i = 0; $i -lt $args.Count; $i++) {
+        $argument = [string]$args[$i]
+        if ($argument -eq '-Dir') {
+            if ($i + 1 -ge $args.Count) {
+                throw '-Dir needs a value'
+            }
+            $i++
+            $SetupDir = [string]$args[$i]
+        } elseif ($argument -eq '-Ref') {
+            if ($i + 1 -ge $args.Count) {
+                throw '-Ref needs a value'
+            }
+            $i++
+            $SetupRef = [string]$args[$i]
+        } elseif ($argument -eq '-NoStart') {
+            $SetupStart = '0'
+        } elseif ($argument -eq '-Build') {
+            $SetupBuild = '1'
+        } elseif ($argument -eq '-Full') {
+            $SetupCompose = 'full'
+        } elseif ($argument -eq '-Help' -or $argument -eq '--help') {
+            Show-Usage
+            return
+        } else {
+            throw "unknown argument: $argument (try -Help)"
+        }
+    }
+
+    $repoRoot = Get-RepoRoot
+
+    if (-not $repoRoot) {
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+            throw 'git is required to clone the repository. Install it, or run setup.ps1 from a checkout.'
+        }
+
+        $target = $SetupDir
+        if (Test-Path -LiteralPath (Join-Path $target '.git')) {
+            $origin = (& git -C $target remote get-url origin 2>$null | Out-String).Trim()
+            if ($origin -notlike '*holygravity*') {
+                throw "$target is a git checkout but not HolyGravity (origin: $origin). Set HOLYGRAVITY_SETUP_DIR."
+            }
+            Write-Info "Using existing checkout: $target"
+        } elseif ((Test-Path -LiteralPath $target) -and
+            (Get-ChildItem -LiteralPath $target -Force | Select-Object -First 1)) {
+            throw "$target exists and is not a HolyGravity checkout. Set HOLYGRAVITY_SETUP_DIR to an empty or new directory."
+        } else {
+            Write-Info "Cloning $RepoUrl ($SetupRef) into $target"
+            & git clone --depth 1 --branch $SetupRef $RepoUrl $target
+            if ($LASTEXITCODE -ne 0) {
+                throw 'git clone failed'
+            }
+        }
+        $repoRoot = (Resolve-Path -LiteralPath $target).Path
+    }
+
+    Push-Location $repoRoot
+    $pushed = $true
+    Write-Info "Repository root: $repoRoot"
+
+    if ($SetupStart -eq '1') {
+        if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+            throw 'Docker is not installed. Install Docker Engine or Docker Desktop: https://docs.docker.com/engine/install/'
+        }
+        & docker compose version *> $null
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Docker Compose v2 is required. Install it: https://docs.docker.com/compose/install/'
+        }
+        & docker info *> $null
+        if ($LASTEXITCODE -ne 0) {
+            throw 'The Docker daemon is not reachable. Start Docker Desktop or the docker service.'
+        }
+    }
+
+    $version = (Get-Content -LiteralPath 'VERSION' -Raw).Trim()
+    if ([string]::IsNullOrWhiteSpace($version)) {
+        throw 'VERSION is empty'
+    }
+    $image = "${ImageRepo}:$version"
+
+    $createdEnv = $false
+    if (-not (Test-Path -LiteralPath '.env')) {
+        Copy-Item -LiteralPath '.env.example' -Destination '.env'
+        $createdEnv = $true
+    }
+
+    if ($createdEnv) {
+        Set-EnvValue -Path '.env' -Key 'TTYD_PASSWORD' -Value (New-Base64UrlSecret)
+        Set-EnvValue -Path '.env' -Key 'POSTGRES_PASSWORD' -Value (New-HexSecret)
+        Set-EnvValue -Path '.env' -Key 'PUID' -Value '1000'
+        Set-EnvValue -Path '.env' -Key 'PGID' -Value '1000'
+        Set-EnvValue -Path '.env' -Key 'HOLYGRAVITY_IMAGE' -Value $image
+        Write-Info 'Wrote .env with generated TTYD_PASSWORD and POSTGRES_PASSWORD'
+    } else {
+        $existingPassword = Get-EnvValue -Path '.env' -Key 'TTYD_PASSWORD' -Default 'mdmt'
+        if ([string]::IsNullOrEmpty($existingPassword) -or $existingPassword -eq 'mdmt') {
+            Write-Warn 'Existing .env uses the public default TTYD_PASSWORD. Change it before exposing the terminal.'
+        }
+        Write-Info 'Using existing .env (left unchanged)'
+    }
+
+    Write-Info 'Creating bind-mount roots:'
+    New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_WORKSPACE' -Default './workspace') -Credential $false
+    New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_AGENT_DIR' -Default './data/agent') -Credential $true
+    New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_TERMINAL_STATE' -Default './data/terminal') -Credential $false
+    New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_GH_CONFIG_DIR' -Default './data/gh') -Credential $true
+    New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_GLAB_CONFIG_DIR' -Default './data/glab') -Credential $true
+    New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_BDATA_CONFIG_DIR' -Default './data/bdata') -Credential $true
+
+    $composeFile = 'docker-compose.yaml'
+    if ($SetupCompose -eq 'full') {
+        $composeFile = 'docker-compose.full.yaml'
+    }
+
+    if ($SetupStart -eq '1') {
+        if ($SetupBuild -eq '1') {
+            Write-Info 'Building the image locally'
+            & docker compose -f $composeFile up -d --build
+            if ($LASTEXITCODE -ne 0) {
+                throw "docker compose up failed (exit $LASTEXITCODE)"
+            }
+        } else {
+            Write-Info "Pulling $image"
+            & docker compose -f $composeFile pull holygravity
+            if ($LASTEXITCODE -eq 0) {
+                & docker compose -f $composeFile up -d
+                if ($LASTEXITCODE -ne 0) {
+                    throw "docker compose up failed (exit $LASTEXITCODE)"
+                }
+            } else {
+                Write-Warn 'Pull failed; building the image locally instead.'
+                & docker compose -f $composeFile up -d --build
+                if ($LASTEXITCODE -ne 0) {
+                    throw "docker compose build failed (exit $LASTEXITCODE)"
+                }
+            }
+        }
+        & docker compose -f $composeFile ps
+    }
+
+    $port = Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_TERMINAL_PORT' -Default '7681'
+    $password = Get-EnvValue -Path '.env' -Key 'TTYD_PASSWORD' -Default 'mdmt'
+
+    Write-Host ''
+    Write-Info 'HolyGravity is ready.'
+    Write-Host "  URL:      http://127.0.0.1:${port}"
+    Write-Host "  Password: $password"
+    Write-Host ''
+    Write-Host "Next: open http://127.0.0.1:${port}/agy and choose '1. Google OAuth'."
+} catch {
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    $exitCode = 1
+} finally {
+    if ($pushed) {
+        Pop-Location
+    }
+}
+
+if ($PSCommandPath -and $exitCode -ne 0) {
+    exit $exitCode
+}

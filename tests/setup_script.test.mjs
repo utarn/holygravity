@@ -147,3 +147,104 @@ test('setup.sh --no-start does not require a working Docker', (t) => {
 
   runSetup(dir, ['--no-start'], { PATH: `${fakeBin}:${process.env.PATH}` });
 });
+
+const setupPs1 = join(root, 'scripts/setup.ps1');
+
+function hasPwsh() {
+  const probe = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0'], {
+    encoding: 'utf8',
+  });
+  return !probe.error || probe.error.code !== 'ENOENT';
+}
+
+test('setup.ps1 exists and exposes the documented setup contract', () => {
+  const script = read('scripts/setup.ps1');
+  for (const needle of [
+    '.env.example',
+    'docker compose',
+    'VERSION',
+    'registry2.zarimpun.com/ddmt/holygravity',
+    'TTYD_PASSWORD',
+    'POSTGRES_PASSWORD',
+    'HOLYGRAVITY_SETUP_DIR',
+    'HOLYGRAVITY_SETUP_REF',
+    'HOLYGRAVITY_SETUP_START',
+    'HOLYGRAVITY_SETUP_BUILD',
+    'HOLYGRAVITY_SETUP_COMPOSE',
+    'icacls',
+  ]) {
+    assert.ok(script.includes(needle), `setup.ps1 missing ${needle}`);
+  }
+  assert.ok(!script.includes('??'), 'setup.ps1 must stay PS 5.1 compatible');
+});
+
+test('setup.ps1 parses when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const command = [
+    '$tokens = $null; $errors = $null;',
+    `[System.Management.Automation.Language.Parser]::ParseFile(${JSON.stringify(setupPs1)}, [ref]$tokens, [ref]$errors) | Out-Null;`,
+    'if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }',
+  ].join(' ');
+  const result = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-Command', command],
+    { encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('setup.ps1 -NoStart configures a fixture checkout when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const dir = fixtureRepo(t);
+  const result = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
+    { cwd: dir, env: { ...process.env }, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+
+  const envText = readFileSync(join(dir, '.env'), 'utf8');
+  assert.notEqual(envValue(envText, 'TTYD_PASSWORD'), 'mdmt');
+  assert.match(envValue(envText, 'POSTGRES_PASSWORD'), /^[0-9a-f]{48}$/);
+  assert.ok(existsSync(join(dir, 'workspace')));
+  assert.ok(existsSync(join(dir, 'data/agent')));
+  assert.equal(statSync(join(dir, 'data/agent')).mode & 0o777, 0o700);
+});
+
+test('setup.ps1 preserves an existing CRLF .env and paths with spaces when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const dir = fixtureRepo(t);
+  writeFileSync(
+    join(dir, '.env'),
+    [
+      'TTYD_PASSWORD=keep-this-password',
+      'POSTGRES_PASSWORD=keep-this-postgres',
+      'HOLYGRAVITY_WORKSPACE=./work space',
+      'HOLYGRAVITY_AGENT_DIR=./agent area',
+      '',
+    ].join('\r\n'),
+  );
+
+  const result = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
+    { cwd: dir, env: { ...process.env }, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+
+  const envText = readFileSync(join(dir, '.env'), 'utf8');
+  assert.equal(envValue(envText, 'TTYD_PASSWORD'), 'keep-this-password');
+  assert.equal(envValue(envText, 'POSTGRES_PASSWORD'), 'keep-this-postgres');
+  assert.ok(existsSync(join(dir, 'work space')));
+  assert.ok(existsSync(join(dir, 'agent area')));
+  assert.equal(statSync(join(dir, 'agent area')).mode & 0o777, 0o700);
+});

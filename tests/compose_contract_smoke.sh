@@ -6,7 +6,7 @@
 # project:
 #   - `docker compose -f <file> config -q` validates for both files
 #   - quick/full parity: both services (`holygravity` and `postgres`), terminal
-#     port mapping, the five bind mounts, the Postgres named volume
+#     port mapping, the three bind mounts, the Postgres named volume
 #     (`/var/lib/postgresql`), the active environments, restart, shm_size,
 #     user-defined bridge network, extra_hosts, depends_on, and healthcheck
 #   - every published port is loopback-only; no host networking, SYS_ADMIN,
@@ -67,8 +67,7 @@ REACH_CONTAINER_ID=""
 TOUCHED_REACH=0
 
 : > "$EMPTY_ENV"
-mkdir -p "$REACH_DIR/workspace" "$REACH_DIR/agent" "$REACH_DIR/terminal" \
-    "$REACH_DIR/gh" "$REACH_DIR/glab"
+mkdir -p "$REACH_DIR/workspace" "$REACH_DIR/agent" "$REACH_DIR/terminal"
 
 run_capped() {
     if command -v taskset >/dev/null 2>&1; then
@@ -93,8 +92,6 @@ reach_compose() {
         HOLYGRAVITY_WORKSPACE="$REACH_DIR/workspace" \
         HOLYGRAVITY_AGENT_DIR="$REACH_DIR/agent" \
         HOLYGRAVITY_TERMINAL_STATE="$REACH_DIR/terminal" \
-        HOLYGRAVITY_GH_CONFIG_DIR="$REACH_DIR/gh" \
-        HOLYGRAVITY_GLAB_CONFIG_DIR="$REACH_DIR/glab" \
         docker compose --project-directory "$REACH_DIR" \
         -p "$REACH_PROJECT" -f "$REACH_FILE" "$@"
 }
@@ -134,8 +131,6 @@ compose_config() {
         -u HOLYGRAVITY_WORKSPACE \
         -u HOLYGRAVITY_AGENT_DIR \
         -u HOLYGRAVITY_TERMINAL_STATE \
-        -u HOLYGRAVITY_GH_CONFIG_DIR \
-        -u HOLYGRAVITY_GLAB_CONFIG_DIR \
         -u HOLYGRAVITY_DOCKER_SOCKET \
         -u HOLYGRAVITY_TERMINAL_PORT \
         -u HOLYGRAVITY_WEB_PORT \
@@ -266,10 +261,6 @@ expected_volumes = {
     "/home/dev/.gemini": os.path.abspath(os.path.join(repo_root, "data", "agent")),
     "/home/dev/.local/state": os.path.abspath(
         os.path.join(repo_root, "data", "terminal")
-    ),
-    "/home/dev/.config/gh": os.path.abspath(os.path.join(repo_root, "data", "gh")),
-    "/home/dev/.config/glab-cli": os.path.abspath(
-        os.path.join(repo_root, "data", "glab")
     ),
 }
 full_expected_volumes = {
@@ -447,7 +438,7 @@ if errors:
 
 print(
     "[compose-contract] parity: terminal=127.0.0.1:7681->7681 "
-    "mounts=5(quick)+docker.sock(full) env=13 keys "
+    "mounts=3(quick)+docker.sock(full) env=13 keys "
     "postgres=19.0-trixie(postgres_data:/var/lib/postgresql,shm=256m,pg_isready) "
     "restart=unless-stopped shm=2g network=bridge(holygravity) extra_hosts=host-gateway"
 )
@@ -495,8 +486,6 @@ check_full_annotations() {
         'HOLYGRAVITY_WORKSPACE'
         'HOLYGRAVITY_AGENT_DIR'
         'HOLYGRAVITY_TERMINAL_STATE'
-        'HOLYGRAVITY_GH_CONFIG_DIR'
-        'HOLYGRAVITY_GLAB_CONFIG_DIR'
         'HOLYGRAVITY_DOCKER_SOCKET'
         '/var/run/docker.sock'
         'HOLYGRAVITY_IMAGE'

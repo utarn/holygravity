@@ -105,12 +105,10 @@ test('setup.sh --no-start writes generated secrets and creates mount roots', (t)
     'workspace',
     'data/agent',
     'data/terminal',
-    'data/gh',
-    'data/glab',
   ]) {
     assert.ok(existsSync(join(dir, dirName)), `${dirName} missing`);
   }
-  for (const dirName of ['data/agent', 'data/gh', 'data/glab']) {
+  for (const dirName of ['data/agent']) {
     assert.equal(
       statSync(join(dir, dirName)).mode & 0o777,
       0o700,
@@ -397,7 +395,7 @@ test('setup.sh parses inline comments and trailing whitespace like Compose', (t)
       'TTYD_PASSWORD=keep-this-password   # old value',
       'HOLYGRAVITY_WORKSPACE=./work space   # projects',
       'HOLYGRAVITY_AGENT_DIR=./agent   # creds',
-      'HOLYGRAVITY_GH_CONFIG_DIR="./gh dir"   # gh',
+      'HOLYGRAVITY_TERMINAL_STATE="./terminal dir"   # state',
       '',
     ].join('\n'),
   );
@@ -407,7 +405,7 @@ test('setup.sh parses inline comments and trailing whitespace like Compose', (t)
   assert.ok(existsSync(join(dir, 'work space')));
   assert.ok(existsSync(join(dir, 'agent')));
   assert.ok(!existsSync(join(dir, 'agent   # creds')));
-  assert.ok(existsSync(join(dir, 'gh dir')));
+  assert.ok(existsSync(join(dir, 'terminal dir')));
   assert.equal(statSync(join(dir, 'agent')).mode & 0o777, 0o700);
   assert.match(output, /Password: keep-this-password/);
 });
@@ -469,7 +467,7 @@ test('setup.ps1 parses inline comments and trailing whitespace like Compose when
       'TTYD_PASSWORD=keep-this-password   # old value',
       'HOLYGRAVITY_WORKSPACE=./work space   # projects',
       'HOLYGRAVITY_AGENT_DIR=./agent   # creds',
-      'HOLYGRAVITY_GH_CONFIG_DIR="./gh dir"   # gh',
+      'HOLYGRAVITY_TERMINAL_STATE="./terminal dir"   # state',
       '',
     ].join('\n'),
   );
@@ -483,7 +481,7 @@ test('setup.ps1 parses inline comments and trailing whitespace like Compose when
   assert.ok(existsSync(join(dir, 'work space')));
   assert.ok(existsSync(join(dir, 'agent')));
   assert.ok(!existsSync(join(dir, 'agent   # creds')));
-  assert.ok(existsSync(join(dir, 'gh dir')));
+  assert.ok(existsSync(join(dir, 'terminal dir')));
   assert.equal(statSync(join(dir, 'agent')).mode & 0o777, 0o700);
 });
 

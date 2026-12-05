@@ -209,7 +209,13 @@ usage: setup.ps1 [options]
                     # older setup run), then give the current user explicit full
                     # control. The profile directory keeps the roots private.
                     & icacls $path /inheritance:e *> $null
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Warn "could not re-enable inheritance on $path (icacls exit $LASTEXITCODE)"
+                    }
                     & icacls $path /grant:r "$($env:USERNAME):(OI)(CI)F" *> $null
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Warn "could not grant $($env:USERNAME) full control on $path (icacls exit $LASTEXITCODE)"
+                    }
                 } catch {
                     # Best effort: Docker Desktop maps permissions through its VM.
                 }
@@ -353,11 +359,9 @@ usage: setup.ps1 [options]
         New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_WORKSPACE' -Default './workspace') -Credential $false
         New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_AGENT_DIR' -Default './data/agent') -Credential $true
         New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_TERMINAL_STATE' -Default './data/terminal') -Credential $false
-        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_GH_CONFIG_DIR' -Default './data/gh') -Credential $true
-        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_GLAB_CONFIG_DIR' -Default './data/glab') -Credential $true
-        # The Bright Data CLI config is intentionally not persisted for now:
-        # its host bind mount failed on Windows ("Access is denied") and is not
-        # required by the Antigravity workflow.
+        # The gh/glab/bdata CLI configs are intentionally not persisted for
+        # now: their host bind mounts failed on Windows ("Access is denied")
+        # and are not required by the Antigravity workflow.
 
         $composeFile = 'docker-compose.yaml'
         if ($SetupCompose -eq 'full') {

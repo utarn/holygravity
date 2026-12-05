@@ -49,20 +49,14 @@ TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/holygravity-host.XXXXXX")"
 WORKSPACE_DIR="$TMP_ROOT/workspace"
 AGENT_DIR="$TMP_ROOT/agent"
 TERMINAL_DIR="$TMP_ROOT/terminal"
-GH_DIR="$TMP_ROOT/gh"
-GLAB_DIR="$TMP_ROOT/glab"
 INVALID_ROOT="$TMP_ROOT/invalid"
 INVALID_WORKSPACE="$INVALID_ROOT/workspace"
 INVALID_AGENT="$INVALID_ROOT/agent"
 INVALID_TERMINAL="$INVALID_ROOT/terminal"
-INVALID_GH="$INVALID_ROOT/gh"
-INVALID_GLAB="$INVALID_ROOT/glab"
 CONTAINER_ID=""
 INVALID_CONTAINER_ID=""
 mkdir -p "$WORKSPACE_DIR" "$AGENT_DIR" "$TERMINAL_DIR" \
-    "$GH_DIR" "$GLAB_DIR" \
-    "$INVALID_WORKSPACE" "$INVALID_AGENT" "$INVALID_TERMINAL" \
-    "$INVALID_GH" "$INVALID_GLAB"
+    "$INVALID_WORKSPACE" "$INVALID_AGENT" "$INVALID_TERMINAL"
 
 run_capped() {
     if command -v taskset >/dev/null 2>&1; then
@@ -83,8 +77,6 @@ main_compose() {
         HOLYGRAVITY_WORKSPACE="$WORKSPACE_DIR" \
         HOLYGRAVITY_AGENT_DIR="$AGENT_DIR" \
         HOLYGRAVITY_TERMINAL_STATE="$TERMINAL_DIR" \
-        HOLYGRAVITY_GH_CONFIG_DIR="$GH_DIR" \
-        HOLYGRAVITY_GLAB_CONFIG_DIR="$GLAB_DIR" \
         HOLYGRAVITY_CONTAINER_NAME="holygravity-host-main-$$" \
         HOLYGRAVITY_IMAGE="$IMAGE" \
         docker compose -p "$PROJECT" -f "$COMPOSE_FILE" "$@"
@@ -99,8 +91,6 @@ invalid_compose() {
         HOLYGRAVITY_WORKSPACE="$INVALID_WORKSPACE" \
         HOLYGRAVITY_AGENT_DIR="$INVALID_AGENT" \
         HOLYGRAVITY_TERMINAL_STATE="$INVALID_TERMINAL" \
-        HOLYGRAVITY_GH_CONFIG_DIR="$INVALID_GH" \
-        HOLYGRAVITY_GLAB_CONFIG_DIR="$INVALID_GLAB" \
         HOLYGRAVITY_CONTAINER_NAME="holygravity-host-invalid-$$" \
         HOLYGRAVITY_IMAGE="$IMAGE" \
         docker compose -p "$INVALID_PROJECT" -f "$COMPOSE_FILE" "$@"
@@ -133,8 +123,7 @@ cleanup() {
         # PUID=0 falls back to 1000; return the mount roots to the host user so
         # cleanup does not leave non-host-owned directories behind.
         docker exec -u 0 "$INVALID_CONTAINER_ID" chown -R "$HOST_UID:$HOST_GID" \
-            /workspace /home/dev/.gemini /home/dev/.local/state \
-            /home/dev/.config/gh /home/dev/.config/glab-cli >/dev/null 2>&1
+            /workspace /home/dev/.gemini /home/dev/.local/state >/dev/null 2>&1
         docker rm -f "$INVALID_CONTAINER_ID" >/dev/null 2>&1
     fi
     main_compose down --volumes --remove-orphans >/dev/null 2>&1
@@ -222,8 +211,7 @@ print(f"[host-integration] compose config: {len(ports)} loopback port(s), bridge
 check_mount_overrides() {
     local mounts_json
     mounts_json="$(docker inspect -f '{{json .Mounts}}' "$CONTAINER_ID")"
-    python3 - "$mounts_json" "$WORKSPACE_DIR" "$AGENT_DIR" "$TERMINAL_DIR" \
-        "$GH_DIR" "$GLAB_DIR" <<'PY' \
+    python3 - "$mounts_json" "$WORKSPACE_DIR" "$AGENT_DIR" "$TERMINAL_DIR" <<'PY' \
         || fail "bind-mount sources do not match the HOLYGRAVITY_* overrides"
 import json
 import sys
@@ -233,8 +221,6 @@ expected = {
     "/workspace": sys.argv[2],
     "/home/dev/.gemini": sys.argv[3],
     "/home/dev/.local/state": sys.argv[4],
-    "/home/dev/.config/gh": sys.argv[5],
-    "/home/dev/.config/glab-cli": sys.argv[6],
 }
 by_destination = {mount.get("Destination"): mount for mount in mounts}
 for destination, source in expected.items():
@@ -256,22 +242,16 @@ check_ownership() {
     local workspace_file="$WORKSPACE_DIR/$MARKER-workspace.txt"
     local agent_file="$AGENT_DIR/$MARKER-agent.txt"
     local terminal_file="$TERMINAL_DIR/$MARKER-terminal.txt"
-    local gh_file="$GH_DIR/$MARKER-gh.txt"
-    local glab_file="$GLAB_DIR/$MARKER-glab.txt"
 
     dev_exec sh -c "umask 0022; \
         printf '%s\n' '$MARKER' > /workspace/$MARKER-workspace.txt; \
         printf '%s\n' '$MARKER' > /home/dev/.gemini/$MARKER-agent.txt; \
-        printf '%s\n' '$MARKER' > /home/dev/.local/state/$MARKER-terminal.txt; \
-        printf '%s\n' '$MARKER' > /home/dev/.config/gh/$MARKER-gh.txt; \
-        printf '%s\n' '$MARKER' > /home/dev/.config/glab-cli/$MARKER-glab.txt" \
+        printf '%s\n' '$MARKER' > /home/dev/.local/state/$MARKER-terminal.txt" \
         || fail "dev could not write into the bind mounts"
 
     verify_host_file "$workspace_file"
     verify_host_file "$agent_file"
     verify_host_file "$terminal_file"
-    verify_host_file "$gh_file"
-    verify_host_file "$glab_file"
 }
 
 verify_host_file() {
@@ -540,8 +520,7 @@ check_invalid_ids() {
         "$invalid_who" "$invalid_uid"
 
     docker exec -u 0 "$INVALID_CONTAINER_ID" chown -R "$HOST_UID:$HOST_GID" \
-        /workspace /home/dev/.gemini /home/dev/.local/state \
-        /home/dev/.config/gh /home/dev/.config/glab-cli >/dev/null 2>&1 || true
+        /workspace /home/dev/.gemini /home/dev/.local/state >/dev/null 2>&1 || true
     invalid_compose down --volumes --remove-orphans >/dev/null 2>&1 || true
     INVALID_CONTAINER_ID=""
 }

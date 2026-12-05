@@ -53,8 +53,8 @@ openssl rand -base64 24
 
 # 4. Create the bind-mount roots (Docker can create them, but this keeps
 #    ownership predictable and lets you lock down credential directories).
-mkdir -p workspace data/agent data/terminal data/gh data/glab
-chmod 700 data/agent data/gh data/glab
+mkdir -p workspace data/agent data/terminal
+chmod 700 data/agent
 
 # 5. Build and start.
 docker compose up -d --build
@@ -157,8 +157,8 @@ mismatch fails the build closed.
 | Flutter / Dart | 3.50.2 | Linux x64 SDK. |
 | uv | 0.13.13 | Python package manager. |
 | TypeScript | 7.0.2 | `tsc`; `tsx` 4.23.15 is also installed. |
-| GitHub CLI (`gh`) | 2.106.1 | Persisted at `/home/dev/.config/gh`. |
-| GitLab CLI (`glab`) | 1.135.0 | Persisted at `/home/dev/.config/glab-cli`. |
+| GitHub CLI (`gh`) | 2.106.1 | Config stays in the container layer (not persisted yet). |
+| GitLab CLI (`glab`) | 1.135.0 | Config stays in the container layer (not persisted yet). |
 | Bright Data CLI (`bdata`, `brightdata`) | 0.4.2 | Config stays in the container layer (not persisted yet). |
 | Chromium | 156.0.8078.129-1~deb12u1 | Debian security build, driven by Playwright. |
 | Playwright | 1.65.2 | Node and Python bindings; uses the system Chromium. |
@@ -195,7 +195,7 @@ Use the built-in `agy` CLI; do not extract its OAuth token for another client.
 
 Two Compose files ship the same stack (`holygravity` plus the companion `postgres`
 database service on a shared user-defined `holygravity` bridge network). Both publish
-only `127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`, declare the same five core
+only `127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`, declare the same three core
 bind mounts, PostgreSQL persistent volume (`postgres_data:/var/lib/postgresql`),
 active environment (including `DATABASE_URL` and `PG*` variables pointing at
 `postgres:5432`, and `HOLYGRAVITY_PUBLISHED_PORTS`), restart policy, and `shm_size`.
@@ -246,7 +246,7 @@ the dev ports you uncommented so the entrypoint updates
 
 ## Persistence and backup
 
-Five host directories are bind-mounted into `holygravity`, and one named Docker volume
+Three host directories are bind-mounted into `holygravity`, and one named Docker volume
 persists PostgreSQL data. Bind-mount defaults are relative to the repository root, so
 run Compose from there; every path is overridable.
 
@@ -255,8 +255,6 @@ run Compose from there; every path is overridable.
 | `./workspace` (`HOLYGRAVITY_WORKSPACE`) | `/workspace` | Your projects; the container's working directory. |
 | `./data/agent` (`HOLYGRAVITY_AGENT_DIR`) | `/home/dev/.gemini` | OAuth token, CLI settings, auto-seeded skills, conversation and project state. |
 | `./data/terminal` (`HOLYGRAVITY_TERMINAL_STATE`) | `/home/dev/.local/state` | Terminal/tmux history, independent of agent state. |
-| `./data/gh` (`HOLYGRAVITY_GH_CONFIG_DIR`) | `/home/dev/.config/gh` | GitHub CLI (`gh`) authentication and configuration. |
-| `./data/glab` (`HOLYGRAVITY_GLAB_CONFIG_DIR`) | `/home/dev/.config/glab-cli` | GitLab CLI (`glab`) authentication and configuration. |
 | Named volume `postgres_data` | `/var/lib/postgresql` (`postgres` service) | PostgreSQL 19 data directory (`/var/lib/postgresql/19/docker`). |
 
 Back up `./data/agent` to preserve the login, and `./workspace` for your work. A

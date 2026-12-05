@@ -99,11 +99,11 @@ authoritative.** Do not delete it while the session is running.
 
 ## Persistence
 
-`docker-compose.yaml` mounts agent state and terminal state separately:
+`docker-compose.yaml` stores agent state and terminal state separately:
 
-| Host directory (default)                  | Container path          |
+| Host mount (default)                      | Container path          |
 | ----------------------------------------- | ----------------------- |
-| `${HOLYGRAVITY_AGENT_DIR:-./data/agent}`   | `/home/dev/.gemini`     |
+| `gemini` Docker named volume (`HOLYGRAVITY_AGENT_DIR`) | `/home/dev/.gemini`     |
 | `${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}` | `/home/dev/.local/state` |
 | `${HOLYGRAVITY_WORKSPACE:-./workspace}`    | `/workspace`            |
 
@@ -115,12 +115,12 @@ docker compose up -d
 docker compose up -d --force-recreate
 ```
 
-Host ownership follows `PUID`/`PGID`. Protect `./data/agent` on the host like
-any credential directory (`chmod 700 ./data/agent`); the token inside is
+The `gemini` volume is Docker-managed. If you override `HOLYGRAVITY_AGENT_DIR`
+with a host path, set that directory to `chmod 700`; the token inside is
 `0600`.
 
-Back up `./data/agent` if you want to preserve the login. Restoring it to
-another machine is equivalent to moving the credential, so treat it as a
+Back up the `gemini` named volume if you want to preserve the login. Restoring
+it to another machine is equivalent to moving the credential, so treat it as a
 secret.
 
 ## Alternatives to browser OAuth

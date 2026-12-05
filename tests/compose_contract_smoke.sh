@@ -6,7 +6,8 @@
 # project:
 #   - `docker compose -f <file> config -q` validates for both files
 #   - quick/full parity: both services (`holygravity` and `postgres`), terminal
-#     port mapping, the six bind mounts, the Postgres named volume
+#     port mapping, the five bind mounts plus the gemini named volume, the
+#     Postgres named volume
 #     (`/var/lib/postgresql`), the active environments, restart, shm_size,
 #     user-defined bridge network, extra_hosts, depends_on, and healthcheck
 #   - every published port is loopback-only; no host networking, SYS_ADMIN,
@@ -251,7 +252,11 @@ def norm_networks(service):
 # --- Published ports ---------------------------------------------------------
 dev_ports = [3000, 5173, 5174, 5175, 4321, 4322, 4323, 4173, 4174, 4175, 8000, 8001, 8002]
 expected_ports = sorted(
-    [("127.0.0.1", "7681", 7681, "tcp"), ("127.0.0.1", "8080", 8080, "tcp")]
+    [
+        ("127.0.0.1", "7681", 7681, "tcp"),
+        ("127.0.0.1", "8080", 8080, "tcp"),
+        ("127.0.0.1", "2222", 22, "tcp"),
+    ]
     + [("127.0.0.1", str(port), port, "tcp") for port in dev_ports]
 )
 if norm_ports(quick) != norm_ports(full):
@@ -267,10 +272,9 @@ for label, service in (("quick", quick), ("full", full)):
         if port.get("host_ip") != "127.0.0.1":
             error(f"{label}: published port is not loopback-only: {port}")
 
-# --- Bind mounts (holygravity) -----------------------------------------------
+# --- Bind mounts and named volumes (holygravity) -----------------------------
 expected_volumes = {
     "/workspace": os.path.abspath(os.path.join(repo_root, "workspace")),
-    "/home/dev/.gemini": os.path.abspath(os.path.join(repo_root, "data", "agent")),
     "/home/dev/.local/state": os.path.abspath(
         os.path.join(repo_root, "data", "terminal")
     ),
@@ -282,6 +286,9 @@ expected_volumes = {
         os.path.join(repo_root, "data", "bdata")
     ),
 }
+expected_named_volumes = {
+    "/home/dev/.gemini": "gemini",
+}
 full_expected_volumes = {
     **expected_volumes,
     "/var/run/docker.sock": "/var/run/docker.sock",
@@ -291,7 +298,7 @@ full_core_volumes = [
 ]
 if norm_volumes(quick) != full_core_volumes:
     error(
-        f"core bind mounts differ: quick={norm_volumes(quick)} "
+        f"core volumes differ: quick={norm_volumes(quick)} "
         f"full(core)={full_core_volumes}"
     )
 for label, service, expected_map in (
@@ -301,8 +308,9 @@ for label, service, expected_map in (
     by_target = {
         volume.get("target"): volume for volume in service.get("volumes") or []
     }
-    if len(by_target) != len(expected_map):
-        error(f"{label}: expected {len(expected_map)} bind mounts, got {len(by_target)}")
+    expected_count = len(expected_map) + len(expected_named_volumes)
+    if len(by_target) != expected_count:
+        error(f"{label}: expected {expected_count} volumes, got {len(by_target)}")
     for target, source in expected_map.items():
         volume = by_target.get(target)
         if volume is None:
@@ -314,6 +322,18 @@ for label, service, expected_map in (
             error(
                 f"{label}: {target} source {volume.get('source')!r}, "
                 f"expected default {source!r}"
+            )
+    for target, source in expected_named_volumes.items():
+        volume = by_target.get(target)
+        if volume is None:
+            error(f"{label}: missing named volume for {target}")
+            continue
+        if volume.get("type") != "volume":
+            error(f"{label}: {target} is {volume.get('type')!r}, expected volume")
+        if volume.get("source") != source:
+            error(
+                f"{label}: {target} source {volume.get('source')!r}, "
+                f"expected named volume {source!r}"
             )
 
 # --- Active environment (holygravity) ----------------------------------------
@@ -438,8 +458,14 @@ for label, doc in (("quick", quick_doc), ("full", full_doc)):
         for port in service.get("ports") or []:
             if port.get("host_ip") != "127.0.0.1":
                 error(f"{label}.{svc_name}: published port is not loopback-only: {port}")
-            if port.get("target") == 22:
-                error(f"{label}.{svc_name}: container port 22 (SSH) must never be published to the host")
+            if port.get("target") == 22 and (
+                port.get("host_ip") != "127.0.0.1"
+                or str(port.get("published")) != "2222"
+            ):
+                error(
+                    f"{label}.{svc_name}: SSH must only be published as "
+                    f"127.0.0.1:2222:22, got {port}"
+                )
         if service.get("cap_add"):
             error(f"{label}.{svc_name}: cap_add must be absent, got {service.get('cap_add')}")
         if service.get("cap_drop"):
@@ -462,13 +488,13 @@ if errors:
 print(
     "[compose-contract] parity: terminal=127.0.0.1:7681->7681 web=127.0.0.1:8080->8080 "
     "postgres=127.0.0.1:5432->5432 "
-    "mounts=6(quick)+docker.sock(full) env=13 keys "
+    "mounts=5(quick)+docker.sock(full)+gemini(named) env=13 keys "
     "postgres=19.0-trixie(postgres_data:/var/lib/postgresql,shm=256m,pg_isready) "
     "restart=unless-stopped shm=2g network=bridge(holygravity) extra_hosts=host-gateway"
 )
 print(
     "[compose-contract] security: loopback-only ports (terminal, thirteen dev, "
-    "web, postgres), no published SSH, "
+    "web, SSH 2222, postgres), "
     "no cap_add/security_opt/privileged, no SYS_ADMIN/SYS_PTRACE/seccomp=unconfined, "
     "no host networking"
 )
@@ -476,8 +502,8 @@ PY
 }
 
 # ------------------------------------------------------------------------------
-# 3. The thirteen dev-app ports, the web port, and the Postgres host port are
-#    all published on loopback by default in both files.
+# 3. The thirteen dev-app ports, the web port, SSH, and the Postgres host port
+#    are all published on loopback by default in both files.
 # ------------------------------------------------------------------------------
 check_dev_ports() {
     local file="$1" label="$2" pattern
@@ -496,7 +522,9 @@ check_dev_ports() {
         || fail "$label must publish the active HOLYGRAVITY_WEB_PORT mapping"
     grep -Eq '^[[:space:]]*-[[:space:]]*"127\.0\.0\.1:\$\{HOLYGRAVITY_POSTGRES_PORT:-5432\}:5432"' "$file" \
         || fail "$label must publish the active HOLYGRAVITY_POSTGRES_PORT mapping"
-    printf '[compose-contract] %s publishes the thirteen dev ports plus the web and Postgres mappings\n' "$label"
+    grep -Eq '^[[:space:]]*-[[:space:]]*"127\.0\.0\.1:2222:22"' "$file" \
+        || fail "$label must publish SSH on loopback host port 2222"
+    printf '[compose-contract] %s publishes the dev ports plus web, SSH, and Postgres mappings\n' "$label"
 }
 
 # ------------------------------------------------------------------------------
@@ -646,7 +674,7 @@ check_reachability() {
     grep -Eq '^[[:space:]]*- "127\.0\.0\.1:8000:8000"' "$REACH_FILE" \
         || fail "the 8000 mapping must be active in docker-compose.full.yaml"
     # The reachability preflight checks only the 8000 mapping and the terminal
-    # port. Comment out the other twelve dev mappings, the web port, and the
+    # port. Comment out the other twelve dev mappings, the web port, SSH, and the
     # Postgres host port in this temporary copy so an occupied host port
     # elsewhere cannot block the check. The production Compose files keep every
     # mapping active.
@@ -655,6 +683,9 @@ check_reachability() {
             "s|^([[:space:]]*)- \"127\\.0\\.0\\.1:${port}:${port}\"|\\1# - \"127.0.0.1:${port}:${port}\"|" \
             "$REACH_FILE"
     done
+    sed -E -i \
+        's|^([[:space:]]*)- "127\.0\.0\.1:2222:22"|\1# - "127.0.0.1:2222:22"|' \
+        "$REACH_FILE"
     # shellcheck disable=SC2016  # ${...} stays literal for Compose substitution
     sed -E -i \
         's|^([[:space:]]*)- "127\.0\.0\.1:\$\{HOLYGRAVITY_WEB_PORT:-8080\}:\$\{HOLYGRAVITY_WEB_PORT:-8080\}"|\1# - "127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}"|' \
@@ -757,5 +788,5 @@ check_full_annotations
 check_no_committed_secrets
 check_reachability
 
-printf '[compose-contract] PASS: config=quick+full parity=ports/mounts/env/restart/shm/network security=loopback+nocaps ports=terminal+thirteen-dev+web+postgres reachability=host-127.0.0.1:%s\n' \
+printf '[compose-contract] PASS: config=quick+full parity=ports/mounts/env/restart/shm/network security=loopback+nocaps ports=terminal+thirteen-dev+web+ssh+postgres reachability=host-127.0.0.1:%s\n' \
     "$REACH_DEV_PORT"

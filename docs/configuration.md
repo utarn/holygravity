@@ -37,15 +37,16 @@ relative to it.
 | Variable | Default | Meaning / override |
 | --- | --- | --- |
 | `HOLYGRAVITY_WORKSPACE` | `./workspace` | Host directory mounted at `/workspace`; your projects and the container working directory. Absolute or relative. |
-| `HOLYGRAVITY_AGENT_DIR` | `./data/agent` | Host directory mounted at `/home/dev/.gemini`; OAuth token, CLI settings, and agent state. Treat it as a credential store (`chmod 700`). |
+| `HOLYGRAVITY_AGENT_DIR` | `gemini` | Docker named volume mounted at `/home/dev/.gemini`; OAuth token, CLI settings, and agent state. Set it to a host path containing `/` (for example `./data/agent`) to bind-mount a host directory instead. |
 | `HOLYGRAVITY_TERMINAL_STATE` | `./data/terminal` | Host directory mounted at `/home/dev/.local/state`; terminal/tmux state kept separate from agent state. |
 | `HOLYGRAVITY_GH_CONFIG_DIR` | `./data/gh` | Host directory mounted at `/home/dev/.config/gh`; persisted GitHub CLI (`gh`) auth and config. Treat as a credential store (`chmod 700`). |
 | `HOLYGRAVITY_GLAB_CONFIG_DIR` | `./data/glab` | Host directory mounted at `/home/dev/.config/glab-cli`; persisted GitLab CLI (`glab`) auth and config. Treat as a credential store (`chmod 700`). |
 | `HOLYGRAVITY_BDATA_CONFIG_DIR` | `./data/bdata` | Host directory mounted at `/home/dev/.config/brightdata-cli`; persisted Bright Data CLI (`bdata`/`brightdata`) credentials and scraper config. Treat as a credential store (`chmod 700`). |
 | `HOLYGRAVITY_DOCKER_SOCKET` | `/var/run/docker.sock` | Host Docker daemon socket mounted into `/var/run/docker.sock` by `docker-compose.full.yaml` (not mounted by `docker-compose.yaml`). Override for rootless Docker or a custom socket path. |
 
-On Linux, the credential roots (`data/agent`, `data/gh`, `data/glab`,
-`data/bdata`) are set to `chmod 700`. On Windows, `setup.ps1` instead grants
+On Linux, the host credential roots (`data/gh`, `data/glab`, `data/bdata`) are
+set to `chmod 700`; the `gemini` agent volume is Docker-managed. On Windows,
+`setup.ps1` instead grants
 `Everyone` full control (inherited) on every bind-mount root: Docker Desktop's
 file-sharing backend opens the source in a context that the profile's
 user/SYSTEM/Administrators ACEs do not cover, so a narrower ACL makes container
@@ -128,9 +129,9 @@ exactly one automation mode (see
 
 ## Published ports
 
-The terminal, the thirteen dev-server ports, the web port, and the Postgres host
-port are published by default. Every mapping binds `127.0.0.1`; widen one only
-behind TLS and authentication.
+The terminal, the thirteen dev-server ports, the web port, SSH, and the Postgres
+host port are published by default. Every mapping binds `127.0.0.1`; widen one
+only behind TLS and authentication.
 
 | Mapping | Purpose |
 | --- | --- |
@@ -149,6 +150,7 @@ behind TLS and authentication.
 | `127.0.0.1:8001:8001` | Active default: generic HTTP server (second instance). |
 | `127.0.0.1:8002:8002` | Active default: generic HTTP server (third instance). |
 | `127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}` | Active default: arbitrary app on an overridable port. Both sides use the variable, so the app must listen on `HOLYGRAVITY_WEB_PORT`. |
+| `127.0.0.1:2222:22` | Active default: SSH, host port `2222` to container port `22`. |
 | `127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432` | Active default on `postgres`: loopback-only host access from GUI clients. Inside the bridge network, applications use `postgres:5432`. |
 
 The dev-server mappings and the web and Postgres host ports are active by
@@ -163,19 +165,18 @@ is.
 
 ### SSH server
 
-The image runs OpenSSH `sshd` on container port `22`, listening on every
-container interface. Compose never maps port 22 to the Docker host, so the
-daemon is reachable only from other containers on the `holygravity` bridge
-network (for example `ssh dev@holygravity` from a sibling container). `dev` is
-the only allowed user, and `TTYD_PASSWORD` is also set as the `dev` account
-password for SSH. Use `docker exec` from the host, or a tunnel into the
-container network, when you need shell access from the host.
+The image runs OpenSSH `sshd` on container port `22`. Compose publishes it on
+loopback host port `2222` (`127.0.0.1:2222:22`), so host clients connect with
+`ssh -p 2222 dev@127.0.0.1`; sibling containers on the `holygravity` network use
+`ssh dev@holygravity` (port 22). `dev` is the only allowed user, and
+`TTYD_PASSWORD` is also set as the `dev` account password for SSH.
 
 ## Mounts
 
-The `holygravity` service uses six core host bind mounts in both Compose files
-(on startup the entrypoint chowns only each mount root to `PUID:PGID`; it never
-recursively rewrites contents), `docker-compose.full.yaml` additionally mounts
+The `holygravity` service uses five core host bind mounts in both Compose files
+plus the `gemini` Docker named volume for agent state (on startup the entrypoint
+chowns only each bind-mount root to `PUID:PGID`; it never recursively rewrites
+contents), `docker-compose.full.yaml` additionally mounts
 the host Docker daemon socket for Docker-out-of-Docker container creation, and
 the companion `postgres` service uses a Docker-managed named volume so database
 files stay owned by the container's `postgres` user across Linux, macOS, and
@@ -184,12 +185,13 @@ Windows:
 | Mapping | Contents and notes |
 | --- | --- |
 | `${HOLYGRAVITY_WORKSPACE:-./workspace}:/workspace` | Projects and code. The only place user files should live. |
-| `${HOLYGRAVITY_AGENT_DIR:-./data/agent}:/home/dev/.gemini` | OAuth token (`antigravity-cli/antigravity-oauth-token`, mode `0600`), settings, conversation and project state. Survives `down`/`up` and `--force-recreate`. |
+| `${HOLYGRAVITY_AGENT_DIR:-gemini}:/home/dev/.gemini` | OAuth token (`antigravity-cli/antigravity-oauth-token`, mode `0600`), settings, conversation and project state. `gemini` is a Docker named volume by default; a value containing `/` is treated as a host bind-mount path. Survives `down`/`up` and `--force-recreate`. |
 | `${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}:/home/dev/.local/state` | Terminal and tmux state, kept separate so it can be deleted or backed up independently. |
 | `${HOLYGRAVITY_GH_CONFIG_DIR:-./data/gh}:/home/dev/.config/gh` | GitHub CLI (`gh`) auth and config. Survives `down`/`up` and `--force-recreate`. |
 | `${HOLYGRAVITY_GLAB_CONFIG_DIR:-./data/glab}:/home/dev/.config/glab-cli` | GitLab CLI (`glab`) auth and config. Survives `down`/`up` and `--force-recreate`. |
 | `${HOLYGRAVITY_BDATA_CONFIG_DIR:-./data/bdata}:/home/dev/.config/brightdata-cli` | Bright Data CLI (`bdata`/`brightdata`) credentials (`credentials.json`, `scrapers.json`). Survives `down`/`up` and `--force-recreate`. |
 | `${HOLYGRAVITY_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock` | `docker-compose.full.yaml` only. Host Docker daemon socket (Docker-out-of-Docker) so `docker`, `docker compose`, and `docker buildx` inside the container can create sibling containers on the host daemon. The entrypoint adds `dev` to the socket's GID group automatically (on Docker Desktop the socket is `root:root`, so `dev` is added to the container's root group instead). Grants host-root-equivalent control over the Docker daemon; use `docker-compose.yaml` if you do not want Docker socket access. |
+| `gemini:/home/dev/.gemini` | Docker named volume for agent state (default; see `HOLYGRAVITY_AGENT_DIR`). |
 | `postgres_data:/var/lib/postgresql` | Persistent PostgreSQL 19 data volume (`PGDATA=/var/lib/postgresql/19/docker`, per the official PostgreSQL 18+ Docker Hub layout). Survives `docker compose down`/`up` (removed only with `down -v`). |
 
 Optional ADC adds a read-only file mount, which is commented out in the Compose

@@ -53,10 +53,12 @@ cp .env.example .env
 #    on the TTYD_PASSWORD line in .env with a long random value.
 openssl rand -base64 24
 
-# 4. Create the bind-mount roots (Docker can create them, but this keeps
+# 4. Create the host bind-mount roots (Docker can create them, but this keeps
 #    ownership predictable and lets you lock down credential directories).
-mkdir -p workspace data/agent data/terminal data/gh data/glab data/bdata
-chmod 700 data/agent data/gh data/glab data/bdata
+#    The agent state uses the `gemini` Docker named volume, so there is no host
+#    directory to create for it.
+mkdir -p workspace data/terminal data/gh data/glab data/bdata
+chmod 700 data/gh data/glab data/bdata
 
 # 5. Build and start.
 docker compose up -d --build
@@ -203,9 +205,10 @@ Use the built-in `agy` CLI; do not extract its OAuth token for another client.
 Two Compose files ship the same stack (`holygravity` plus the companion `postgres`
 database service on a shared user-defined `holygravity` bridge network). Both publish
 the terminal (`127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`), thirteen
-loopback dev-server ports, the web port, and the Postgres host port by default,
-declare the same six core
-bind mounts, PostgreSQL persistent volume (`postgres_data:/var/lib/postgresql`),
+loopback dev-server ports, the web port, SSH (`127.0.0.1:2222:22`), and the
+Postgres host port by default, declare the same five core
+host bind mounts plus the `gemini` Docker named volume, PostgreSQL persistent
+volume (`postgres_data:/var/lib/postgresql`),
 active environment (including `DATABASE_URL` and `PG*` variables pointing at
 `postgres:5432`, and `HOLYGRAVITY_PUBLISHED_PORTS`), restart policy, and `shm_size`.
 `docker-compose.full.yaml` additionally mounts the host Docker daemon socket
@@ -243,6 +246,7 @@ inside the container must listen on the same port.
 | `127.0.0.1:4173:4173`, `127.0.0.1:4174:4174`, `127.0.0.1:4175:4175` | Vite preview servers |
 | `127.0.0.1:8000:8000`, `127.0.0.1:8001:8001`, `127.0.0.1:8002:8002` | Django, Flask, `python3 -m http.server`, `http-server` |
 | `127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}` | Arbitrary web app on an overridable port |
+| `127.0.0.1:2222:22` | SSH server (host `2222` → container `22`) |
 
 PostgreSQL is also published on loopback at
 `127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432` for host GUI clients.
@@ -259,13 +263,12 @@ only needs changing if you alter the mappings.
 
 ### SSH (container network only)
 
-The image runs OpenSSH `sshd` on container port `22`, listening on every
-container interface. Compose deliberately never publishes port 22 to the Docker
-host, so it is reachable only from other containers on the `holygravity` bridge
-network — for example `ssh dev@<holygravity-container-or-ip>` from a sibling
-container. The only allowed SSH user is `dev`, and password authentication uses
-the same `TTYD_PASSWORD` as the browser terminal. From the Docker host, use
-`docker exec` instead, or reach the container network through a tunnel.
+The image runs OpenSSH `sshd` on container port `22`. Compose publishes it on
+loopback host port `2222` (`127.0.0.1:2222:22`), so from the Docker host connect
+with `ssh -p 2222 dev@127.0.0.1` (or use the container name and port 22 from a
+sibling container on the `holygravity` network). The only allowed SSH user is
+`dev`, and password authentication uses the same `TTYD_PASSWORD` as the browser
+terminal.
 
 ### Antigravity app-deployment rule
 
@@ -291,25 +294,36 @@ never overwrites a user-authored file at that path.
 
 ## Persistence and backup
 
-Six host directories are bind-mounted into `holygravity`, and one named Docker volume
-persists PostgreSQL data. Bind-mount defaults are relative to the repository root, so
-run Compose from there; every path is overridable.
+Five host directories are bind-mounted into `holygravity`, and two Docker named
+volumes persist agent state (`gemini`) and PostgreSQL data (`postgres_data`).
+Bind-mount defaults are relative to the repository root, so run Compose from
+there; every path is overridable.
 
 | Host default / volume | Container path | Contents |
 | --- | --- | --- |
 | `./workspace` (`HOLYGRAVITY_WORKSPACE`) | `/workspace` | Your projects; the container's working directory. |
-| `./data/agent` (`HOLYGRAVITY_AGENT_DIR`) | `/home/dev/.gemini` | OAuth token, CLI settings, auto-seeded skills, conversation and project state. |
+| Named volume `gemini` (`HOLYGRAVITY_AGENT_DIR`) | `/home/dev/.gemini` | OAuth token, CLI settings, auto-seeded skills, conversation and project state. Set `HOLYGRAVITY_AGENT_DIR` to a host path to bind-mount it instead. |
 | `./data/terminal` (`HOLYGRAVITY_TERMINAL_STATE`) | `/home/dev/.local/state` | Terminal/tmux history, independent of agent state. |
 | `./data/gh` (`HOLYGRAVITY_GH_CONFIG_DIR`) | `/home/dev/.config/gh` | GitHub CLI (`gh`) authentication and configuration. |
 | `./data/glab` (`HOLYGRAVITY_GLAB_CONFIG_DIR`) | `/home/dev/.config/glab-cli` | GitLab CLI (`glab`) authentication and configuration. |
 | `./data/bdata` (`HOLYGRAVITY_BDATA_CONFIG_DIR`) | `/home/dev/.config/brightdata-cli` | Bright Data CLI (`bdata`/`brightdata`) credentials and scraper catalog. |
 | Named volume `postgres_data` | `/var/lib/postgresql` (`postgres` service) | PostgreSQL 19 data directory (`/var/lib/postgresql/19/docker`). |
 
-Back up `./data/agent` to preserve the login, and `./workspace` for your work. A
-restored `./data/agent` is a credential move, so treat it as a secret: keep it
-`chmod 700` on the host, never commit it (`.gitignore` covers `data/` and
-`workspace/`), and avoid copying it to untrusted machines. The OAuth token inside
-is written with mode `0600`; `agy` is the only writer.
+The `gemini` volume preserves the agy login across `down`/`up` and
+`--force-recreate`. Back it up with a temporary container (the Compose project
+prefixes the volume name, so the default is `holygravity_gemini`):
+
+```bash
+docker run --rm -v holygravity_gemini:/agent -v "$PWD":/backup \
+  alpine tar -C /agent -czf /backup/gemini.tgz .
+```
+
+Back up `./workspace` for your work. A restored agent volume is a credential
+move, so treat it as a secret and avoid copying it to untrusted machines. The
+OAuth token inside is written with mode `0600`; `agy` is the only writer.
+
+The host bind-mount credential stores (`data/gh`, `data/glab`, `data/bdata`) are
+set to `chmod 700`; Docker manages the `gemini` volume.
 
 ## Security posture
 
@@ -320,10 +334,10 @@ is written with mode `0600`; `agy` is the only writer.
 - **Basic auth is not encryption.** Credentials and terminal traffic are only
   base64-encoded. Keep the port on loopback, or terminate TLS in front.
 - **Loopback by default.** The published ports are the terminal
-  (`127.0.0.1:7681`), thirteen loopback dev-server ports, the web port, and the
-  Postgres port; every binding stays on `127.0.0.1`. The inner ttyd instances
-  listen on loopback-only `7682`/`7683` and are never published. The SSH server
-  listens on container port 22 but is never published to the host.
+  (`127.0.0.1:7681`), thirteen loopback dev-server ports, the web port, SSH
+  (`127.0.0.1:2222`), and the Postgres port; every binding stays on `127.0.0.1`.
+  The inner ttyd instances listen on loopback-only `7682`/`7683` and are never
+  published.
 - **Deliberately minimal privileges.** No `SYS_ADMIN`, no `SYS_PTRACE`, no
   `seccomp=unconfined`, no `cap_add`, no `security_opt`, and no privileged mode.
   This is the intended posture, not an omission.

@@ -349,7 +349,12 @@ usage: setup.ps1 [options]
 
         Write-Info 'Creating bind-mount roots:'
         New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_WORKSPACE' -Default './workspace') -Credential $false
-        New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_AGENT_DIR' -Default './data/agent') -Credential $true
+        $agentDir = Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_AGENT_DIR' -Default 'gemini'
+        if ($agentDir -match '[\\/]' -or $agentDir -eq '.' -or $agentDir -eq '..') {
+            New-MountRoot -RepoRoot $repoRoot -Relative $agentDir -Credential $true
+        } else {
+            Write-Info "  Docker named volume: $agentDir"
+        }
         New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_TERMINAL_STATE' -Default './data/terminal') -Credential $false
         New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_GH_CONFIG_DIR' -Default './data/gh') -Credential $true
         New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_GLAB_CONFIG_DIR' -Default './data/glab') -Credential $true

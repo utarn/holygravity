@@ -102,7 +102,6 @@ test('setup.sh --no-start writes the default terminal password and a generated P
 
   for (const dirName of [
     'workspace',
-    'data/agent',
     'data/terminal',
     'data/gh',
     'data/glab',
@@ -110,7 +109,11 @@ test('setup.sh --no-start writes the default terminal password and a generated P
   ]) {
     assert.ok(existsSync(join(dir, dirName)), `${dirName} missing`);
   }
-  for (const dirName of ['data/agent', 'data/gh', 'data/glab', 'data/bdata']) {
+  assert.ok(
+    !existsSync(join(dir, 'gemini')),
+    'the gemini Docker named volume must not be created on the host',
+  );
+  for (const dirName of ['data/gh', 'data/glab', 'data/bdata']) {
     assert.equal(
       statSync(join(dir, dirName)).mode & 0o777,
       0o700,
@@ -238,8 +241,10 @@ test('setup.ps1 -NoStart configures a fixture checkout when pwsh is available', 
     `registry2.zarimpun.com/ddmt/holygravity:${read('VERSION').trim()}`,
   );
   assert.ok(existsSync(join(dir, 'workspace')));
-  assert.ok(existsSync(join(dir, 'data/agent')));
-  assert.equal(statSync(join(dir, 'data/agent')).mode & 0o777, 0o700);
+  assert.ok(
+    !existsSync(join(dir, 'gemini')),
+    'the gemini Docker named volume must not be created on the host',
+  );
 });
 
 test('setup.ps1 writes .env into the checkout, not the process working directory', (t) => {
@@ -379,8 +384,10 @@ test('setup.sh treats empty .env values as Compose defaults and never chmods the
   const output = runSetup(dir, ['--no-start']);
 
   assert.equal(statSync(dir).mode & 0o777, 0o755, 'repo root must not be chmodded');
-  assert.ok(existsSync(join(dir, 'data/agent')), 'default agent dir must be created');
-  assert.equal(statSync(join(dir, 'data/agent')).mode & 0o777, 0o700);
+  assert.ok(
+    !existsSync(join(dir, 'data/agent')),
+    'the gemini Docker named volume must not be created on the host',
+  );
   assert.match(output, /http:\/\/127\.0\.0\.1:7681/);
   assert.match(output, /Password: mdmt/);
 });
@@ -456,8 +463,10 @@ test('setup.ps1 treats empty .env values as Compose defaults and never chmods th
   );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(statSync(dir).mode & 0o777, 0o755, 'repo root must not be chmodded');
-  assert.ok(existsSync(join(dir, 'data/agent')));
-  assert.equal(statSync(join(dir, 'data/agent')).mode & 0o777, 0o700);
+  assert.ok(
+    !existsSync(join(dir, 'data/agent')),
+    'the gemini Docker named volume must not be created on the host',
+  );
   assert.match(result.stdout, /URL:.*7681/);
   assert.match(result.stdout, /Password: mdmt/);
 });

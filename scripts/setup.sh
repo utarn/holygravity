@@ -290,7 +290,17 @@ fi
 
 info "Creating bind-mount roots:"
 ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_WORKSPACE ./workspace)" 755
-ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_AGENT_DIR ./data/agent)" 700
+# `gemini` (the default) is a Docker named volume declared in both Compose
+# files. Only create a host directory when the value contains a path separator.
+agent_dir="$(env_get .env HOLYGRAVITY_AGENT_DIR gemini)"
+case "$agent_dir" in
+  . | .. | /* | ./* | ../* | */*)
+    ensure_dir "$repo_root" "$agent_dir" 700
+    ;;
+  *)
+    info "  Docker named volume: $agent_dir"
+    ;;
+esac
 ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_TERMINAL_STATE ./data/terminal)" 755
 ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_GH_CONFIG_DIR ./data/gh)" 700
 ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_GLAB_CONFIG_DIR ./data/glab)" 700

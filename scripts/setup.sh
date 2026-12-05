@@ -300,7 +300,9 @@ ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_AGENT_DIR ./data/agent)" 700
 ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_TERMINAL_STATE ./data/terminal)" 755
 ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_GH_CONFIG_DIR ./data/gh)" 700
 ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_GLAB_CONFIG_DIR ./data/glab)" 700
-ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_BDATA_CONFIG_DIR ./data/bdata)" 700
+# The Bright Data CLI config is intentionally not persisted for now: its host
+# bind mount failed on Windows ("Access is denied") and is not required by the
+# Antigravity workflow.
 
 compose_file="docker-compose.yaml"
 if [ "$SETUP_COMPOSE" = "full" ]; then

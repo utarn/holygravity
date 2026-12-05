@@ -6,7 +6,7 @@
 # project:
 #   - `docker compose -f <file> config -q` validates for both files
 #   - quick/full parity: both services (`holygravity` and `postgres`), terminal
-#     port mapping, the six bind mounts, the Postgres named volume
+#     port mapping, the five bind mounts, the Postgres named volume
 #     (`/var/lib/postgresql`), the active environments, restart, shm_size,
 #     user-defined bridge network, extra_hosts, depends_on, and healthcheck
 #   - every published port is loopback-only; no host networking, SYS_ADMIN,
@@ -68,7 +68,7 @@ TOUCHED_REACH=0
 
 : > "$EMPTY_ENV"
 mkdir -p "$REACH_DIR/workspace" "$REACH_DIR/agent" "$REACH_DIR/terminal" \
-    "$REACH_DIR/gh" "$REACH_DIR/glab" "$REACH_DIR/bdata"
+    "$REACH_DIR/gh" "$REACH_DIR/glab"
 
 run_capped() {
     if command -v taskset >/dev/null 2>&1; then
@@ -95,7 +95,6 @@ reach_compose() {
         HOLYGRAVITY_TERMINAL_STATE="$REACH_DIR/terminal" \
         HOLYGRAVITY_GH_CONFIG_DIR="$REACH_DIR/gh" \
         HOLYGRAVITY_GLAB_CONFIG_DIR="$REACH_DIR/glab" \
-        HOLYGRAVITY_BDATA_CONFIG_DIR="$REACH_DIR/bdata" \
         docker compose --project-directory "$REACH_DIR" \
         -p "$REACH_PROJECT" -f "$REACH_FILE" "$@"
 }
@@ -137,7 +136,6 @@ compose_config() {
         -u HOLYGRAVITY_TERMINAL_STATE \
         -u HOLYGRAVITY_GH_CONFIG_DIR \
         -u HOLYGRAVITY_GLAB_CONFIG_DIR \
-        -u HOLYGRAVITY_BDATA_CONFIG_DIR \
         -u HOLYGRAVITY_DOCKER_SOCKET \
         -u HOLYGRAVITY_TERMINAL_PORT \
         -u HOLYGRAVITY_WEB_PORT \
@@ -272,9 +270,6 @@ expected_volumes = {
     "/home/dev/.config/gh": os.path.abspath(os.path.join(repo_root, "data", "gh")),
     "/home/dev/.config/glab-cli": os.path.abspath(
         os.path.join(repo_root, "data", "glab")
-    ),
-    "/home/dev/.config/brightdata-cli": os.path.abspath(
-        os.path.join(repo_root, "data", "bdata")
     ),
 }
 full_expected_volumes = {
@@ -452,7 +447,7 @@ if errors:
 
 print(
     "[compose-contract] parity: terminal=127.0.0.1:7681->7681 "
-    "mounts=6(quick)+docker.sock(full) env=13 keys "
+    "mounts=5(quick)+docker.sock(full) env=13 keys "
     "postgres=19.0-trixie(postgres_data:/var/lib/postgresql,shm=256m,pg_isready) "
     "restart=unless-stopped shm=2g network=bridge(holygravity) extra_hosts=host-gateway"
 )
@@ -502,7 +497,6 @@ check_full_annotations() {
         'HOLYGRAVITY_TERMINAL_STATE'
         'HOLYGRAVITY_GH_CONFIG_DIR'
         'HOLYGRAVITY_GLAB_CONFIG_DIR'
-        'HOLYGRAVITY_BDATA_CONFIG_DIR'
         'HOLYGRAVITY_DOCKER_SOCKET'
         '/var/run/docker.sock'
         'HOLYGRAVITY_IMAGE'

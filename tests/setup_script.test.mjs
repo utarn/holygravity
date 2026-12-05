@@ -107,11 +107,10 @@ test('setup.sh --no-start writes generated secrets and creates mount roots', (t)
     'data/terminal',
     'data/gh',
     'data/glab',
-    'data/bdata',
   ]) {
     assert.ok(existsSync(join(dir, dirName)), `${dirName} missing`);
   }
-  for (const dirName of ['data/agent', 'data/gh', 'data/glab', 'data/bdata']) {
+  for (const dirName of ['data/agent', 'data/gh', 'data/glab']) {
     assert.equal(
       statSync(join(dir, dirName)).mode & 0o777,
       0o700,

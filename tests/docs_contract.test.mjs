@@ -116,8 +116,8 @@ test('every .env.example variable is documented', () => {
 
 test('every compose volume (host substitution and target) is documented in both files', () => {
   for (const [label, compose, expectedCount] of [
-    ['docker-compose.yaml', quickCompose, 6],
-    ['docker-compose.full.yaml', fullCompose, 7],
+    ['docker-compose.yaml', quickCompose, 5],
+    ['docker-compose.full.yaml', fullCompose, 6],
   ]) {
     const volumes = composeVolumes(compose);
     assert.equal(volumes.length, expectedCount, `${label} should declare ${expectedCount} bind mounts`);

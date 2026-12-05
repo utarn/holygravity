@@ -15,7 +15,7 @@
 # `docker buildx` inside the container can create sibling containers on the
 # host daemon. docker-compose.yaml is the same stack without the Docker socket
 # mount; the two must agree on both services (holygravity and postgres), the
-# published terminal port, the six core bind mounts, the Postgres named volume,
+# published terminal port, the five core bind mounts, the Postgres named volume,
 # the active environment, the restart policies, shm_size, bridge network, and
 # healthcheck. tests/compose_contract_smoke.sh enforces that parity, so change
 # both files together.
@@ -144,9 +144,10 @@ services:
       # store (`chmod 700 ./data/glab`).
       - ${HOLYGRAVITY_GLAB_CONFIG_DIR:-./data/glab}:/home/dev/.config/glab-cli
 
-      # Bright Data CLI (`bdata` / `brightdata`) credentials (`credentials.json`,
-      # `scrapers.json`). Treat as a credential store (`chmod 700 ./data/bdata`).
-      - ${HOLYGRAVITY_BDATA_CONFIG_DIR:-./data/bdata}:/home/dev/.config/brightdata-cli
+      # The Bright Data CLI (`bdata` / `brightdata`) config is intentionally not
+      # bind-mounted for now: its host directory triggered Docker Desktop's
+      # "Access is denied" on Windows, and the Antigravity workflow does not
+      # need it. Its config stays in the container layer.
 
       # Host Docker daemon socket (Docker-out-of-Docker). Allows `docker`,
       # `docker compose`, and `docker buildx` inside the container to build

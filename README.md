@@ -31,7 +31,9 @@ mounts, and exposes exactly one authenticated port.
   and verified against the manifest's SHA-512; runtime auto-update is disabled.
 - Two terminals share one authenticated port: `/shell` (a login shell) and `/agy`
   (the Antigravity TUI in a persistent tmux session, started with
-  `--dangerously-skip-permissions` so tool requests are auto-approved).
+  `--dangerously-skip-permissions` so tool requests are auto-approved). The
+  bundled `ttyd-mobile` fork adds an on-screen keyboard, touch selection, and
+  WebApp-friendly layout for phones while keeping the desktop UI.
 - The image is `linux/amd64` only. Native on Linux x86_64; emulated or virtualized
   elsewhere (see the [platform matrix](#platform-support-matrix)).
 
@@ -150,10 +152,10 @@ closed.
 | Component | Version | Notes |
 | --- | --- | --- |
 | Antigravity CLI (`agy`) | latest at build | Fetched from the upstream manifest on every CI build (SHA-512 verified). Runtime auto-update is disabled (`AGY_CLI_DISABLE_AUTO_UPDATE=true`). |
-| ttyd | 1.7.7 | Two loopback instances behind the authenticated router. |
+| ttyd-mobile | 1.7.9 | Mobile-friendly ttyd fork built from its pinned source archive; two loopback instances behind the authenticated router. |
 | tmux | 3.8 | Compiled into the Debian dev base for OSC 8 hyperlinks and extended keys in `/agy`. |
 | s6-overlay | 3.2.3.2 | PID 1 process supervision. |
-| Debian | bookworm (12.x) | Base for the `artifacts` stage. `registry2.zarimpun.com/ddmt/debian-dev:12.15` carries the build dependencies and compiled tmux 3.8. |
+| Debian | bookworm (12.x) | Base for the `artifacts` stage. `registry2.zarimpun.com/ddmt/debian-dev:12.15` carries the build dependencies, document tooling, and compiled tmux 3.8. |
 | Node.js | 26.14.0 | Runtime image base. |
 | npm | 12.2.3 | Pinned global npm CLI. |
 | pnpm | 12.16.1 | Pinned JS package manager, available globally. |
@@ -185,13 +187,29 @@ builds in C/C++, Rust, Go, and Python. Database clients (`psql`, `redis-cli`, `s
 (`htop`, `btop`, `iotop`, `sar`, `ncdu`, `lsof`, `strace`, `iftop`, `nethogs`, `tcpdump`,
 and more) are included.
 
+PDF, digital-signature, and MS Office tooling is also installed:
+
+- **PDF:** `poppler-utils` (`pdftotext`, `pdfinfo`, `pdfimages`, `pdfsig`),
+  `qpdf`, and `mupdf-tools` (`mutool`), plus the `pypdf`, `PyPDF2`, and
+  `pdfminer` Python modules.
+- **Signatures:** `pdfsig` for PDF signatures, `openssl` for CMS/PKCS#7 and
+  detached signatures, and `gpg` for OpenPGP signatures.
+- **Office:** `catdoc`/`antiword` (legacy Word), `docx2txt`, `xlsx2csv`,
+  `odt2txt`, and the `python-docx`, `openpyxl`, `xlrd`, `olefile`,
+  `xlsxwriter`, `odf`, and `msoffcrypto-tool` Python modules.
+- The Debian `python3-*` modules are exposed to the image's Python 3.14 through
+  a site-packages `.pth` file; a project-scoped `pip` install takes precedence.
+
 ### Intentionally not included
 
 The image keeps a deliberately slim surface.
 
-- `pandoc`, `ffmpeg`, and `libvips` are intentionally **excluded** as
-  media/document extras, along with the PDF/office/imaging Python modules.
+- `pandoc`, `ffmpeg`, and `libvips` are intentionally **excluded** as media
+  extras.
 - ImageMagick, Xvfb, and Marp are intentionally **excluded** as well.
+- PDF rendering/canvas modules (reportlab, WeasyPrint, CairoSVG, fpdf, PyMuPDF,
+  img2pdf, matplotlib, seaborn) are intentionally **excluded**; the shipped
+  readers cover text extraction, inspection, and signature checks.
 - `CloudCLI` is out of scope and not shipped.
 - The Antigravity Claude proxy (`antigravity-claude-proxy`) is out of scope and
   not shipped.
@@ -336,7 +354,7 @@ set to `chmod 700`; Docker manages the `gemini` volume.
 - **Loopback by default.** The published ports are the terminal
   (`127.0.0.1:7681`), thirteen loopback dev-server ports, the web port, SSH
   (`127.0.0.1:2222`), and the Postgres port; every binding stays on `127.0.0.1`.
-  The inner ttyd instances listen on loopback-only `7682`/`7683` and are never
+  The inner ttyd-mobile instances listen on loopback-only `7682`/`7683` and are never
   published.
 - **Deliberately minimal privileges.** No `SYS_ADMIN`, no `SYS_PTRACE`, no
   `seccomp=unconfined`, no `cap_add`, no `security_opt`, and no privileged mode.
@@ -357,7 +375,7 @@ set to `chmod 700`; Docker manages the `gemini` volume.
 
 Images are published as `registry2.zarimpun.com/ddmt/holygravity` for
 `linux/amd64` by `.github/workflows/publish-image.yml`. The image and application
-version lives in [VERSION](VERSION) (currently `1.0.5`).
+version lives in [VERSION](VERSION) (currently `1.1.0`).
 
 | Tag | When |
 | --- | --- |
@@ -521,7 +539,7 @@ with `TTYD_PASSWORD`.
 
 ```text
 .
-├── VERSION                    # HolyGravity image and application version (1.0.5)
+├── VERSION                    # HolyGravity image and application version (1.1.0)
 ├── Dockerfile                 # amd64 build; pinned downloads and checksums
 ├── Dockerfile.debian-dev      # reusable Debian build base (deps + tmux 3.8)
 ├── docker-compose.yaml        # quick stack

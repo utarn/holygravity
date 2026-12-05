@@ -176,11 +176,12 @@ test('Dockerfile.debian-dev keeps the pinned base contract', () => {
     /^ARG TMUX_SHA256=e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e$/m,
   );
 
-  const aptLine = dockerfile.match(
-    /-o APT::Keep-Downloaded-Packages=true \\\n\s+([^\n]+?) \\$/m,
+  const aptBlock = dockerfile.match(
+    /-o APT::Keep-Downloaded-Packages=true \\\n([\s\S]*?)\n\s+&& rm -rf \/var\/lib\/apt\/lists/m,
   );
-  assert.ok(aptLine, 'expected the apt install package line');
-  assert.deepEqual(aptLine[1].split(/\s+/), [
+  assert.ok(aptBlock, 'expected the apt install package block');
+  const aptPackages = aptBlock[1].replace(/\\/g, ' ').split(/\s+/).filter(Boolean);
+  assert.deepEqual(aptPackages, [
     'ca-certificates',
     'curl',
     'jq',
@@ -190,6 +191,32 @@ test('Dockerfile.debian-dev keeps the pinned base contract', () => {
     'libevent-dev',
     'libncurses-dev',
     'pkg-config',
+    'cmake',
+    'libwebsockets-dev',
+    'libuv1-dev',
+    'libjson-c-dev',
+    'zlib1g-dev',
+    'libssl-dev',
+    'poppler-utils',
+    'qpdf',
+    'mupdf-tools',
+    'gnupg',
+    'openssl',
+    'catdoc',
+    'antiword',
+    'docx2txt',
+    'xlsx2csv',
+    'odt2txt',
+    'python3-pypdf2',
+    'python3-pypdf',
+    'python3-pdfminer',
+    'python3-openpyxl',
+    'python3-docx',
+    'python3-xlrd',
+    'python3-olefile',
+    'python3-xlsxwriter',
+    'python3-odf',
+    'python3-msoffcrypto-tool',
   ]);
 
   assert.doesNotMatch(dockerfile, /^\s*(CMD|ENTRYPOINT)\b/m);

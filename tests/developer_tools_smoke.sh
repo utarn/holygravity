@@ -8,7 +8,8 @@
 #   - gh/glab/bdata, ripgrep/fd/bat/fzf/tmux report their versions
 #   - psql/redis-cli/sqlite3/mysql load their version and help output
 #   - Chromium launches headless and is driven by Node and Python Playwright
-#   - media/document extras and their Python modules are absent
+#   - PDF/signature/MS Office tools and Python modules are present and usable
+#   - media extras (pandoc/ffmpeg/libvips/marp/ImageMagick/Xvfb) remain absent
 #
 # Build the image first, then run with a 4-vCPU cap:
 #   taskset -c 0-3 docker buildx build --platform linux/amd64 \
@@ -152,7 +153,7 @@ who="$(dev_exec whoami | tr -d '\r')"
 [ "$who" = "dev" ] || fail "whoami is '$who', expected 'dev'"
 printf '[devtools] %-20s %s\n' "whoami" "$who"
 
-PATHTools="docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node npm pnpm playwright chromium ssh sshd scp sftp"
+PATHTools="docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node npm pnpm playwright chromium ssh sshd scp sftp pdftotext pdfinfo pdfimages pdfsig qpdf mutool gpg openssl catdoc xls2csv catppt docx2txt xlsx2csv odt2txt"
 MonitoringTools="htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf"
 # shellcheck disable=SC2016
 dev_exec bash -c "for cmd in $PATHTools $MonitoringTools; do command -v \"\$cmd\" >/dev/null || { echo \"missing \$cmd\" >&2; exit 1; }; done" \
@@ -184,6 +185,11 @@ check_contains "playwright --version" "1.65.2" "$(dev_exec playwright --version 
 check_contains "pnpm --version" "12.16.1" "$(dev_exec pnpm --version | tr -d '\r')"
 check_contains "ssh -V" "OpenSSH" "$(dev_exec ssh -V 2>&1 | head -n 1 | tr -d '\r')"
 check_contains "sshd -V" "OpenSSH" "$(dev_exec sshd -V 2>&1 | head -n 1 | tr -d '\r')"
+check_contains "pdfinfo -v" "pdfinfo version" "$(dev_exec pdfinfo -v 2>&1 | head -n 1 | tr -d '\r')"
+check_contains "qpdf --version" "qpdf version" "$(dev_exec qpdf --version | head -n 1 | tr -d '\r')"
+check_contains "mutool -v" "mutool version" "$(dev_exec mutool -v 2>&1 | head -n 1 | tr -d '\r')"
+check_contains "gpg --version" "GnuPG" "$(dev_exec gpg --version | head -n 1 | tr -d '\r')"
+check_contains "openssl version" "OpenSSL" "$(dev_exec openssl version | head -n 1 | tr -d '\r')"
 
 # ---------- SSH server ----------
 ssh_listen="$(dev_exec sh -c 'ss -ltn 2>/dev/null | grep -E ":22[[:space:]]" || true' | tr -d '\r')"
@@ -279,7 +285,51 @@ printf '%s\n' "$python_playwright_out" | grep -q 'python-playwright-ok:HolyGravi
 
 dev_exec rm -f /tmp/hg-playwright-node.cjs /tmp/hg-playwright-python.py || true
 
-# ---------- Negative checks: no media/document extras ----------
+# ---------- Document tooling: PDF, signatures, Office readers ----------
+for cmd in pdftotext pdfinfo pdfimages pdfsig qpdf mutool gpg openssl \
+           catdoc xls2csv catppt docx2txt xlsx2csv odt2txt; do
+    dev_exec bash -c "command -v $cmd >/dev/null 2>&1" \
+        || fail "document command '$cmd' is missing"
+done
+printf '[devtools] %-20s %s\n' "document commands" "pdf/office tools on PATH"
+
+python_modules_out="$(dev_exec python3 -c 'import pypdf, PyPDF2, pdfminer, openpyxl, docx, xlrd, olefile, xlsxwriter, odf, msoffcrypto; print("document-python:ok")' 2>&1 | tr -d '\r')"
+printf '[devtools] %-20s %s\n' "document python" "$python_modules_out"
+printf '%s\n' "$python_modules_out" | grep -q 'document-python:ok' \
+    || fail "a required PDF/Office Python module is not importable"
+
+dev_exec python3 - <<'PY'
+from docx import Document
+from openpyxl import Workbook
+from pypdf import PdfWriter
+
+document = Document()
+document.add_paragraph("HolyGravity docx")
+document.save("/tmp/hg-devtools.docx")
+
+workbook = Workbook()
+workbook.active["A1"] = "HolyGravity xlsx"
+workbook.save("/tmp/hg-devtools.xlsx")
+
+writer = PdfWriter()
+writer.add_blank_page(width=200, height=200)
+with open("/tmp/hg-devtools.pdf", "wb") as handle:
+    writer.write(handle)
+PY
+
+check_contains "docx2txt" "HolyGravity docx" "$(dev_exec docx2txt /tmp/hg-devtools.docx - | tr -d '\r')"
+check_contains "xlsx2csv" "HolyGravity xlsx" "$(dev_exec xlsx2csv /tmp/hg-devtools.xlsx | tr -d '\r')"
+check_contains "qpdf --check" "No syntax or stream encoding errors found" \
+    "$(dev_exec qpdf --check /tmp/hg-devtools.pdf 2>&1 | tr -d '\r')"
+check_contains "mutool info" "Pages: 1" \
+    "$(dev_exec mutool info /tmp/hg-devtools.pdf 2>&1 | tr -d '\r')"
+check_contains "pdfsig" "does not contain any signatures" \
+    "$(dev_exec pdfsig /tmp/hg-devtools.pdf 2>&1 | tr -d '\r')"
+dev_exec pdftotext /tmp/hg-devtools.pdf - >/dev/null || fail "pdftotext failed"
+dev_exec rm -f /tmp/hg-devtools.docx /tmp/hg-devtools.xlsx /tmp/hg-devtools.pdf || true
+printf '[devtools] %-20s %s\n' "document round-trip" "docx/xlsx/PDF readers OK"
+
+# ---------- Negative checks: no media/imaging extras ----------
 for cmd in pandoc ffmpeg vips marp; do
     if dev_exec bash -c "command -v $cmd >/dev/null 2>&1"; then
         fail "excluded command '$cmd' is present"
@@ -294,7 +344,7 @@ if dev_exec bash -c 'ldconfig -p | grep -q libvips'; then
     fail "libvips is present in the shared library cache"
 fi
 
-excluded_python_out="$(dev_exec python3 -c 'import importlib.util; forbidden = ["reportlab", "weasyprint", "cairosvg", "fpdf", "fitz", "img2pdf", "xlsxwriter", "xlrd", "matplotlib", "seaborn", "pptx", "openpyxl", "docx"]; present = [name for name in forbidden if importlib.util.find_spec(name) is not None]; print("excluded-python:" + (",".join(present) if present else "none")); raise SystemExit(1 if present else 0)' 2>&1 | tr -d '\r')"
+excluded_python_out="$(dev_exec python3 -c 'import importlib.util; forbidden = ["reportlab", "weasyprint", "cairosvg", "fpdf", "fitz", "img2pdf", "matplotlib", "seaborn", "pptx"]; present = [name for name in forbidden if importlib.util.find_spec(name) is not None]; print("excluded-python:" + (",".join(present) if present else "none")); raise SystemExit(1 if present else 0)' 2>&1 | tr -d '\r')"
 printf '[devtools] %-20s %s\n' "excluded python" "$excluded_python_out"
 printf '%s\n' "$excluded_python_out" | grep -q 'excluded-python:none' \
     || fail "an excluded Python module is importable"

@@ -1,6 +1,6 @@
 #!/command/with-contenv sh
 # shellcheck shell=sh
-# HolyGravity Antigravity endpoint: ttyd 1.7.7 serving the agy TUI inside a
+# HolyGravity Antigravity endpoint: ttyd-mobile 1.7.9 serving the agy TUI inside a
 # tmux session named "agy". `tmux new -A` attaches to the existing session so
 # browser reconnects resume the same conversation. The public router exposes
 # this at /agy on port 7681; this instance only listens on loopback.

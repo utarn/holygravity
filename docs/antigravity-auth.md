@@ -13,13 +13,13 @@ This document is the source material for docs ticket #28.
 
 | Path     | Process                                  | Notes                                  |
 | -------- | ---------------------------------------- | -------------------------------------- |
-| `/shell` | `ttyd` -> `bash -l` in `/workspace`       | General-purpose login shell.            |
-| `/agy`   | `ttyd` -> `tmux new -A -s agy agy`        | The Antigravity TUI in a persistent tmux session. |
+| `/shell` | `ttyd-mobile` -> `bash -l` in `/workspace`       | General-purpose login shell.            |
+| `/agy`   | `ttyd-mobile` -> `tmux new -A -s agy agy`        | The Antigravity TUI in a persistent tmux session. |
 | `/`      | authenticated browser -> `/shell/`        | Unauthenticated requests get HTTP 401.  |
 
 All paths use the same HTTP Basic credential: **username empty**, password is
 `TTYD_PASSWORD`. `terminal-router` enforces the credential on the public port;
-each inner `ttyd` enforces it again as defense in depth. The public port is
+each inner `ttyd-mobile` enforces it again as defense in depth. The public port is
 published on loopback only (`127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}`).
 Basic auth is only base64-encoded, not encrypted. Keep the port on loopback or
 put TLS / reverse-proxy authentication in front before widening the binding.

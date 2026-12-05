@@ -4,11 +4,12 @@
 #
 # This is the issue #21 layer only: system CLIs, database clients, Chromium +
 # Playwright, gh/glab/bdata, ripgrep/fd/tmux/fzf/bat, Linux monitoring tools,
-# the npm deployment/ORM packages, and the Python library set.
+# the npm deployment/ORM packages, the Python library set, and the PDF/
+# signature/MS Office tooling.
 #
-# Media/document extras (pandoc, ffmpeg, libvips, PDF/office/imaging libraries)
-# are deliberately excluded. Every downloaded artifact is pinned and verified;
-# a checksum mismatch fails the build closed.
+# Media extras (pandoc, ffmpeg, libvips, imaging libraries) remain deliberately
+# excluded. Every downloaded artifact is pinned and verified; a checksum
+# mismatch fails the build closed.
 #
 # The version ARGs are declared in the Dockerfile and arrive here as build
 # environment variables. This script runs as root inside the runtime stage,
@@ -64,7 +65,8 @@ esac
 
 # ------------------------------------------------------------------------------
 # System packages: search/filter/terminal helpers, Linux monitoring utilities,
-# database clients, and fonts. No media/document tooling.
+# database clients, fonts, and PDF/signature/MS Office tooling. Imaging and
+# media extras remain excluded.
 # ------------------------------------------------------------------------------
 apt_packages=(
   ripgrep fd-find bat tree jq wget zip unzip shellcheck
@@ -73,6 +75,10 @@ apt_packages=(
   mtr-tiny tcpdump linux-perf
   postgresql-client-19 redis-tools sqlite3 default-mysql-client
   fonts-liberation2 fonts-dejavu-core fonts-noto-core fonts-noto-color-emoji
+  poppler-utils qpdf mupdf-tools gnupg openssl
+  catdoc antiword docx2txt xlsx2csv odt2txt
+  python3-pypdf2 python3-pypdf python3-pdfminer python3-openpyxl python3-docx
+  python3-xlrd python3-olefile python3-xlsxwriter python3-odf python3-msoffcrypto-tool
 )
 
 # The Debian bookworm archive only ships the PostgreSQL 15 client, but the
@@ -260,8 +266,10 @@ bdata --version
 brightdata --version
 
 # ------------------------------------------------------------------------------
-# Python library set (slim only): no PDF/office/canvas packages, no openpyxl or
-# python-docx, so the excluded-module assertions downstream stay meaningful.
+# Python library set: the pinned pip baseline plus Debian's PDF/Office modules.
+# The distro modules land in /usr/lib/python3/dist-packages; expose them to the
+# image's Python 3.14 through a .pth file. The appended directory follows the
+# interpreter's own site-packages, so a project-scoped pip install still wins.
 # ------------------------------------------------------------------------------
 echo "[developer-tools] installing Python packages"
 pip install --break-system-packages \
@@ -277,6 +285,10 @@ pip install --break-system-packages \
   pytest==9.2.0 pytest-asyncio==1.4.1.post1 flake8==7.5.0 \
   aiomqtt==2.5.1 aiohttp==3.14.5 \
   fastapi==0.143.1 uvicorn==0.54.0
+
+python_site="$(python3 -c 'import site; print(site.getsitepackages()[0])')"
+printf '%s\n' /usr/lib/python3/dist-packages \
+  > "${python_site}/holygravity-dist-packages.pth"
 
 # ------------------------------------------------------------------------------
 # Verification: pinned versions and Playwright bindings on both runtimes.
@@ -316,6 +328,26 @@ assert_nonempty "sqlite3 --version" "$(sqlite3 --version)"
 assert_nonempty "mysql --version" "$(mysql --version)"
 assert_nonempty "pnpm --version" "$(pnpm --version)"
 assert_nonempty "chromium --version" "$(chromium --version)"
+
+# PDF, digital-signature, and MS Office tooling.
+for cmd in pdftotext pdfinfo pdfimages pdfsig qpdf mutool gpg openssl \
+           catdoc xls2csv catppt docx2txt xlsx2csv odt2txt; do
+  command -v "$cmd" >/dev/null || {
+    echo "[developer-tools] ERROR: document command missing: $cmd" >&2
+    exit 1
+  }
+done
+for module in pypdf PyPDF2 pdfminer openpyxl docx xlrd olefile xlsxwriter odf msoffcrypto; do
+  python3 - "$module" <<'PY'
+import importlib.util
+import sys
+
+module = sys.argv[1]
+if importlib.util.find_spec(module) is None:
+    raise SystemExit(f"[developer-tools] ERROR: Python module missing: {module}")
+PY
+done
+printf '[developer-tools] document tooling: pdfsig/qpdf/mutool/gpg/openssl + Office readers + Python modules\n'
 
 assert_node_playwright="$(node -p "require('/usr/local/lib/node_modules/playwright/package.json').version")"
 test "$assert_node_playwright" = "$PLAYWRIGHT_VERSION"

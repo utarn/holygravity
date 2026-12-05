@@ -101,7 +101,7 @@ const pinnedArgNames = [
   'NPM_VERSION',
   'PNPM_VERSION',
   'PLAYWRIGHT_VERSION',
-  'TTYD_VERSION',
+  'TTYD_MOBILE_VERSION',
   'TMUX_VERSION',
   'DOCKER_CLI_VERSION',
   'DOCKER_COMPOSE_VERSION',
@@ -158,7 +158,7 @@ test('every pinned Dockerfile tool version appears in the README toolstack', () 
   }
   // The CLI version called out explicitly by the spec, and the build-time
   // latest-version behavior for agy.
-  assert.ok(readme.includes('1.7.7'), 'README must state ttyd 1.7.7');
+  assert.ok(readme.includes('1.7.9'), 'README must state ttyd-mobile 1.7.9');
   assert.match(
     readme,
     /agy.*latest at build/i,

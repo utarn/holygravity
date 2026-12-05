@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# HolyGravity Debian build base: apt build dependencies and tmux 3.8.
-# Rebuilt only when Debian's point release changes.
+# HolyGravity Debian build base: apt build dependencies, document/PDF tooling,
+# and tmux 3.8. Rebuilt only when Debian's point release changes.
 ARG DEBIAN_BASE=debian:12
 FROM --platform=linux/amd64 ${DEBIAN_BASE}
 
@@ -16,6 +16,11 @@ RUN --mount=type=cache,id=holygravity-apt-debian-dev,target=/var/cache/apt,shari
     && apt-get update && apt-get install -y --no-install-recommends \
     -o APT::Keep-Downloaded-Packages=true \
     ca-certificates curl jq xz-utils bison build-essential libevent-dev libncurses-dev pkg-config \
+    cmake libwebsockets-dev libuv1-dev libjson-c-dev zlib1g-dev libssl-dev \
+    poppler-utils qpdf mupdf-tools gnupg openssl \
+    catdoc antiword docx2txt xlsx2csv odt2txt \
+    python3-pypdf2 python3-pypdf python3-pdfminer python3-openpyxl python3-docx \
+    python3-xlrd python3-olefile python3-xlsxwriter python3-odf python3-msoffcrypto-tool \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --chmod=0755 scripts/download.sh /usr/local/bin/download.sh

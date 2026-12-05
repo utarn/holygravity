@@ -159,9 +159,10 @@ immediately reachable from the host on the same port.
 `HOLYGRAVITY_PUBLISHED_PORTS` defaults to the same thirteen dev ports and only
 needs changing if you alter the mappings.
 
-The two inner ttyd instances listen on container-loopback `7682` (shell) and
-`7683` (`agy`). They are never published to the host; only the router on `7681`
-is.
+The two inner ttyd-mobile instances listen on container-loopback `7682` (shell)
+and `7683` (`agy`). They are never published to the host; only the router on
+`7681` is. The mobile-friendly frontend is served on the same URLs, so a phone
+can use `/shell` and `/agy` with the on-screen keyboard and touch selection.
 
 ### SSH server
 
@@ -211,7 +212,7 @@ These are part of the shipped contract and are not environment-tunable through
 | `restart` | `unless-stopped` | Recovers after reboots and crashes while respecting an explicit stop. |
 | `extra_hosts` | `host.docker.internal:host-gateway` | Lets the container reach host services on Linux; harmless elsewhere. |
 | Container terminal port | `7681` | Fixed; only the host side is overridable. |
-| Inner ttyd ports | `7682`, `7683` | Loopback-only backends for `/shell` and `/agy`. |
+| Inner ttyd-mobile ports | `7682`, `7683` | Loopback-only backends for `/shell` and `/agy`. |
 | Capabilities | none added | No `SYS_ADMIN`, no `SYS_PTRACE`, no `seccomp=unconfined`, no `cap_add`, no `security_opt`, no privileged mode. |
 
 ## Release verification variables

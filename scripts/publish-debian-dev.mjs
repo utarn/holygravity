@@ -33,7 +33,7 @@ export const DEFAULT_DEBIAN_BASE = 'debian:12';
 export const DEFAULT_IMAGE = 'registry2.zarimpun.com/ddmt/debian-dev';
 export const DEFAULT_TMUX_VERSION = '3.8';
 
-const BUILTIN_APT_PACKAGES = [
+export const BUILTIN_APT_PACKAGES = [
     'ca-certificates',
     'curl',
     'jq',
@@ -43,6 +43,34 @@ const BUILTIN_APT_PACKAGES = [
     'libevent-dev',
     'libncurses-dev',
     'pkg-config',
+    // ttyd-mobile build dependencies.
+    'cmake',
+    'libwebsockets-dev',
+    'libuv1-dev',
+    'libjson-c-dev',
+    'zlib1g-dev',
+    'libssl-dev',
+    // PDF, signature, and MS Office tooling shared with the runtime image.
+    'poppler-utils',
+    'qpdf',
+    'mupdf-tools',
+    'gnupg',
+    'openssl',
+    'catdoc',
+    'antiword',
+    'docx2txt',
+    'xlsx2csv',
+    'odt2txt',
+    'python3-pypdf2',
+    'python3-pypdf',
+    'python3-pdfminer',
+    'python3-openpyxl',
+    'python3-docx',
+    'python3-xlrd',
+    'python3-olefile',
+    'python3-xlsxwriter',
+    'python3-odf',
+    'python3-msoffcrypto-tool',
 ];
 
 const USAGE = [

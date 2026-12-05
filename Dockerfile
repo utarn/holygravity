@@ -3,7 +3,7 @@
 # HolyGravity — Antigravity-first coding container
 #
 # Standalone, amd64-only, Debian bookworm image. It vendors the pinned
-# Antigravity CLI (`agy`), a password-protected ttyd browser terminal, and the
+# Antigravity CLI (`agy`), a password-protected ttyd-mobile browser terminal, and the
 # pinned language/compiler toolchains. s6-overlay supervises the terminal.
 #
 # Build (agy is fetched from the upstream auto-updater manifest at build time;
@@ -55,11 +55,16 @@ ARG S6_OVERLAY_AMD64_SHA256=e6befcc96a437a3831386ecfc51808c5d3e939dc5fe3c02ae928
 ARG AGY_MANIFEST_URL=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json
 ARG AGY_FETCH_NONCE=dev
 
-# --- ttyd 1.7.7 (static x86_64) -----------------------------------------------
-ARG TTYD_VERSION=1.7.7
-ARG TTYD_AMD64_SHA256=8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55
+# --- ttyd-mobile 1.7.9 (built from source) ------------------------------------
+# The mobile-friendly ttyd fork only publishes a Windows release asset, so the
+# tagged source archive is built in its own stage below. The tag archive and its
+# SHA-256 are pinned; the frontend (src/html.h) is committed upstream, so no
+# Node build is required.
+ARG TTYD_MOBILE_VERSION=1.7.9
+ARG TTYD_MOBILE_SHA256=8b2281a8c6c266ca29feee9b1d514fee1887b334d99efefff57f597a0318fb85
+ARG TTYD_MOBILE_COMMIT=da9d60eb61094cbfab0849cea8bb68a3606bf18d
 
-# Download order: s6-overlay (SHA-256), ttyd (SHA-256), latest agy (manifest SHA-512).
+# Download order: s6-overlay (SHA-256), latest agy (manifest SHA-512).
 RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
     set -eux; \
     echo "[artifacts] agy manifest fetch nonce: ${AGY_FETCH_NONCE}"; \
@@ -71,14 +76,10 @@ RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
       printf '%s %s %s\n' \
         "https://github.com/just-containers/s6-overlay/releases/download/v${S6_OVERLAY_VERSION}/s6-overlay-x86_64.tar.xz" \
         "$S6_OVERLAY_AMD64_SHA256" /tmp/s6-overlay-x86_64.tar.xz; \
-      printf '%s %s %s\n' \
-        "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
-        "$TTYD_AMD64_SHA256" /out/usr/local/bin/ttyd; \
     } | download.sh --parallel; \
     tar -C /out/s6root -Jxpf /tmp/s6-overlay-noarch.tar.xz; \
     tar -C /out/s6root -Jxpf /tmp/s6-overlay-x86_64.tar.xz; \
     rm -f /tmp/s6-overlay-noarch.tar.xz /tmp/s6-overlay-x86_64.tar.xz; \
-    chmod 0755 /out/usr/local/bin/ttyd; \
     curl --disable --retry 8 --retry-all-errors --retry-max-time 300 \
       --remove-on-error --connect-timeout 15 --max-time 300 -fsSL \
       -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \
@@ -105,6 +106,43 @@ RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
     install -m 0755 /tmp/agy-extract/antigravity /out/home/dev/.local/bin/agy; \
     ln -sfn agy /out/home/dev/.local/bin/antigravity; \
     rm -rf /tmp/agy-extract /tmp/agy.tar.gz /tmp/agy-manifest.json
+
+# ------------------------------------------------------------------------------
+# Stage: ttyd-mobile — build the mobile-friendly ttyd fork from its tagged
+# source archive. The Debian build dependencies are installed explicitly here
+# so the stage does not depend on a recently republished dev base.
+# ------------------------------------------------------------------------------
+FROM --platform=linux/amd64 ${DEBIAN_DEV_BASE} AS ttyd-mobile
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+ARG HOLYGRAVITY_DOWNLOAD_JOBS=4
+ARG TTYD_MOBILE_VERSION=1.7.9
+ARG TTYD_MOBILE_SHA256=8b2281a8c6c266ca29feee9b1d514fee1887b334d99efefff57f597a0318fb85
+ARG TTYD_MOBILE_COMMIT=da9d60eb61094cbfab0849cea8bb68a3606bf18d
+
+COPY --chmod=0755 scripts/download.sh /usr/local/bin/download.sh
+
+RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
+    --mount=type=cache,id=holygravity-apt-ttyd-mobile,target=/var/cache/apt,sharing=locked \
+    set -eux; \
+    echo "[ttyd-mobile] building ttyd-mobile ${TTYD_MOBILE_VERSION} (${TTYD_MOBILE_COMMIT})"; \
+    rm -f /etc/apt/apt.conf.d/docker-clean; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      -o APT::Keep-Downloaded-Packages=true \
+      cmake libwebsockets-dev libuv1-dev libjson-c-dev zlib1g-dev libssl-dev; \
+    rm -rf /var/lib/apt/lists/*; \
+    download.sh \
+      "https://codeload.github.com/revoconner/ttyd-mobile/tar.gz/refs/tags/${TTYD_MOBILE_VERSION}" \
+      "$TTYD_MOBILE_SHA256" /tmp/ttyd-mobile.tar.gz; \
+    mkdir -p /tmp/ttyd-mobile-src /out; \
+    tar -xzf /tmp/ttyd-mobile.tar.gz -C /tmp/ttyd-mobile-src --strip-components=1; \
+    cmake -S /tmp/ttyd-mobile-src -B /tmp/ttyd-mobile-build -DCMAKE_BUILD_TYPE=Release; \
+    cmake --build /tmp/ttyd-mobile-build -j"${HOLYGRAVITY_DOWNLOAD_JOBS}"; \
+    install -m 0755 /tmp/ttyd-mobile-build/ttyd /out/ttyd; \
+    test "$(/out/ttyd --version)" = "ttyd version ${TTYD_MOBILE_VERSION}"; \
+    rm -rf /tmp/ttyd-mobile-src /tmp/ttyd-mobile-build /tmp/ttyd-mobile.tar.gz
 
 # ------------------------------------------------------------------------------
 # Stage: python-runtime — the pinned Python 3.14.10 with development headers.
@@ -136,6 +174,7 @@ ARG RUST_SHA256_AMD64=cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467
 ARG RUST_SHA256_ARM64=480fe52727ce7372f0b2597c24e462bb3f25d1dc534a05c3e003cf7254e69153
 ARG DOTNET_SDK_VERSION=10.0.404
 ARG DOTNET_INSTALL_SHA256=082f7685e156738a1b2e2ed8381a621870d4ce8e8c59278034556f05c186eb2e
+ARG TTYD_MOBILE_VERSION=1.7.9
 ARG FLUTTER_VERSION=3.50.2
 ARG FLUTTER_SHA256=7a625ddf6a3370342e36e9a8b81092150f02455457ba81a17286e1ad0fd71462
 ARG UV_VERSION=0.13.13
@@ -195,12 +234,14 @@ RUN set -eux; \
     test "$(python3 --version)" = "Python ${PYTHON_VERSION}"; \
     python3 -m pip --version >/dev/null
 
-# Base runtime dependencies: bash login shell, libevent (for tmux 3.8), ttyd, agy, s6-overlay.
+# Base runtime dependencies: bash login shell, libevent (for tmux 3.8), the
+# shared libraries required by ttyd-mobile, agy, and s6-overlay.
 RUN --mount=type=cache,id=holygravity-apt-runtime,target=/var/cache/apt,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean \
     && apt-get update && apt-get install -y --no-install-recommends \
     -o APT::Keep-Downloaded-Packages=true \
     bash ca-certificates curl git less libevent-core-2.1-7 openssh-server passwd procps tzdata unzip xz-utils \
+    libjson-c5 libuv1 libssl3 libcap2 zlib1g \
     && rm -rf /var/lib/apt/lists/*
 
 # Non-root runtime user. The official Node slim image already owns UID/GID
@@ -213,7 +254,7 @@ RUN usermod -l dev -d /home/dev -m node \
 
 # s6-overlay (/init, /command, /package, /etc/s6-overlay) and pinned binaries.
 COPY --from=artifacts /out/s6root/ /
-COPY --from=artifacts /out/usr/local/bin/ttyd /usr/local/bin/ttyd
+COPY --from=ttyd-mobile /out/ttyd /usr/local/bin/ttyd
 COPY --from=artifacts /out/home/dev/.local/bin/agy /home/dev/.local/bin/agy
 COPY --from=artifacts /out/agy-version /usr/local/share/holygravity/agy-version
 COPY --from=artifacts /usr/local/bin/tmux /usr/local/bin/tmux
@@ -252,11 +293,12 @@ RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
 # Assert the developer tooling is visible to the non-root dev user in both
 # non-login (s6/`docker exec`) and login (ttyd `bash -l`) environments.
 RUN set -eux; \
-    runuser -u dev -- env HOME=/home/dev bash -ec 'for cmd in docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node npm pnpm playwright chromium ssh sshd scp sftp htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf; do command -v "$cmd" >/dev/null; done'; \
-    runuser -u dev -- env HOME=/home/dev bash -lec 'for cmd in docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node npm pnpm playwright chromium ssh sshd scp sftp htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf; do command -v "$cmd" >/dev/null; done'; \
+    runuser -u dev -- env HOME=/home/dev bash -ec 'for cmd in docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node npm pnpm playwright chromium ssh sshd scp sftp htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf pdftotext pdfinfo pdfimages pdfsig qpdf mutool gpg openssl catdoc xls2csv catppt docx2txt xlsx2csv odt2txt; do command -v "$cmd" >/dev/null; done'; \
+    runuser -u dev -- env HOME=/home/dev bash -lec 'for cmd in docker gh glab bdata brightdata rg fd bat fzf tmux psql redis-cli sqlite3 mysql node npm pnpm playwright chromium ssh sshd scp sftp htop btop iotop sar ncdu lsof strace iftop nethogs pstree lspci lsusb sensors smartctl nvme netstat ip ss ping dig nslookup mtr tcpdump perf pdftotext pdfinfo pdfimages pdfsig qpdf mutool gpg openssl catdoc xls2csv catppt docx2txt xlsx2csv odt2txt; do command -v "$cmd" >/dev/null; done'; \
     runuser -u dev -- env HOME=/home/dev bash -lec 'docker --version; docker compose version; docker buildx version; gh --version; glab --version; bdata --version; brightdata --version; rg --version; fd --version; bat --version; fzf --version; tmux -V; psql --version; redis-cli --version; sqlite3 --version; mysql --version; node --version; npm --version; pnpm --version; playwright --version; chromium --version; ssh -V 2>&1; sshd -V 2>&1'
 
-# Negative assertion: media/document extras are absent from this image.
+# Negative assertion: media/imaging extras remain absent. PDF and MS Office
+# tooling is installed (see install-developer-tools.sh) and asserted positive.
 RUN set -eux; \
     for cmd in pandoc ffmpeg vips marp; do ! command -v "$cmd"; done; \
     for pkg in pandoc ffmpeg libvips42 libvips-dev imagemagick xvfb; do \
@@ -266,7 +308,8 @@ RUN set -eux; \
       fi; \
     done; \
     ! ldconfig -p | grep -q 'libvips'; \
-    runuser -u dev -- env HOME=/home/dev python3 -c 'import importlib.util, sys; forbidden = ["reportlab", "weasyprint", "cairosvg", "fpdf", "fitz", "img2pdf", "xlsxwriter", "xlrd", "matplotlib", "seaborn", "pptx", "openpyxl", "docx"]; present = [name for name in forbidden if importlib.util.find_spec(name) is not None]; print("excluded python modules present:", present); sys.exit(1 if present else 0)'
+    runuser -u dev -- env HOME=/home/dev python3 -c 'import importlib.util, sys; forbidden = ["reportlab", "weasyprint", "cairosvg", "fpdf", "fitz", "img2pdf", "matplotlib", "seaborn", "pptx"]; present = [name for name in forbidden if importlib.util.find_spec(name) is not None]; print("excluded python modules present:", present); sys.exit(1 if present else 0)'; \
+    runuser -u dev -- env HOME=/home/dev python3 -c 'import importlib.util, sys; required = ["pypdf", "PyPDF2", "pdfminer", "openpyxl", "docx", "xlrd", "olefile", "xlsxwriter", "odf", "msoffcrypto"]; missing = [name for name in required if importlib.util.find_spec(name) is None]; print("required python modules missing:", missing); sys.exit(1 if missing else 0)'
 
 # Assert the toolchains are visible to the non-root dev user in both non-login
 # (s6/`docker exec`) and login (ttyd `bash -l`) environments.
@@ -275,7 +318,8 @@ RUN set -eux; \
     runuser -u dev -- env HOME=/home/dev bash -lc 'for cmd in node npm python3 pip gcc g++ clang clang++ llvm-config-14 ld.lld cmake ninja gdb make go rustc cargo dotnet flutter dart tsc uv; do command -v "$cmd" >/dev/null; done'; \
     runuser -u dev -- env HOME=/home/dev bash -lc 'node --version; python3 --version; go version; rustc --version; dotnet --version; tsc --version; uv --version; llvm-config-14 --version; ld.lld --version'
 
-# Build-time assertion: agy reports the manifest version recorded at download.
+# Build-time assertion: agy reports the manifest version recorded at download,
+# tmux matches its pinned version, and ttyd is the mobile-friendly fork.
 RUN set -eux; \
     agy_version="$(HOME=/tmp /home/dev/.local/bin/agy --version 2>&1)"; \
     expected_agy_version="$(cat /usr/local/share/holygravity/agy-version)"; \
@@ -283,7 +327,10 @@ RUN set -eux; \
     printf '%s\n' "$agy_version" | grep -Fq "$expected_agy_version"; \
     tmux_version="$(/usr/local/bin/tmux -V 2>&1)"; \
     printf '[build] tmux -V: %s\n' "$tmux_version"; \
-    test "$tmux_version" = "tmux ${TMUX_VERSION}"
+    test "$tmux_version" = "tmux ${TMUX_VERSION}"; \
+    ttyd_version="$(/usr/local/bin/ttyd --version 2>&1)"; \
+    printf '[build] ttyd --version: %s\n' "$ttyd_version"; \
+    test "$ttyd_version" = "ttyd version ${TTYD_MOBILE_VERSION}"
 
 # Runtime-UID-independent toolchain writability (#23). The runtime dev user is
 # remapped to PUID:PGID, so its UID normally differs from this build's 1000.
@@ -372,7 +419,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # s6-overlay runs as PID 1; the entrypoint prepares the filesystem first.
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
-ARG HOLYGRAVITY_VERSION=1.0.5
+ARG HOLYGRAVITY_VERSION=1.1.0
 COPY VERSION /usr/local/share/holygravity/VERSION
 ENV HOLYGRAVITY_VERSION=${HOLYGRAVITY_VERSION}
 LABEL org.opencontainers.image.title="HolyGravity" \

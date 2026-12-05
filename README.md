@@ -30,9 +30,9 @@ cp .env.example .env
 openssl rand -base64 24
 
 # 4. Create the bind-mount roots (Docker can create them, but this keeps
-#    ownership predictable and lets you lock down the credential directory).
-mkdir -p workspace data/agent data/terminal
-chmod 700 data/agent
+#    ownership predictable and lets you lock down credential directories).
+mkdir -p workspace data/agent data/terminal data/gh data/glab data/bdata
+chmod 700 data/agent data/gh data/glab data/bdata
 
 # 5. Build and start.
 docker compose up -d --build
@@ -48,6 +48,14 @@ Desktop provides the Linux VM). `xdg-open` is optional — open
 
 The first build compiles nothing locally, but it downloads and checksum-verifies
 the pinned toolchains, so it takes a while. Later starts reuse the image.
+
+Builds use BuildKit cache mounts for the checksum-verified downloads
+(`scripts/download.sh`), npm, pip, and apt archives, and fetch the pinned
+archives in parallel (four at a time by default; set
+`HOLYGRAVITY_DOWNLOAD_JOBS` as a build arg to change it). Rebuilding after a
+Dockerfile or script change reuses those cached files instead of downloading
+them again. The cache lives in the local builder cache; `docker builder prune`
+clears it and `--no-cache` forces a from-scratch build.
 
 ### Sign in to Antigravity (`agy`)
 
@@ -95,26 +103,30 @@ mismatch fails the build closed.
 | ttyd | 1.7.7 | Two loopback instances behind the authenticated router. |
 | s6-overlay | 3.2.3.2 | PID 1 process supervision. |
 | Debian | bookworm (12) | Base for the artifacts and runtime stages. |
-| Node.js | 26.13.1 | Runtime image base. |
-| npm | 12.2.2 | Pinned global npm CLI. |
+| Node.js | 26.14.0 | Runtime image base. |
+| npm | 12.2.3 | Pinned global npm CLI. |
 | Python | 3.14.10 | Includes development headers (`libpython3.14.so`). |
 | Go | 1.27.4 | |
 | Rust | 1.100.1 | `rustc` and `cargo`. |
 | .NET SDK | 10.0.404 | |
-| Flutter / Dart | 3.50.1 | Linux x64 SDK. |
-| uv | 0.13.10 | Python package manager. |
+| Flutter / Dart | 3.50.2 | Linux x64 SDK. |
+| uv | 0.13.13 | Python package manager. |
 | TypeScript | 7.0.2 | `tsc`; `tsx` 4.23.15 is also installed. |
-| GitHub CLI (`gh`) | 2.103.3 | |
-| GitLab CLI (`glab`) | 1.112.0 | |
-| Bright Data CLI (`bdata`, `brightdata`) | 0.4.1 | |
+| GitHub CLI (`gh`) | 2.106.1 | Persisted at `/home/dev/.config/gh`. |
+| GitLab CLI (`glab`) | 1.135.0 | Persisted at `/home/dev/.config/glab-cli`. |
+| Bright Data CLI (`bdata`, `brightdata`) | 0.4.2 | Persisted at `/home/dev/.config/brightdata-cli`. |
 | Chromium | 156.0.8078.129-1~deb12u1 | Debian security build, driven by Playwright. |
-| Playwright | 1.64.1 | Node and Python bindings; uses the system Chromium. |
-| fzf | 0.74.5 | |
+| Playwright | 1.65.2 | Node and Python bindings; uses the system Chromium. |
+| fzf | 0.75.0 | |
+| Antigravity skills (`utarn/engineer-skills`, `obra/superpowers`) | 1.8.4 / 7.0.2 | 68 skills staged in `/usr/local/share/holygravity/skills` and auto-seeded into `~/.gemini/config/skills`. |
+| PostgreSQL (Compose service) | 19.0-trixie | Companion database container on the shared bridge network with persistent volume `postgres_data:/var/lib/postgresql`. |
 
-The C/C++ toolchain is clang/LLD/LLVM 14 plus CMake, Ninja, gdb, and make. Database
-clients (`psql`, `redis-cli`, `sqlite3`, `mysql`), search tools (`rg`, `fd`, `bat`,
-`fzf`, `tmux`), and Linux monitoring utilities (`htop`, `btop`, `iotop`, `sar`,
-`ncdu`, `lsof`, `strace`, `iftop`, `nethogs`, `tcpdump`, and more) are included.
+The C/C++ toolchain includes `gcc`/`g++` (`build-essential`), `clang`/`LLD`/`LLVM 14`,
+CMake, Ninja, gdb, make, `pkg-config`, autotools, and `libpq-dev` for native PostgreSQL
+builds in C/C++, Rust, Go, and Python. Database clients (`psql`, `redis-cli`, `sqlite3`,
+`mysql`), search tools (`rg`, `fd`, `bat`, `fzf`, `tmux`), and Linux monitoring utilities
+(`htop`, `btop`, `iotop`, `sar`, `ncdu`, `lsof`, `strace`, `iftop`, `nethogs`, `tcpdump`,
+and more) are included.
 
 ### Intentionally not included
 
@@ -133,10 +145,15 @@ Use the built-in `agy` CLI; do not extract its OAuth token for another client.
 
 ## Compose: quick versus full
 
-Two Compose files ship the same stack. Both publish only
-`127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`, declare the same three bind
-mounts and active environment, and use the same restart policy, `shm_size: 2g`,
-and bridge network. `tests/compose_contract_smoke.sh` enforces that parity.
+Two Compose files ship the same stack (`holygravity` plus the companion `postgres`
+database service on a shared user-defined `holygravity` bridge network). Both publish
+only `127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`, declare the same six bind
+mounts, PostgreSQL persistent volume (`postgres_data:/var/lib/postgresql`), active
+environment (including `DATABASE_URL` and `PG*` variables pointing at `postgres:5432`),
+restart policy, and `shm_size`. `tests/compose_contract_smoke.sh` enforces that parity.
+On startup the container also auto-generates an Antigravity global rule telling `agy`
+to prefer the companion PostgreSQL database and use the existing `DATABASE_URL`/`PG*`
+credentials.
 
 | File | Use it when |
 | --- | --- |
@@ -172,14 +189,19 @@ The app inside the container must listen on the same port. For the last row,
 
 ## Persistence and backup
 
-Three host directories are mounted into the container. Defaults are relative to
-the repository root, so run Compose from there; every path is overridable.
+Six host directories are bind-mounted into `holygravity`, and one named Docker volume
+persists PostgreSQL data. Bind-mount defaults are relative to the repository root, so
+run Compose from there; every path is overridable.
 
-| Host default | Container path | Contents |
+| Host default / volume | Container path | Contents |
 | --- | --- | --- |
 | `./workspace` (`HOLYGRAVITY_WORKSPACE`) | `/workspace` | Your projects; the container's working directory. |
-| `./data/agent` (`HOLYGRAVITY_AGENT_DIR`) | `/home/dev/.gemini` | OAuth token, CLI settings, conversation and project state. |
+| `./data/agent` (`HOLYGRAVITY_AGENT_DIR`) | `/home/dev/.gemini` | OAuth token, CLI settings, auto-seeded skills, conversation and project state. |
 | `./data/terminal` (`HOLYGRAVITY_TERMINAL_STATE`) | `/home/dev/.local/state` | Terminal/tmux history, independent of agent state. |
+| `./data/gh` (`HOLYGRAVITY_GH_CONFIG_DIR`) | `/home/dev/.config/gh` | GitHub CLI (`gh`) authentication and configuration. |
+| `./data/glab` (`HOLYGRAVITY_GLAB_CONFIG_DIR`) | `/home/dev/.config/glab-cli` | GitLab CLI (`glab`) authentication and configuration. |
+| `./data/bdata` (`HOLYGRAVITY_BDATA_CONFIG_DIR`) | `/home/dev/.config/brightdata-cli` | Bright Data CLI (`bdata`/`brightdata`) credentials and scraper catalog. |
+| Named volume `postgres_data` | `/var/lib/postgresql` (`postgres` service) | PostgreSQL 19 data directory (`/var/lib/postgresql/19/docker`). |
 
 Back up `./data/agent` to preserve the login, and `./workspace` for your work. A
 restored `./data/agent` is a credential move, so treat it as a secret: keep it
@@ -213,13 +235,14 @@ is written with mode `0600`; `agy` is the only writer.
 ## Publishing
 
 Images are published as `registry2.zarimpun.com/ddmt/holygravity` for
-`linux/amd64` by `.github/workflows/publish-image.yml`:
+`linux/amd64` by `.github/workflows/publish-image.yml`. The image and application
+version lives in [VERSION](VERSION) (currently `1.0.0`).
 
 | Tag | When |
 | --- | --- |
 | `sha-<12>` | Every publish, from the commit SHA. |
-| `latest` | Push to `main`, version tags, and manual runs that request it. |
-| `X.Y.Z` and `vX.Y.Z` | Push of a `vX.Y.Z` tag or a manual run with a version. |
+| `X.Y.Z` and `vX.Y.Z` | Push to `main` or manual dispatch (read from `VERSION`), or push of a `vX.Y.Z` tag / explicit manual version override. |
+| `latest` | Push to `main`, version tags, and manual runs that request it (default `true`). |
 
 Builds run on the dedicated self-hosted runner labeled `holygravity-linux`. The
 release verification gate (`scripts/release-verify.sh`) must pass against the
@@ -300,8 +323,8 @@ Then open `http://127.0.0.1:17681`. The container side stays `7681`.
 
 ### Docker Hub pull rate limits
 
-The build pulls `debian:12`, `node:26.13.1-bookworm-slim`, and
-`python:3.14.10-slim-bookworm`. Anonymous Docker Hub pulls are rate-limited. If a
+The build pulls `debian:12`, `node:26.14.0-bookworm-slim`, and
+`python:3.14.10-slim-bookworm` (and Compose pulls `postgres:19.0-trixie`). Anonymous Docker Hub pulls are rate-limited. If a
 build fails with `toomanyrequests`, authenticate (`docker login`) or use a
 registry mirror; retry when the limit resets. Published HolyGravity images come
 from the internal registry, not Docker Hub.
@@ -331,6 +354,7 @@ with `TTYD_PASSWORD`.
 
 ```text
 .
+├── VERSION                    # HolyGravity image and application version (1.0.0)
 ├── Dockerfile                 # amd64 build; pinned downloads and checksums
 ├── docker-compose.yaml        # quick stack
 ├── docker-compose.full.yaml   # annotated stack

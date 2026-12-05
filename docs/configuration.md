@@ -38,6 +38,37 @@ relative to it.
 | `HOLYGRAVITY_WORKSPACE` | `./workspace` | Host directory mounted at `/workspace`; your projects and the container working directory. Absolute or relative. |
 | `HOLYGRAVITY_AGENT_DIR` | `./data/agent` | Host directory mounted at `/home/dev/.gemini`; OAuth token, CLI settings, and agent state. Treat it as a credential store (`chmod 700`). |
 | `HOLYGRAVITY_TERMINAL_STATE` | `./data/terminal` | Host directory mounted at `/home/dev/.local/state`; terminal/tmux state kept separate from agent state. |
+| `HOLYGRAVITY_GH_CONFIG_DIR` | `./data/gh` | Host directory mounted at `/home/dev/.config/gh`; persisted GitHub CLI (`gh`) auth and config. Treat as a credential store (`chmod 700`). |
+| `HOLYGRAVITY_GLAB_CONFIG_DIR` | `./data/glab` | Host directory mounted at `/home/dev/.config/glab-cli`; persisted GitLab CLI (`glab`) auth and config. Treat as a credential store (`chmod 700`). |
+| `HOLYGRAVITY_BDATA_CONFIG_DIR` | `./data/bdata` | Host directory mounted at `/home/dev/.config/brightdata-cli`; persisted Bright Data CLI (`bdata`/`brightdata`) credentials and scraper config. Treat as a credential store (`chmod 700`). |
+
+### Companion PostgreSQL database
+
+Both Compose files run a companion `postgres` service (official PostgreSQL 19.0)
+on the shared `holygravity` user-defined bridge network and pass standard
+`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`, and `DATABASE_URL`
+connection variables into the `holygravity` container so `psql` and Go, Rust,
+C/C++, Node, and Python database drivers connect immediately without extra
+setup.
+
+| Variable | Default | Meaning / override |
+| --- | --- | --- |
+| `HOLYGRAVITY_POSTGRES_IMAGE` | `postgres:19.0-trixie` | Official PostgreSQL image tag (Docker Hub `postgres:latest`). PostgreSQL 18+ mounts persistent data at `/var/lib/postgresql` (`PGDATA=/var/lib/postgresql/<major>/docker`). |
+| `HOLYGRAVITY_POSTGRES_CONTAINER_NAME` | `${HOLYGRAVITY_CONTAINER_NAME:-holygravity}-postgres` | Companion database container name; derived from `HOLYGRAVITY_CONTAINER_NAME` by default so parallel stacks do not collide. |
+| `POSTGRES_USER` | `holygravity` | Initial superuser role created on first cluster initialization (`initdb`). Only takes effect when the persistent volume is empty. |
+| `POSTGRES_PASSWORD` | `holygravity-dev` | Initial superuser password set on first `initdb` and exported to `holygravity` via `PGPASSWORD` and `DATABASE_URL`. Replace in `.env` using URL-safe characters (`openssl rand -hex 24`). |
+| `POSTGRES_DB` | `holygravity` | Default database created on first `initdb` and exported via `PGDATABASE` and `DATABASE_URL`. |
+| `HOLYGRAVITY_POSTGRES_PORT` | `5432` | Optional host port if you uncomment the loopback-only Postgres mapping (`127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432`) for host GUI tools. Inside `holygravity`, always connect to `postgres:5432` or use `DATABASE_URL`. |
+
+### Generated Antigravity PostgreSQL rule
+
+When the companion database is configured, HolyGravity writes
+`~/.gemini/config/rules/holygravity-postgresql.md` at startup from the active `PG*`
+and `DATABASE_URL` values. The file lives inside the agent-state mount
+(`HOLYGRAVITY_AGENT_DIR`), is marked `<!-- managed-by: holygravity -->`, and is
+rewritten each start; a user-authored file at that path without the marker is
+preserved. The password is never written: the rule tells `agy` to read
+`$PGPASSWORD` or `$DATABASE_URL` instead.
 
 ### Optional automation authentication
 
@@ -65,6 +96,7 @@ The only default published mapping is the terminal. Every mapping binds
 | `127.0.0.1:4173:4173` | Commented template: Vite preview server. |
 | `127.0.0.1:8000:8000` | Commented template: Django, Flask, `python3 -m http.server`, or `http-server`. |
 | `127.0.0.1:${HOLYGRAVITY_WEB_PORT:-8080}:${HOLYGRAVITY_WEB_PORT:-8080}` | Commented template: arbitrary app on an overridable port. Both sides use the variable, so the app must listen on `HOLYGRAVITY_WEB_PORT`. |
+| `127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432` | Commented template on `postgres`: optional loopback-only access from host GUI clients. Internal-only (`postgres:5432`) by default. |
 
 The two inner ttyd instances listen on container-loopback `7682` (shell) and
 `7683` (`agy`). They are never published to the host; only the router on `7681`
@@ -72,14 +104,21 @@ is.
 
 ## Mounts
 
-All three are bind mounts. On startup the entrypoint chowns only each mount root
-to `PUID:PGID`; it never recursively rewrites contents.
+The `holygravity` service uses six host bind mounts (on startup the entrypoint
+chowns only each mount root to `PUID:PGID`; it never recursively rewrites
+contents), and the companion `postgres` service uses a Docker-managed named
+volume so database files stay owned by the container's `postgres` user across
+Linux, macOS, and Windows:
 
 | Mapping | Contents and notes |
 | --- | --- |
 | `${HOLYGRAVITY_WORKSPACE:-./workspace}:/workspace` | Projects and code. The only place user files should live. |
 | `${HOLYGRAVITY_AGENT_DIR:-./data/agent}:/home/dev/.gemini` | OAuth token (`antigravity-cli/antigravity-oauth-token`, mode `0600`), settings, conversation and project state. Survives `down`/`up` and `--force-recreate`. |
 | `${HOLYGRAVITY_TERMINAL_STATE:-./data/terminal}:/home/dev/.local/state` | Terminal and tmux state, kept separate so it can be deleted or backed up independently. |
+| `${HOLYGRAVITY_GH_CONFIG_DIR:-./data/gh}:/home/dev/.config/gh` | GitHub CLI (`gh`) auth and config. Survives `down`/`up` and `--force-recreate`. |
+| `${HOLYGRAVITY_GLAB_CONFIG_DIR:-./data/glab}:/home/dev/.config/glab-cli` | GitLab CLI (`glab`) auth and config. Survives `down`/`up` and `--force-recreate`. |
+| `${HOLYGRAVITY_BDATA_CONFIG_DIR:-./data/bdata}:/home/dev/.config/brightdata-cli` | Bright Data CLI (`bdata`/`brightdata`) credentials (`credentials.json`, `scrapers.json`). Survives `down`/`up` and `--force-recreate`. |
+| `postgres_data:/var/lib/postgresql` | Persistent PostgreSQL 19 data volume (`PGDATA=/var/lib/postgresql/19/docker`, per the official PostgreSQL 18+ Docker Hub layout). Survives `docker compose down`/`up` (removed only with `down -v`). |
 
 Optional ADC adds a read-only file mount, which is commented out in the Compose
 files, for example `./secrets/gcp.json:/run/secrets/gcp.json:ro`.
@@ -91,8 +130,10 @@ These are part of the shipped contract and are not environment-tunable through
 
 | Setting | Value | Why |
 | --- | --- | --- |
-| `shm_size` | `2g` | Keeps headless Chromium from crashing without `SYS_ADMIN` or a writable `/dev/shm` bind mount. |
-| `network_mode` | `bridge` | Preserves network isolation and loopback-only publishing. Never use `host`. |
+| `shm_size` (`holygravity`) | `2g` | Keeps headless Chromium from crashing without `SYS_ADMIN` or a writable `/dev/shm` bind mount. |
+| `shm_size` (`postgres`) | `256m` | Recommended by the official PostgreSQL Docker image docs to prevent shared-memory exhaustion during parallel queries. |
+| `networks` | `holygravity` (`driver: bridge`) | User-defined bridge network providing internal DNS (`postgres:5432`) while preserving network isolation and loopback-only publishing. Never use `network_mode: host`. |
+| `depends_on` | `postgres` (`condition: service_healthy`) | Waits for `pg_isready -h 127.0.0.1` so `holygravity` starts after PostgreSQL finishes `initdb`. |
 | `restart` | `unless-stopped` | Recovers after reboots and crashes while respecting an explicit stop. |
 | `extra_hosts` | `host.docker.internal:host-gateway` | Lets the container reach host services on Linux; harmless elsewhere. |
 | Container terminal port | `7681` | Fixed; only the host side is overridable. |

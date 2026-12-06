@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+
+function runPython(source, input) {
+  const result = spawnSync('python3', ['-I', '-c', source], {
+    cwd: repoRoot,
+    input,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+}
+
+function inject(html) {
+  const output = runPython(
+    [
+      'import json, sys',
+      'sys.path.insert(0, "scripts")',
+      'import terminal_router_html as helper',
+      'json.dump({"html": helper.inject_keyboard_toggle(sys.stdin.read())}, sys.stdout)',
+    ].join('\n'),
+    html,
+  );
+  return JSON.parse(output).html;
+}
+
+function rewrite(payloadBase64, contentType, contentEncoding) {
+  const source = [
+    'import base64, json, sys',
+    'sys.path.insert(0, "scripts")',
+    'import terminal_router_html as helper',
+    'request = json.load(sys.stdin)',
+    'body, removed = helper.rewrite_index_html(',
+    '    base64.b64decode(request["payload"]), request["type"], request["encoding"])',
+    'json.dump({"body": base64.b64encode(body).decode(), "removed": removed}, sys.stdout)',
+  ].join('\n');
+  const output = runPython(
+    source,
+    JSON.stringify({
+      payload: payloadBase64,
+      type: contentType,
+      encoding: contentEncoding,
+    }),
+  );
+  const parsed = JSON.parse(output);
+  return {
+    body: Buffer.from(parsed.body, 'base64'),
+    removed: parsed.removed,
+  };
+}
+
+const page = '<html><head><title>t</title></head><body><script>x()</script></body></html>';
+
+test('the injected control hides the keyboard on fine pointers and persists the choice', () => {
+  const html = inject(page);
+  assert.match(html, /\(hover: hover\) and \(pointer: fine\)/);
+  assert.match(html, /holygravity\.keyboard/);
+  assert.match(html, /hg-kb-hidden/);
+  assert.match(html, /hg-kb-toggle/);
+  assert.match(html, /dispatchEvent\(new Event\("resize"\)\)/);
+  assert.match(html, /try \{ stored = localStorage\.getItem\(KEY\); \} catch \(e\) \{\}/);
+  assert.match(html, /try \{ localStorage\.setItem\(KEY, hidden \? "hidden" : "shown"\); \} catch \(e\) \{\}/);
+});
+
+test('style lands in head and the control lands before body close', () => {
+  const html = inject(page);
+  const style = html.indexOf('<style>');
+  const head = html.indexOf('</head>');
+  const control = html.indexOf('class="hg-kb-toggle"');
+  const body = html.indexOf('</body>');
+  assert.ok(style >= 0 && style < head, 'style must be inside head');
+  assert.ok(control > head && control < body, 'control must be inside body');
+  assert.ok(html.includes('<script>x()</script>'), 'original markup preserved');
+});
+
+test('injection is idempotent', () => {
+  const once = inject(page);
+  const twice = inject(once);
+  assert.equal(twice, once);
+  assert.equal(twice.match(/class="hg-kb-toggle"/g).length, 1);
+});
+
+test('documents without head or body anchors still get one control', () => {
+  const html = inject('<div>only</div>');
+  assert.equal(html.match(/class="hg-kb-toggle"/g).length, 1);
+  assert.ok(html.startsWith('<style>'));
+  assert.ok(html.includes('<div>only</div>'));
+});
+
+test('non-html responses pass through untouched', () => {
+  const result = rewrite(Buffer.from('{"ok":true}').toString('base64'), 'application/json', '');
+  assert.deepEqual(result, { body: Buffer.from('{"ok":true}'), removed: false });
+});
+
+test('gzip-encoded html is decoded, injected, and flagged for header removal', () => {
+  const gzipped = runPython(
+    [
+      'import base64, gzip, sys',
+      'sys.stdout.write(base64.b64encode(gzip.compress(sys.stdin.buffer.read())).decode())',
+    ].join('\n'),
+    page,
+  );
+  const result = rewrite(gzipped, 'text/html; charset=utf-8', 'gzip');
+  assert.equal(result.removed, true);
+  assert.match(result.body.toString('utf8'), /hg-kb-toggle/);
+});
+
+test('unknown content encodings pass through untouched', () => {
+  const result = rewrite(Buffer.from(page).toString('base64'), 'text/html', 'br');
+  assert.deepEqual(result, { body: Buffer.from(page), removed: false });
+});

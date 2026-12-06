@@ -55,7 +55,7 @@ usage: setup.sh [options]
                (env HOLYGRAVITY_SETUP_START=0)
   --build      Build locally instead of pulling the published image
                (env HOLYGRAVITY_SETUP_BUILD=1)
-  --full       Use docker-compose.full.yaml
+  --full       Deprecated: docker-compose.yml is the only Compose file
                (env HOLYGRAVITY_SETUP_COMPOSE=full)
   --skip-git-config  Do not configure the Git identity or copy the host config
                (env HOLYGRAVITY_SETUP_GIT=0)
@@ -101,6 +101,10 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ "$SETUP_COMPOSE" = "full" ]; then
+  warn "--full / HOLYGRAVITY_SETUP_COMPOSE=full is deprecated; docker-compose.yml is the only Compose file."
+fi
+
 if [ "$(id -u 2>/dev/null || echo 1)" = "0" ]; then
   if [ "${HOLYGRAVITY_SETUP_ALLOW_ROOT:-0}" != "1" ]; then
     die "Refusing to run as root. Run setup.sh as the user who will own the workspace, or set HOLYGRAVITY_SETUP_ALLOW_ROOT=1 if you accept root-owned files."
@@ -109,7 +113,7 @@ if [ "$(id -u 2>/dev/null || echo 1)" = "0" ]; then
 fi
 
 find_repo_root() {
-  if [ -f docker-compose.yaml ] && [ -f .env.example ]; then
+  if [ -f docker-compose.yml ] && [ -f .env.example ]; then
     pwd
     return 0
   fi
@@ -118,7 +122,7 @@ find_repo_root() {
   if [ -n "$source_path" ] && [ -f "$source_path" ]; then
     local candidate
     candidate="$(cd "$(dirname "$source_path")/.." 2>/dev/null && pwd)" || candidate=""
-    if [ -n "$candidate" ] && [ -f "$candidate/docker-compose.yaml" ] &&
+    if [ -n "$candidate" ] && [ -f "$candidate/docker-compose.yml" ] &&
       [ -f "$candidate/.env.example" ]; then
       printf '%s\n' "$candidate"
     fi
@@ -449,10 +453,7 @@ if [ "$SETUP_GIT" = "1" ]; then
   fi
 fi
 
-compose_file="docker-compose.yaml"
-if [ "$SETUP_COMPOSE" = "full" ]; then
-  compose_file="docker-compose.full.yaml"
-fi
+compose_file="docker-compose.yml"
 
 if [ "$SETUP_START" = "1" ]; then
   if [ "$SETUP_BUILD" = "1" ]; then

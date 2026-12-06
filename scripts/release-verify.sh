@@ -35,8 +35,7 @@ set -Eeuo pipefail
 
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-QUICK_FILE="$REPO_ROOT/docker-compose.yaml"
-FULL_FILE="$REPO_ROOT/docker-compose.full.yaml"
+COMPOSE_FILE="$REPO_ROOT/docker-compose.yml"
 
 DEFAULT_IMAGE="holygravity:release-verify"
 DEFAULT_MAX_IMAGE_BYTES=12884901888   # 12 GiB
@@ -233,7 +232,7 @@ print_config() {
     printf 'CPU_MASK=%s\n' "$CPU_MASK"
     printf 'PUID=%s\n' "$PUID"
     printf 'PGID=%s\n' "$PGID"
-    printf 'COMPOSE_FILE=%s\n' "$QUICK_FILE"
+    printf 'COMPOSE_FILE=%s\n' "$COMPOSE_FILE"
     printf 'SUITE_COUNT=6\n'
 }
 
@@ -530,7 +529,7 @@ compose_down_project() {
         PGID="$PGID" \
         HOLYGRAVITY_IMAGE="$IMAGE_TAG" \
         docker compose -p "$project" --project-directory "$REPO_ROOT" \
-        -f "$QUICK_FILE" "${down_args[@]}" >/dev/null 2>&1 || true
+        -f "$COMPOSE_FILE" "${down_args[@]}" >/dev/null 2>&1 || true
     ids="$(docker ps -aq \
         --filter "label=com.docker.compose.project=$project" 2>/dev/null || true)"
     if [ -n "$ids" ]; then
@@ -653,7 +652,7 @@ run_suite() {
     set +e
     run_capped env \
         HOLYGRAVITY_IMAGE="$IMAGE_TAG" \
-        HOLYGRAVITY_COMPOSE_FILE="$QUICK_FILE" \
+        HOLYGRAVITY_COMPOSE_FILE="$COMPOSE_FILE" \
         PUID="$PUID" \
         PGID="$PGID" \
         TTYD_PASSWORD="$TTYD_PASSWORD" \
@@ -717,7 +716,7 @@ gate_compose() {
         HOLYGRAVITY_BDATA_CONFIG_DIR="$GATE_BDATA" \
         HOLYGRAVITY_CONTAINER_NAME="$GATE_CONTAINER_NAME" \
         docker compose -p "$GATE_PROJECT" --project-directory "$REPO_ROOT" \
-        -f "$QUICK_FILE" "$@"
+        -f "$COMPOSE_FILE" "$@"
 }
 
 gate_exec() {
@@ -1037,8 +1036,7 @@ PY
 }
 
 check_security_compose() {
-    local quick_json="$TMP_ROOT/quick.json"
-    local full_json="$TMP_ROOT/full.json"
+    local compose_json="$TMP_ROOT/compose.json"
     : > "$TMP_ROOT/empty.env"
     run_capped env \
         TTYD_PASSWORD="$TTYD_PASSWORD" \
@@ -1046,25 +1044,17 @@ check_security_compose() {
         PGID="$PGID" \
         HOLYGRAVITY_IMAGE="$IMAGE_TAG" \
         docker compose --project-directory "$REPO_ROOT" \
-        --env-file "$TMP_ROOT/empty.env" -f "$QUICK_FILE" config --format json \
-        > "$quick_json" \
-        || fail_check "security.compose" "could not resolve docker-compose.yaml"
-    run_capped env \
-        TTYD_PASSWORD="$TTYD_PASSWORD" \
-        PUID="$PUID" \
-        PGID="$PGID" \
-        HOLYGRAVITY_IMAGE="$IMAGE_TAG" \
-        docker compose --project-directory "$REPO_ROOT" \
-        --env-file "$TMP_ROOT/empty.env" -f "$FULL_FILE" config --format json \
-        > "$full_json" \
-        || fail_check "security.compose" "could not resolve docker-compose.full.yaml"
-    python3 - "$quick_json" "$full_json" <<'PY' \
+        --env-file "$TMP_ROOT/empty.env" -f "$COMPOSE_FILE" config --format json \
+        > "$compose_json" \
+        || fail_check "security.compose" "could not resolve docker-compose.yml"
+    python3 - "$compose_json" <<'PY' \
         || fail_check "security.compose" "resolved Compose config violates the security stance"
 import json
 import sys
 
 errors = []
-for label, path in (("quick", sys.argv[1]), ("full", sys.argv[2])):
+for path in (sys.argv[1],):
+    label = "compose"
     with open(path, encoding="utf-8") as handle:
         doc = json.load(handle)
     services = doc.get("services") or {}
@@ -1072,7 +1062,7 @@ for label, path in (("quick", sys.argv[1]), ("full", sys.argv[2])):
     hg_net = networks.get("holygravity") or {}
     if hg_net.get("driver") != "bridge":
         errors.append(f"{label}: expected bridge network 'holygravity', got {hg_net}")
-    for svc_name in ("holygravity", "postgres"):
+    for svc_name in ("holygravity", "pgadmin", "postgres"):
         service = services.get(svc_name)
         if not service:
             errors.append(f"{label}: missing required service '{svc_name}'")
@@ -1104,9 +1094,9 @@ if errors:
     for message in errors:
         print(f"[release-verify] security error: {message}", file=sys.stderr)
     sys.exit(1)
-print("[release-verify] security.compose: both files loopback-only, bridge network, postgres persistent volume, no caps/seccomp overrides")
+print("[release-verify] security.compose: loopback-only, bridge network, postgres persistent volume, no caps/seccomp overrides")
 PY
-    pass_check "security.compose" "quick+full: loopback-only, bridge network, postgres volume, no SYS_ADMIN/SYS_PTRACE/seccomp=unconfined"
+    pass_check "security.compose" "loopback-only, bridge network, postgres volume, no SYS_ADMIN/SYS_PTRACE/seccomp=unconfined"
 }
 
 check_security_runtime() {

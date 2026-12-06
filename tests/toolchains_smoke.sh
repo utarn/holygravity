@@ -20,7 +20,7 @@
 set -Eeuo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-COMPOSE_FILE="${HOLYGRAVITY_COMPOSE_FILE:-$REPO_ROOT/docker-compose.yaml}"
+COMPOSE_FILE="${HOLYGRAVITY_COMPOSE_FILE:-$REPO_ROOT/docker-compose.yml}"
 PROJECT="${HOLYGRAVITY_SMOKE_PROJECT:-holygravity-toolchains-$$}"
 PORT="${HOLYGRAVITY_SMOKE_PORT:-17682}"
 PASSWORD="${HOLYGRAVITY_SMOKE_PASSWORD:-smoke-$(date +%s)-$$-$$}"

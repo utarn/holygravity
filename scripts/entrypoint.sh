@@ -94,7 +94,7 @@ prepare_dir() {
 }
 
 prepare_docker_socket() {
-    # When the host Docker socket is bind-mounted (docker-compose.full.yaml),
+    # When the host Docker socket is bind-mounted (docker-compose.yml),
     # add the runtime `dev` user to the socket's GID group so `docker`,
     # `docker compose`, and `docker buildx` work without running as root or
     # modifying permissions on the host socket.

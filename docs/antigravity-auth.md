@@ -99,7 +99,7 @@ authoritative.** Do not delete it while the session is running.
 
 ## Persistence
 
-`docker-compose.yaml` stores agent state and terminal state separately:
+`docker-compose.yml` stores agent state and terminal state separately:
 
 | Host mount (default)                      | Container path          |
 | ----------------------------------------- | ----------------------- |

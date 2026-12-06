@@ -1,25 +1,22 @@
 # ==============================================================================
-# HolyGravity — Full Configuration
+# HolyGravity — Compose configuration
 #
 # Usage (run from the repository root):
 #   cp .env.example .env          # optional: override the defaults (TTYD_PASSWORD=mdmt)
-#   docker compose -f docker-compose.full.yaml up -d --build
+#   docker compose up -d --build
 #
 # Open http://127.0.0.1:7681 and log in with TTYD_PASSWORD (empty username).
-# Inside the container, PostgreSQL 19 is reachable at `postgres:5432` via
-# `DATABASE_URL` and standard `PG*` environment variables (`psql` connects with
-# no extra flags).
+# The authenticated router on 7681 serves the shell (`/shell`), the agent
+# (`/agy`), and pgAdmin 4 (`/database`). Inside the container, PostgreSQL 19 is
+# reachable at `postgres:5432` via `DATABASE_URL` and standard `PG*` environment
+# variables (`psql` connects with no extra flags).
 #
-# This file documents every option inline and additionally mounts the host
-# Docker socket (/var/run/docker.sock) so `docker`, `docker compose`, and
-# `docker buildx` inside the container can create sibling containers on the
-# host daemon. docker-compose.yaml is the same stack without the Docker socket
-# mount; the two must agree on both services (holygravity and postgres), the
-# published ports, the six core bind mounts plus the gemini named volume, the
-# Postgres named volume,
-# the active environment, the restart policies, shm_size, bridge network, and
-# healthcheck. tests/compose_contract_smoke.sh enforces that parity, so change
-# both files together.
+# This is the single Compose file. It documents every option inline and mounts
+# the host Docker socket (/var/run/docker.sock) so `docker`, `docker compose`,
+# and `docker buildx` inside the container can create sibling containers on the
+# host daemon. The socket grants host-root-equivalent control over the Docker
+# daemon; remove the mapping with a local `compose.override.yml` if you do not
+# want that capability. tests/compose_contract_smoke.sh enforces the contract.
 #
 # Every host path is overridable through .env (or the process environment);
 # every published port is loopback-bound by default. Never add host networking,
@@ -58,8 +55,9 @@ services:
 
     # Attach to the user-defined `holygravity` bridge network (driver: bridge).
     # Unlike Docker's legacy default bridge, a user-defined bridge provides
-    # embedded DNS so `holygravity` resolves the companion `postgres` service
-    # by hostname (`postgres:5432`) without publishing Postgres to the host.
+    # embedded DNS so `holygravity` resolves the companion `postgres` and
+    # `pgadmin` services by hostname (`postgres:5432`, `pgadmin:80`) without
+    # publishing them to the host.
     # Do NOT switch to `network_mode: host`: host networking bypasses
     # loopback-only port publishing and the container's network isolation.
     networks:
@@ -87,8 +85,9 @@ services:
     # tunnel (SSH, Tailscale, Cloudflare Tunnel) over binding 0.0.0.0.
     # --------------------------------------------------------------------------
     ports:
-      # Browser terminal (ttyd + basic-auth router) on port 7681. Override the
-      # host side with HOLYGRAVITY_TERMINAL_PORT; the container side is fixed.
+      # Browser terminal (ttyd + basic-auth router) on port 7681. The router
+      # also serves /database (pgAdmin 4). Override the host side with
+      # HOLYGRAVITY_TERMINAL_PORT; the container side is fixed.
       - "127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681"
 
       # --- Dev-server ports (loopback-only) ---
@@ -123,7 +122,6 @@ services:
     # project trees, agent state, or CLI configs.
     # --------------------------------------------------------------------------
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
       # Workspace projects and code. This is the only place user project files
       # should live; it is the container's working directory.
       - ${HOLYGRAVITY_WORKSPACE:-./workspace}:/workspace
@@ -161,16 +159,16 @@ services:
       # socket as root:root (gid 0), so there the entrypoint adds `dev` to the
       # container's root group instead.
       # Security note: mounting the Docker socket grants host-root-equivalent
-      # control over the Docker daemon, which is why it is enabled here and
-      # omitted from the minimal docker-compose.yaml. Override
-      # HOLYGRAVITY_DOCKER_SOCKET for rootless Docker or a custom socket path.
+      # control over the Docker daemon. Override HOLYGRAVITY_DOCKER_SOCKET for
+      # rootless Docker or a custom socket path, or remove this mapping with a
+      # local compose.override.yml if you do not want that capability.
       - ${HOLYGRAVITY_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
 
     # --------------------------------------------------------------------------
     # Environment
     #
-    # Active values below are the required contract; they match
-    # docker-compose.yaml. Optional automation auth is commented out.
+    # Active values below are the required contract. Optional automation auth
+    # is commented out.
     # --------------------------------------------------------------------------
     environment:
       # Defaults to `mdmt` when unset. Override it in .env (never commit .env)
@@ -315,6 +313,80 @@ services:
       retries: 10
       start_period: 10s
 
+  pgadmin:
+    # Official pgAdmin 4 container. 9.19.0 is the last release before PostgreSQL
+    # 19 support (9.20, due 2026-12-10): browsing and the query tool work, but
+    # Backup/Restore uses pg_dump 18 and refuses a PG19 server. Override
+    # HOLYGRAVITY_PGADMIN_IMAGE to move to 9.20 when it is published.
+    image: ${HOLYGRAVITY_PGADMIN_IMAGE:-dpage/pgadmin4:9.19.0}
+
+    # Derived from HOLYGRAVITY_CONTAINER_NAME by default so parallel stacks
+    # never collide.
+    container_name: ${HOLYGRAVITY_PGADMIN_CONTAINER_NAME:-${HOLYGRAVITY_CONTAINER_NAME:-holygravity}-pgadmin}
+
+    # Internal DNS hostname on the `holygravity` bridge network. The terminal
+    # router proxies /database here; pgAdmin listens on port 80.
+    hostname: pgadmin
+
+    restart: unless-stopped
+
+    networks:
+      - holygravity
+
+    # Do not publish a host port: the only way in is the authenticated
+    # /database route on the terminal router (127.0.0.1:7681).
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    # --------------------------------------------------------------------------
+    # Default connection
+    #
+    # The wrapper entrypoint writes /var/lib/pgadmin/servers.json (a default
+    # connection to `postgres`, using POSTGRES_USER/POSTGRES_DB) and the
+    # matching per-user .pgpass on every start, so rotating POSTGRES_PASSWORD
+    # takes effect on restart. Neither file is committed to the repository.
+    # --------------------------------------------------------------------------
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+      # Rewrites the pgpass file on every boot, then hands off to the stock
+      # pgAdmin entrypoint. Overridable so a smoke test can copy the Compose
+      # file outside the repository.
+      - ${HOLYGRAVITY_PGADMIN_ENTRYPOINT:-./scripts/pgadmin-entrypoint.sh}:/usr/local/bin/pgadmin-entrypoint.sh:ro
+
+    entrypoint: ["/bin/sh", "/usr/local/bin/pgadmin-entrypoint.sh"]
+
+    environment:
+      - TZ=${TZ:-UTC}
+      # pgAdmin's own login. The router's HTTP Basic auth uses the same
+      # TTYD_PASSWORD; pgAdmin's login is created only on the first launch of
+      # an empty pgadmin_data volume.
+      - PGADMIN_DEFAULT_EMAIL=${PGADMIN_DEFAULT_EMAIL:-mdmt@scigrad.com}
+      - PGADMIN_DEFAULT_PASSWORD=${TTYD_PASSWORD:-mdmt}
+      # No local mail transport: password-reset email is not useful here.
+      - PGADMIN_DISABLE_POSTFIX=1
+      # Re-import the generated servers.json on every boot so the default
+      # connection is always present. Servers added only through the UI do not
+      # survive a restart.
+      - PGADMIN_REPLACE_SERVERS_ON_STARTUP=True
+      - PGADMIN_SERVER_JSON_FILE=/var/lib/pgadmin/servers.json
+      # Gunicorn mounts the app under /database. The router forwards that
+      # prefix unchanged and sets the matching X-Script-Name header.
+      - SCRIPT_NAME=/database
+      # Consumed by the wrapper entrypoint to generate the default connection.
+      - POSTGRES_USER=${POSTGRES_USER:-holygravity}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-holygravity-dev}
+      - POSTGRES_DB=${POSTGRES_DB:-holygravity}
+
+    # SCRIPT_NAME makes Gunicorn require the prefix on every request, so the
+    # probe must include /database. The image is Alpine; busybox wget exists.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:80/database/misc/ping | grep -q PING"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
 networks:
   holygravity:
     driver: bridge
@@ -326,3 +398,7 @@ volumes:
   # Scoped to the Compose project (`<project>_postgres_data`) so smoke tests
   # never collide with your development database.
   postgres_data:
+  # pgAdmin configuration, sessions, and the generated .pgpass/servers.json.
+  # Reset this volume to force a new pgAdmin login after changing
+  # TTYD_PASSWORD, or to drop UI-added servers.
+  pgadmin_data:

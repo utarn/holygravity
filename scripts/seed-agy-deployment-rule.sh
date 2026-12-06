@@ -140,7 +140,7 @@ Keep `run.sh` executable (`chmod +x run.sh`). The default compose file is `docke
 ## Use PostgreSQL
 
 - Prefer PostgreSQL for persistence. Do not use SQLite, an in-memory database, or JSON files as the primary store.
-- Use the `postgres` service from HolyGravity's `docker-compose.full.yaml`: image `postgres:19.0-trixie`, standard `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` variables, and a named volume at `/var/lib/postgresql`.
+- Use the `postgres` service from HolyGravity's `docker-compose.yml`: image `postgres:19.0-trixie`, standard `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` variables, and a named volume at `/var/lib/postgresql`.
 - For local deployment outside the HolyGravity container, include that `postgres` service in the app's own `docker-compose.yml` so `run.sh start` brings up the app and database together. Do not require the HolyGravity stack to be running.
 - Read the password from the environment; never hardcode or commit it.
 RULE

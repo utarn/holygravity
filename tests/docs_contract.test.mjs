@@ -14,8 +14,7 @@ const readme = read('README.md');
 const configuration = read('docs/configuration.md');
 const docs = `${readme}\n${configuration}`;
 
-const quickCompose = read('docker-compose.yaml');
-const fullCompose = read('docker-compose.full.yaml');
+const compose = read('docker-compose.yml');
 const envExample = read('.env.example');
 const dockerfile = read('Dockerfile');
 
@@ -115,34 +114,21 @@ test('every .env.example variable is documented', () => {
   assert.deepEqual(missing, [], `undocumented variables: ${missing.join(', ')}`);
 });
 
-test('every compose volume (host substitution and target) is documented in both files', () => {
-  for (const [label, compose, expectedCount] of [
-    ['docker-compose.yaml', quickCompose, 7],
-    ['docker-compose.full.yaml', fullCompose, 8],
-  ]) {
-    const volumes = composeVolumes(compose);
-    assert.equal(volumes.length, expectedCount, `${label} should declare ${expectedCount} bind mounts`);
-    for (const { host, target } of volumes) {
-      assert.ok(docs.includes(host), `${label}: host ${host} is undocumented`);
-      assert.ok(docs.includes(target), `${label}: target ${target} is undocumented`);
-      assert.ok(
-        docs.includes(`${host}:${target}`),
-        `${label}: mapping ${host}:${target} is undocumented`,
-      );
-    }
+test('every compose volume (host substitution and target) is documented', () => {
+  const volumes = composeVolumes(compose);
+  assert.equal(volumes.length, 8, 'docker-compose.yml should declare 8 bind mounts');
+  for (const { host, target } of volumes) {
+    assert.ok(docs.includes(host), `host ${host} is undocumented`);
+    assert.ok(docs.includes(target), `target ${target} is undocumented`);
+    assert.ok(docs.includes(`${host}:${target}`), `mapping ${host}:${target} is undocumented`);
   }
 });
 
-test('every active and templated compose port is documented in both files', () => {
-  for (const [label, compose] of [
-    ['docker-compose.yaml', quickCompose],
-    ['docker-compose.full.yaml', fullCompose],
-  ]) {
-    const ports = composePorts(compose);
-    assert.ok(ports.length >= 7, `${label}: expected the full port template`);
-    for (const port of ports) {
-      assert.ok(docs.includes(port), `${label}: port mapping ${port} is undocumented`);
-    }
+test('every active and templated compose port is documented', () => {
+  const ports = composePorts(compose);
+  assert.ok(ports.length >= 7, 'expected the full port template');
+  for (const port of ports) {
+    assert.ok(docs.includes(port), `port mapping ${port} is undocumented`);
   }
 });
 

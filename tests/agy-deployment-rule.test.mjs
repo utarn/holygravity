@@ -71,7 +71,7 @@ test('writes a managed app-deployment rule', () => {
     assert.ok(content.includes('list'));
     assert.ok(content.includes('/usr/local/share/holygravity/templates/run.sh'));
     assert.ok(content.includes('postgres:19.0-trixie'));
-    assert.ok(content.includes('docker-compose.full.yaml'));
+    assert.ok(!content.includes('docker-compose.full.yaml'));
     assert.ok(content.includes('SQLite'));
     assert.equal(statSync(target).mode & 0o777, 0o644);
 

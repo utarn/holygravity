@@ -2,28 +2,22 @@
 # ==============================================================================
 # HolyGravity — Compose contract smoke check
 #
-# Verifies the two Compose surfaces without touching the normal `holygravity`
+# Verifies the single Compose surface without touching the normal `holygravity`
 # project:
-#   - `docker compose -f <file> config -q` validates for both files
-#   - quick/full parity: both services (`holygravity` and `postgres`), terminal
-#     port mapping, the six bind mounts plus the gemini named volume, the
-#     Postgres named volume
-#     (`/var/lib/postgresql`), the active environments, restart, shm_size,
-#     user-defined bridge network, extra_hosts, depends_on, and healthcheck
+#   - `docker compose -f docker-compose.yml config -q` validates
+#   - services are exactly holygravity, pgadmin, and postgres
+#   - terminal/web/SSH/Postgres/dev ports, bind mounts, named volumes, active
+#     environment, restart policies, shm_size, bridge network, extra_hosts,
+#     depends_on, and healthchecks match the contract
+#   - pgAdmin is internal-only, pinned, and wired for the /database route
 #   - every published port is loopback-only; no host networking, SYS_ADMIN,
 #     SYS_PTRACE, seccomp=unconfined, cap_add, security_opt, or privileged on
 #     any service
-#   - both files publish the thirteen loopback dev-server ports by default
-#     (3000, 5173-5175, 4321-4323, 4173-4175, 8000-8002) plus the loopback-only
-#     HOLYGRAVITY_WEB_PORT and HOLYGRAVITY_POSTGRES_PORT mappings
-#   - the full file's annotations/override variables are present and no secret
-#     is committed
-#   - real reachability: the already-active 8000 mapping is used in a temporary
-#     copy of docker-compose.full.yaml, a separate Compose project starts, a dev
-#     server runs inside the container, the host fetches a sentinel file over
-#     http://127.0.0.1:8000/, and `psql` inside `holygravity` queries the
-#     companion `postgres` service over the bridge network. The temporary copy
-#     drops the optional web and Postgres host mappings to avoid host conflicts.
+#   - no real secret is committed in the Compose file or .env.example
+#   - real reachability: a separate Compose project starts from a temporary
+#     copy, a dev server runs inside the container, the host fetches a sentinel
+#     over http://127.0.0.1:<port>/, `psql` queries the companion `postgres`,
+#     and the authenticated /database route reaches pgAdmin.
 #
 # Build the image first, then run with a 4-vCPU cap:
 #   taskset -c 0-3 docker buildx build --platform linux/amd64 \
@@ -37,8 +31,7 @@
 set -Eeuo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-QUICK_FILE="$REPO_ROOT/docker-compose.yaml"
-FULL_FILE="$REPO_ROOT/docker-compose.full.yaml"
+COMPOSE_FILE="$REPO_ROOT/docker-compose.yml"
 CPU_MASK="${HOLYGRAVITY_CPU_MASK:-0-3}"
 IMAGE="${HOLYGRAVITY_IMAGE:-holygravity:local}"
 SERVICE="holygravity"
@@ -61,10 +54,9 @@ REACH_CONTAINER_NAME="holygravity-reach-$$"
 
 TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/holygravity-compose.XXXXXX")"
 EMPTY_ENV="$TMP_ROOT/empty.env"
-QUICK_JSON="$TMP_ROOT/quick.json"
-FULL_JSON="$TMP_ROOT/full.json"
+CONFIG_JSON="$TMP_ROOT/config.json"
 REACH_DIR="$TMP_ROOT/reach"
-REACH_FILE="$REACH_DIR/docker-compose.yaml"
+REACH_FILE="$REACH_DIR/docker-compose.yml"
 REACH_CONTAINER_ID=""
 TOUCHED_REACH=0
 
@@ -80,9 +72,8 @@ run_capped() {
     fi
 }
 
-# The full file copied outside the repo still uses `build: context: .`, so the
-# project directory must point at REACH_DIR (never the repo root). Volume
-# overrides are absolute, so the temp workspace/agent/terminal dirs are used.
+# The temp copy lives outside the repo, so the wrapper entrypoint mount is
+# pointed at the repository explicitly. Volume overrides are absolute too.
 reach_compose() {
     run_capped env \
         TTYD_PASSWORD="$PASSWORD" \
@@ -98,6 +89,7 @@ reach_compose() {
         HOLYGRAVITY_GH_CONFIG_DIR="$REACH_DIR/gh" \
         HOLYGRAVITY_GLAB_CONFIG_DIR="$REACH_DIR/glab" \
         HOLYGRAVITY_BDATA_CONFIG_DIR="$REACH_DIR/bdata" \
+        HOLYGRAVITY_PGADMIN_ENTRYPOINT="$REPO_ROOT/scripts/pgadmin-entrypoint.sh" \
         docker compose --project-directory "$REACH_DIR" \
         -p "$REACH_PROJECT" -f "$REACH_FILE" "$@"
 }
@@ -131,8 +123,6 @@ trap cleanup EXIT
 # any local .env, so the assertions see the documented defaults.
 # ------------------------------------------------------------------------------
 compose_config() {
-    local file="$1"
-    shift
     run_capped env \
         -u HOLYGRAVITY_WORKSPACE \
         -u HOLYGRAVITY_AGENT_DIR \
@@ -140,6 +130,7 @@ compose_config() {
         -u HOLYGRAVITY_GH_CONFIG_DIR \
         -u HOLYGRAVITY_GLAB_CONFIG_DIR \
         -u HOLYGRAVITY_BDATA_CONFIG_DIR \
+        -u HOLYGRAVITY_GIT_CONFIG_DIR \
         -u HOLYGRAVITY_DOCKER_SOCKET \
         -u HOLYGRAVITY_TERMINAL_PORT \
         -u HOLYGRAVITY_WEB_PORT \
@@ -149,49 +140,46 @@ compose_config() {
         -u HOLYGRAVITY_POSTGRES_IMAGE \
         -u HOLYGRAVITY_POSTGRES_CONTAINER_NAME \
         -u HOLYGRAVITY_POSTGRES_PORT \
+        -u HOLYGRAVITY_PGADMIN_IMAGE \
+        -u HOLYGRAVITY_PGADMIN_CONTAINER_NAME \
+        -u HOLYGRAVITY_PGADMIN_ENTRYPOINT \
+        -u PGADMIN_DEFAULT_EMAIL \
         -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_DB \
         -u PUID -u PGID -u TZ -u NODE_OPTIONS \
         TTYD_PASSWORD=dummy \
         docker compose --project-directory "$REPO_ROOT" --env-file "$EMPTY_ENV" \
-        -f "$file" "$@"
+        -f "$COMPOSE_FILE" "$@"
 }
 
 # ------------------------------------------------------------------------------
-# 1. Both files validate exactly as documented (run from the repo root).
+# 1. The file validates exactly as documented (run from the repo root).
 # ------------------------------------------------------------------------------
-validate_files() {
-    local file
-    for file in "$QUICK_FILE" "$FULL_FILE"; do
-        printf '[compose-contract] config -q %s\n' "${file#"$REPO_ROOT"/}"
-        (
-            cd "$REPO_ROOT"
-            run_capped env TTYD_PASSWORD=dummy \
-                docker compose -f "$file" config -q
-        ) || fail "docker compose -f ${file#"$REPO_ROOT"/} config -q failed"
-    done
-    printf '[compose-contract] both Compose files validate\n'
+validate_file() {
+    printf '[compose-contract] config -q %s\n' "${COMPOSE_FILE#"$REPO_ROOT"/}"
+    (
+        cd "$REPO_ROOT"
+        run_capped env TTYD_PASSWORD=dummy \
+            docker compose -f "$COMPOSE_FILE" config -q
+    ) || fail "docker compose -f ${COMPOSE_FILE#"$REPO_ROOT"/} config -q failed"
+    printf '[compose-contract] Compose file validates\n'
 }
 
 # ------------------------------------------------------------------------------
-# 2. Resolve both files to JSON and assert parity plus the security stance.
+# 2. Resolve the file to JSON and assert the contract plus the security stance.
 # ------------------------------------------------------------------------------
-check_parity_and_security() {
-    compose_config "$QUICK_FILE" config --format json > "$QUICK_JSON" \
-        || fail "could not resolve docker-compose.yaml to JSON"
-    compose_config "$FULL_FILE" config --format json > "$FULL_JSON" \
-        || fail "could not resolve docker-compose.full.yaml to JSON"
+check_contract_and_security() {
+    compose_config config --format json > "$CONFIG_JSON" \
+        || fail "could not resolve ${COMPOSE_FILE#"$REPO_ROOT"/} to JSON"
 
-    python3 - "$QUICK_JSON" "$FULL_JSON" "$REPO_ROOT" <<'PY' \
-        || fail "quick/full Compose parity or security assertion failed"
+    python3 - "$CONFIG_JSON" "$REPO_ROOT" <<'PY' \
+        || fail "Compose contract or security assertion failed"
 import json
 import os
 import sys
 
-quick_path, full_path, repo_root = sys.argv[1:4]
-with open(quick_path, encoding="utf-8") as handle:
-    quick_doc = json.load(handle)
-with open(full_path, encoding="utf-8") as handle:
-    full_doc = json.load(handle)
+config_path, repo_root = sys.argv[1:3]
+with open(config_path, encoding="utf-8") as handle:
+    doc = json.load(handle)
 
 errors = []
 
@@ -200,16 +188,14 @@ def error(message):
     errors.append(message)
 
 
-expected_services = ["holygravity", "postgres"]
-for label, doc in (("quick", quick_doc), ("full", full_doc)):
-    services = sorted((doc.get("services") or {}).keys())
-    if services != expected_services:
-        error(f"{label}: expected services {expected_services}, got {services}")
+services = doc.get("services") or {}
+expected_services = ["holygravity", "pgadmin", "postgres"]
+if sorted(services) != expected_services:
+    error(f"expected services {expected_services}, got {sorted(services)}")
 
-quick = (quick_doc.get("services") or {}).get("holygravity") or {}
-full = (full_doc.get("services") or {}).get("holygravity") or {}
-quick_pg = (quick_doc.get("services") or {}).get("postgres") or {}
-full_pg = (full_doc.get("services") or {}).get("postgres") or {}
+hg = services.get("holygravity") or {}
+pg = services.get("postgres") or {}
+pga = services.get("pgadmin") or {}
 
 
 def norm_ports(service):
@@ -249,7 +235,7 @@ def norm_networks(service):
     return sorted(nets)
 
 
-# --- Published ports ---------------------------------------------------------
+# --- Published ports (holygravity) -------------------------------------------
 dev_ports = [3000, 5173, 5174, 5175, 4321, 4322, 4323, 4173, 4174, 4175, 8000, 8001, 8002]
 expected_ports = sorted(
     [
@@ -259,83 +245,44 @@ expected_ports = sorted(
     ]
     + [("127.0.0.1", str(port), port, "tcp") for port in dev_ports]
 )
-if norm_ports(quick) != norm_ports(full):
-    error(f"published ports differ: quick={norm_ports(quick)} full={norm_ports(full)}")
-for label, service in (("quick", quick), ("full", full)):
-    ports = service.get("ports") or []
-    if norm_ports(service) != expected_ports:
-        error(
-            f"{label}: expected the loopback terminal, web port, and thirteen "
-            f"dev ports, got {ports}"
-        )
-    for port in ports:
-        if port.get("host_ip") != "127.0.0.1":
-            error(f"{label}: published port is not loopback-only: {port}")
+if norm_ports(hg) != expected_ports:
+    error(f"holygravity: expected the loopback terminal, web, SSH, and thirteen dev ports, got {hg.get('ports')}")
+for port in hg.get("ports") or []:
+    if port.get("host_ip") != "127.0.0.1":
+        error(f"holygravity: published port is not loopback-only: {port}")
 
 # --- Bind mounts and named volumes (holygravity) -----------------------------
 expected_volumes = {
     "/workspace": os.path.abspath(os.path.join(repo_root, "workspace")),
-    "/home/dev/.local/state": os.path.abspath(
-        os.path.join(repo_root, "data", "terminal")
-    ),
+    "/home/dev/.local/state": os.path.abspath(os.path.join(repo_root, "data", "terminal")),
     "/home/dev/.config/gh": os.path.abspath(os.path.join(repo_root, "data", "gh")),
-    "/home/dev/.config/glab-cli": os.path.abspath(
-        os.path.join(repo_root, "data", "glab")
-    ),
-    "/home/dev/.config/brightdata-cli": os.path.abspath(
-        os.path.join(repo_root, "data", "bdata")
-    ),
+    "/home/dev/.config/glab-cli": os.path.abspath(os.path.join(repo_root, "data", "glab")),
+    "/home/dev/.config/brightdata-cli": os.path.abspath(os.path.join(repo_root, "data", "bdata")),
     "/home/dev/.config/git": os.path.abspath(os.path.join(repo_root, "data", "git")),
-}
-expected_named_volumes = {
-    "/home/dev/.gemini": "gemini",
-}
-full_expected_volumes = {
-    **expected_volumes,
     "/var/run/docker.sock": "/var/run/docker.sock",
 }
-full_core_volumes = [
-    entry for entry in norm_volumes(full) if entry[2] != "/var/run/docker.sock"
-]
-if norm_volumes(quick) != full_core_volumes:
-    error(
-        f"core volumes differ: quick={norm_volumes(quick)} "
-        f"full(core)={full_core_volumes}"
-    )
-for label, service, expected_map in (
-    ("quick", quick, expected_volumes),
-    ("full", full, full_expected_volumes),
-):
-    by_target = {
-        volume.get("target"): volume for volume in service.get("volumes") or []
-    }
-    expected_count = len(expected_map) + len(expected_named_volumes)
-    if len(by_target) != expected_count:
-        error(f"{label}: expected {expected_count} volumes, got {len(by_target)}")
-    for target, source in expected_map.items():
-        volume = by_target.get(target)
-        if volume is None:
-            error(f"{label}: missing bind mount for {target}")
-            continue
-        if volume.get("type") != "bind":
-            error(f"{label}: {target} is {volume.get('type')!r}, expected bind")
-        if volume.get("source") != source:
-            error(
-                f"{label}: {target} source {volume.get('source')!r}, "
-                f"expected default {source!r}"
-            )
-    for target, source in expected_named_volumes.items():
-        volume = by_target.get(target)
-        if volume is None:
-            error(f"{label}: missing named volume for {target}")
-            continue
-        if volume.get("type") != "volume":
-            error(f"{label}: {target} is {volume.get('type')!r}, expected volume")
-        if volume.get("source") != source:
-            error(
-                f"{label}: {target} source {volume.get('source')!r}, "
-                f"expected named volume {source!r}"
-            )
+expected_named_volumes = {"/home/dev/.gemini": "gemini"}
+by_target = {volume.get("target"): volume for volume in hg.get("volumes") or []}
+if len(by_target) != len(expected_volumes) + len(expected_named_volumes):
+    error(f"holygravity: expected {len(expected_volumes) + len(expected_named_volumes)} volumes, got {len(by_target)}")
+for target, source in expected_volumes.items():
+    volume = by_target.get(target)
+    if volume is None:
+        error(f"holygravity: missing bind mount for {target}")
+        continue
+    if volume.get("type") != "bind":
+        error(f"holygravity: {target} is {volume.get('type')!r}, expected bind")
+    if volume.get("source") != source:
+        error(f"holygravity: {target} source {volume.get('source')!r}, expected default {source!r}")
+for target, source in expected_named_volumes.items():
+    volume = by_target.get(target)
+    if volume is None:
+        error(f"holygravity: missing named volume for {target}")
+        continue
+    if volume.get("type") != "volume":
+        error(f"holygravity: {target} is {volume.get('type')!r}, expected volume")
+    if volume.get("source") != source:
+        error(f"holygravity: {target} source {volume.get('source')!r}, expected named volume {source!r}")
 
 # --- Active environment (holygravity) ----------------------------------------
 required_env = {
@@ -353,133 +300,145 @@ required_env = {
     "PGDATABASE": "holygravity",
     "DATABASE_URL": "postgresql://holygravity:holygravity-dev@postgres:5432/holygravity",
 }
-if norm_env(quick) != norm_env(full):
-    error(f"active environment differs: quick={norm_env(quick)} full={norm_env(full)}")
-for label, service in (("quick", quick), ("full", full)):
-    env = norm_env(service)
-    for key, value in required_env.items():
-        if env.get(key) != value:
-            error(f"{label}: environment {key}={env.get(key)!r}, expected {value!r}")
+env = norm_env(hg)
+for key, value in required_env.items():
+    if env.get(key) != value:
+        error(f"holygravity: environment {key}={env.get(key)!r}, expected {value!r}")
 
 # --- Identity / lifecycle / networking (holygravity) -------------------------
-for label, service in (("quick", quick), ("full", full)):
-    if service.get("restart") != "unless-stopped":
-        error(f"{label}: restart is {service.get('restart')!r}, expected 'unless-stopped'")
-    if norm_networks(service) != ["holygravity"]:
-        error(f"{label}: holygravity networks={norm_networks(service)}, expected ['holygravity']")
-    dep_pg = (service.get("depends_on") or {}).get("postgres") or {}
-    if dep_pg.get("condition") != "service_healthy":
-        error(f"{label}: holygravity must depend on postgres with condition=service_healthy, got {dep_pg!r}")
-if quick.get("restart") != full.get("restart"):
-    error("restart policy differs between quick and full")
-
-# shm_size may be emitted as an integer or a string depending on Compose.
+if hg.get("restart") != "unless-stopped":
+    error(f"holygravity: restart is {hg.get('restart')!r}, expected 'unless-stopped'")
+if norm_networks(hg) != ["holygravity"]:
+    error(f"holygravity: networks={norm_networks(hg)}, expected ['holygravity']")
+dep_pg = (hg.get("depends_on") or {}).get("postgres") or {}
+if dep_pg.get("condition") != "service_healthy":
+    error(f"holygravity: must depend on postgres with condition=service_healthy, got {dep_pg!r}")
 def norm_shm(value):
     try:
         return int(value)
     except (TypeError, ValueError):
         return value
+if norm_shm(hg.get("shm_size")) != 2 * 1024 ** 3:
+    error(f"holygravity: shm_size is {hg.get('shm_size')!r}, expected 2g")
+if hg.get("hostname") != "holygravity":
+    error("holygravity: hostname must be holygravity")
+if "host.docker.internal=host-gateway" not in norm_extra_hosts(hg):
+    error("holygravity: host.docker.internal host-gateway mapping is missing")
 
-
-if norm_shm(quick.get("shm_size")) != norm_shm(full.get("shm_size")):
-    error(f"shm_size differs: quick={quick.get('shm_size')!r} full={full.get('shm_size')!r}")
-if norm_shm(full.get("shm_size")) != 2 * 1024 ** 3:
-    error(f"shm_size is {full.get('shm_size')!r}, expected 2g")
-if quick.get("hostname") != "holygravity" or full.get("hostname") != "holygravity":
-    error("hostname must be holygravity in both files")
-
-if norm_extra_hosts(quick) != norm_extra_hosts(full):
-    error(
-        f"extra_hosts differ: quick={norm_extra_hosts(quick)} "
-        f"full={norm_extra_hosts(full)}"
-    )
-if "host.docker.internal=host-gateway" not in norm_extra_hosts(full):
-    error("full: host.docker.internal host-gateway mapping is missing")
-
-# --- Companion PostgreSQL service parity -------------------------------------
+# --- Companion PostgreSQL service -------------------------------------------
 required_pg_env = {
     "TZ": "UTC",
     "POSTGRES_USER": "holygravity",
     "POSTGRES_PASSWORD": "holygravity-dev",
     "POSTGRES_DB": "holygravity",
 }
-if norm_env(quick_pg) != norm_env(full_pg):
-    error(f"postgres environment differs: quick={norm_env(quick_pg)} full={norm_env(full_pg)}")
-if norm_volumes(quick_pg) != norm_volumes(full_pg):
-    error(f"postgres volumes differ: quick={norm_volumes(quick_pg)} full={norm_volumes(full_pg)}")
-if norm_ports(quick_pg) != norm_ports(full_pg):
-    error(f"postgres ports differ: quick={norm_ports(quick_pg)} full={norm_ports(full_pg)}")
-if quick_pg.get("healthcheck") != full_pg.get("healthcheck"):
-    error(f"postgres healthcheck differs: quick={quick_pg.get('healthcheck')} full={full_pg.get('healthcheck')}")
-for label, pg in (("quick", quick_pg), ("full", full_pg)):
-    if pg.get("image") != "postgres:19.0-trixie":
-        error(f"{label}: postgres image is {pg.get('image')!r}, expected 'postgres:19.0-trixie'")
-    if pg.get("container_name") != "holygravity-postgres":
-        error(f"{label}: postgres container_name is {pg.get('container_name')!r}, expected 'holygravity-postgres'")
-    if pg.get("hostname") != "postgres":
-        error(f"{label}: postgres hostname is {pg.get('hostname')!r}, expected 'postgres'")
-    if pg.get("restart") != "unless-stopped":
-        error(f"{label}: postgres restart is {pg.get('restart')!r}, expected 'unless-stopped'")
-    if norm_shm(pg.get("shm_size")) != 256 * 1024 ** 2:
-        error(f"{label}: postgres shm_size is {pg.get('shm_size')!r}, expected 256m")
-    if norm_networks(pg) != ["holygravity"]:
-        error(f"{label}: postgres networks={norm_networks(pg)}, expected ['holygravity']")
-    pg_ports = norm_ports(pg)
-    expected_pg_ports = [("127.0.0.1", "5432", 5432, "tcp")]
-    if pg_ports != expected_pg_ports:
-        error(f"{label}: postgres ports={pg_ports}, expected {expected_pg_ports}")
-    if norm_volumes(pg) != [("volume", "postgres_data", "/var/lib/postgresql")]:
-        error(
-            f"{label}: postgres must mount named volume postgres_data:/var/lib/postgresql "
-            f"(PG 18+ layout), got {norm_volumes(pg)}"
-        )
-    pg_env = norm_env(pg)
-    for key, value in required_pg_env.items():
-        if pg_env.get(key) != value:
-            error(f"{label}: postgres environment {key}={pg_env.get(key)!r}, expected {value!r}")
-    hc_test = " ".join((pg.get("healthcheck") or {}).get("test") or [])
-    if "pg_isready" not in hc_test:
-        error(f"{label}: postgres healthcheck must run pg_isready, got {hc_test!r}")
+if pg.get("image") != "postgres:19.0-trixie":
+    error(f"postgres: image is {pg.get('image')!r}, expected 'postgres:19.0-trixie'")
+if pg.get("container_name") != "holygravity-postgres":
+    error(f"postgres: container_name is {pg.get('container_name')!r}")
+if pg.get("hostname") != "postgres":
+    error(f"postgres: hostname is {pg.get('hostname')!r}")
+if pg.get("restart") != "unless-stopped":
+    error(f"postgres: restart is {pg.get('restart')!r}")
+if norm_shm(pg.get("shm_size")) != 256 * 1024 ** 2:
+    error(f"postgres: shm_size is {pg.get('shm_size')!r}, expected 256m")
+if norm_networks(pg) != ["holygravity"]:
+    error(f"postgres: networks={norm_networks(pg)}")
+if norm_ports(pg) != [("127.0.0.1", "5432", 5432, "tcp")]:
+    error(f"postgres: ports={norm_ports(pg)}")
+if norm_volumes(pg) != [("volume", "postgres_data", "/var/lib/postgresql")]:
+    error(f"postgres: must mount postgres_data:/var/lib/postgresql (PG 18+ layout), got {norm_volumes(pg)}")
+pg_env = norm_env(pg)
+for key, value in required_pg_env.items():
+    if pg_env.get(key) != value:
+        error(f"postgres: environment {key}={pg_env.get(key)!r}, expected {value!r}")
+hc_test = " ".join((pg.get("healthcheck") or {}).get("test") or [])
+if "pg_isready" not in hc_test:
+    error(f"postgres: healthcheck must run pg_isready, got {hc_test!r}")
 
-# --- Top-level bridge network and named volume -------------------------------
-for label, doc in (("quick", quick_doc), ("full", full_doc)):
-    net = (doc.get("networks") or {}).get("holygravity") or {}
-    if net.get("driver") != "bridge":
-        error(f"{label}: top-level network holygravity driver is {net.get('driver')!r}, expected 'bridge'")
-    if "postgres_data" not in (doc.get("volumes") or {}):
-        error(f"{label}: top-level named volume postgres_data is missing")
+# --- pgAdmin service ---------------------------------------------------------
+if pga.get("image") != "dpage/pgadmin4:9.19.0":
+    error(f"pgadmin: image is {pga.get('image')!r}, expected 'dpage/pgadmin4:9.19.0'")
+if pga.get("container_name") != "holygravity-pgadmin":
+    error(f"pgadmin: container_name is {pga.get('container_name')!r}")
+if pga.get("hostname") != "pgadmin":
+    error(f"pgadmin: hostname is {pga.get('hostname')!r}")
+if pga.get("restart") != "unless-stopped":
+    error(f"pgadmin: restart is {pga.get('restart')!r}")
+if norm_networks(pga) != ["holygravity"]:
+    error(f"pgadmin: networks={norm_networks(pga)}")
+if pga.get("ports"):
+    error(f"pgadmin: must not publish a host port, got {pga.get('ports')}")
+pga_dep = (pga.get("depends_on") or {}).get("postgres") or {}
+if pga_dep.get("condition") != "service_healthy":
+    error(f"pgadmin: must depend on postgres with condition=service_healthy, got {pga_dep!r}")
+if pga.get("entrypoint") != ["/bin/sh", "/usr/local/bin/pgadmin-entrypoint.sh"]:
+    error(f"pgadmin: unexpected entrypoint {pga.get('entrypoint')!r}")
+pga_by_target = {volume.get("target"): volume for volume in pga.get("volumes") or []}
+if len(pga_by_target) != 2:
+    error(f"pgadmin: expected 2 volumes, got {len(pga_by_target)}")
+volume = pga_by_target.get("/var/lib/pgadmin")
+if not volume or volume.get("type") != "volume" or volume.get("source") != "pgadmin_data":
+    error(f"pgadmin: /var/lib/pgadmin must be the pgadmin_data named volume, got {volume!r}")
+volume = pga_by_target.get("/usr/local/bin/pgadmin-entrypoint.sh")
+expected_entrypoint = os.path.join(repo_root, "scripts", "pgadmin-entrypoint.sh")
+if not volume or volume.get("type") != "bind" or volume.get("source") != expected_entrypoint:
+    error(f"pgadmin: wrapper entrypoint mount is {volume!r}, expected bind from {expected_entrypoint}")
+pga_env = norm_env(pga)
+required_pga_env = {
+    "TZ": "UTC",
+    "PGADMIN_DEFAULT_EMAIL": "mdmt@scigrad.com",
+    "PGADMIN_DEFAULT_PASSWORD": "dummy",
+    "PGADMIN_DISABLE_POSTFIX": "1",
+    "PGADMIN_REPLACE_SERVERS_ON_STARTUP": "True",
+    "PGADMIN_SERVER_JSON_FILE": "/var/lib/pgadmin/servers.json",
+    "SCRIPT_NAME": "/database",
+    "POSTGRES_USER": "holygravity",
+    "POSTGRES_PASSWORD": "holygravity-dev",
+    "POSTGRES_DB": "holygravity",
+}
+for key, value in required_pga_env.items():
+    if pga_env.get(key) != value:
+        error(f"pgadmin: environment {key}={pga_env.get(key)!r}, expected {value!r}")
+pga_hc = " ".join((pga.get("healthcheck") or {}).get("test") or [])
+if "/database/misc/ping" not in pga_hc or "PING" not in pga_hc:
+    error(f"pgadmin: healthcheck must probe /database/misc/ping, got {pga_hc!r}")
+
+# --- Top-level bridge network and named volumes ------------------------------
+network = (doc.get("networks") or {}).get("holygravity") or {}
+if network.get("driver") != "bridge":
+    error(f"top-level network holygravity driver is {network.get('driver')!r}, expected 'bridge'")
+for name in ("gemini", "postgres_data", "pgadmin_data"):
+    if name not in (doc.get("volumes") or {}):
+        error(f"top-level named volume {name} is missing")
 
 # --- Forbidden security posture (all services) -------------------------------
-raw = json.dumps({"quick": quick_doc, "full": full_doc})
+raw = json.dumps(doc)
 for forbidden in ("SYS_ADMIN", "SYS_PTRACE", "seccomp=unconfined"):
     if forbidden in raw:
         error(f"forbidden security setting present in resolved config: {forbidden}")
-for label, doc in (("quick", quick_doc), ("full", full_doc)):
-    for svc_name, service in (doc.get("services") or {}).items():
-        for port in service.get("ports") or []:
-            if port.get("host_ip") != "127.0.0.1":
-                error(f"{label}.{svc_name}: published port is not loopback-only: {port}")
-            if port.get("target") == 22 and (
-                port.get("host_ip") != "127.0.0.1"
-                or str(port.get("published")) != "2222"
-            ):
-                error(
-                    f"{label}.{svc_name}: SSH must only be published as "
-                    f"127.0.0.1:2222:22, got {port}"
-                )
-        if service.get("cap_add"):
-            error(f"{label}.{svc_name}: cap_add must be absent, got {service.get('cap_add')}")
-        if service.get("cap_drop"):
-            error(f"{label}.{svc_name}: unexpected cap_drop {service.get('cap_drop')}")
-        if service.get("security_opt"):
-            error(f"{label}.{svc_name}: security_opt must be absent, got {service.get('security_opt')}")
-        if service.get("privileged"):
-            error(f"{label}.{svc_name}: privileged must not be set")
-        if service.get("network_mode") == "host":
-            error(f"{label}.{svc_name}: host networking is forbidden")
-        for volume in service.get("volumes") or []:
-            if volume.get("target") == "/dev/shm":
-                error(f"{label}.{svc_name}: do not bind-mount /dev/shm; use shm_size instead")
+for svc_name, service in services.items():
+    for port in service.get("ports") or []:
+        if port.get("host_ip") != "127.0.0.1":
+            error(f"{svc_name}: published port is not loopback-only: {port}")
+        if port.get("target") == 22 and (
+            port.get("host_ip") != "127.0.0.1"
+            or str(port.get("published")) != "2222"
+        ):
+            error(f"{svc_name}: SSH must only be published as 127.0.0.1:2222:22, got {port}")
+    if service.get("cap_add"):
+        error(f"{svc_name}: cap_add must be absent, got {service.get('cap_add')}")
+    if service.get("cap_drop"):
+        error(f"{svc_name}: unexpected cap_drop {service.get('cap_drop')}")
+    if service.get("security_opt"):
+        error(f"{svc_name}: security_opt must be absent, got {service.get('security_opt')}")
+    if service.get("privileged"):
+        error(f"{svc_name}: privileged must not be set")
+    if service.get("network_mode") == "host":
+        error(f"{svc_name}: host networking is forbidden")
+    for volume in service.get("volumes") or []:
+        if volume.get("target") == "/dev/shm":
+            error(f"{svc_name}: do not bind-mount /dev/shm; use shm_size instead")
 
 if errors:
     for message in errors:
@@ -487,15 +446,14 @@ if errors:
     sys.exit(1)
 
 print(
-    "[compose-contract] parity: terminal=127.0.0.1:7681->7681 web=127.0.0.1:8080->8080 "
-    "postgres=127.0.0.1:5432->5432 "
-    "mounts=6(quick)+docker.sock(full)+gemini(named) env=13 keys "
-    "postgres=19.0-trixie(postgres_data:/var/lib/postgresql,shm=256m,pg_isready) "
-    "restart=unless-stopped shm=2g network=bridge(holygravity) extra_hosts=host-gateway"
+    "[compose-contract] contract: services=holygravity+pgadmin+postgres "
+    "terminal=127.0.0.1:7681->7681 web=127.0.0.1:8080->8080 "
+    "postgres=127.0.0.1:5432->5432 /database->pgadmin:80 "
+    "mounts=7(holygravity)+gemini(named)+pgadmin_data(named) "
+    "env=13 keys postgres=19.0-trixie pgadmin=9.19.0"
 )
 print(
-    "[compose-contract] security: loopback-only ports (terminal, thirteen dev, "
-    "web, SSH 2222, postgres), "
+    "[compose-contract] security: loopback-only ports, pgAdmin internal-only, "
     "no cap_add/security_opt/privileged, no SYS_ADMIN/SYS_PTRACE/seccomp=unconfined, "
     "no host networking"
 )
@@ -504,10 +462,10 @@ PY
 
 # ------------------------------------------------------------------------------
 # 3. The thirteen dev-app ports, the web port, SSH, and the Postgres host port
-#    are all published on loopback by default in both files.
+#    are all published on loopback by default.
 # ------------------------------------------------------------------------------
 check_dev_ports() {
-    local file="$1" label="$2" pattern
+    local pattern
     local -a active=(
         '127\.0\.0\.1:3000:3000'
         '127\.0\.0\.1:5173:5173' '127\.0\.0\.1:5174:5174' '127\.0\.0\.1:5175:5175'
@@ -516,22 +474,22 @@ check_dev_ports() {
         '127\.0\.0\.1:8000:8000' '127\.0\.0\.1:8001:8001' '127\.0\.0\.1:8002:8002'
     )
     for pattern in "${active[@]}"; do
-        grep -Eq "^[[:space:]]*-[[:space:]]*\"${pattern}\"" "$file" \
-            || fail "$label is missing the active '${pattern}' mapping"
+        grep -Eq "^[[:space:]]*-[[:space:]]*\"${pattern}\"" "$COMPOSE_FILE" \
+            || fail "missing the active '${pattern}' mapping"
     done
-    grep -Eq '^[[:space:]]*-[[:space:]]*"127\.0\.0\.1:\$\{HOLYGRAVITY_WEB_PORT:-8080\}:\$\{HOLYGRAVITY_WEB_PORT:-8080\}"' "$file" \
-        || fail "$label must publish the active HOLYGRAVITY_WEB_PORT mapping"
-    grep -Eq '^[[:space:]]*-[[:space:]]*"127\.0\.0\.1:\$\{HOLYGRAVITY_POSTGRES_PORT:-5432\}:5432"' "$file" \
-        || fail "$label must publish the active HOLYGRAVITY_POSTGRES_PORT mapping"
-    grep -Eq '^[[:space:]]*-[[:space:]]*"127\.0\.0\.1:2222:22"' "$file" \
-        || fail "$label must publish SSH on loopback host port 2222"
-    printf '[compose-contract] %s publishes the dev ports plus web, SSH, and Postgres mappings\n' "$label"
+    grep -Eq '^[[:space:]]*-[[:space:]]*"127\.0\.0\.1:\$\{HOLYGRAVITY_WEB_PORT:-8080\}:\$\{HOLYGRAVITY_WEB_PORT:-8080\}"' "$COMPOSE_FILE" \
+        || fail "must publish the active HOLYGRAVITY_WEB_PORT mapping"
+    grep -Eq '^[[:space:]]*-[[:space:]]*"127\.0\.0\.1:\$\{HOLYGRAVITY_POSTGRES_PORT:-5432\}:5432"' "$COMPOSE_FILE" \
+        || fail "must publish the active HOLYGRAVITY_POSTGRES_PORT mapping"
+    grep -Eq '^[[:space:]]*-[[:space:]]*"127\.0\.0\.1:2222:22"' "$COMPOSE_FILE" \
+        || fail "must publish SSH on loopback host port 2222"
+    printf '[compose-contract] publishes the dev ports plus web, SSH, and Postgres mappings\n'
 }
 
 # ------------------------------------------------------------------------------
-# 4. Full-file annotations and required override variables are present.
+# 4. Required override variables and the pgAdmin route markers are present.
 # ------------------------------------------------------------------------------
-check_full_annotations() {
+check_annotations() {
     local marker
     local -a markers=(
         'HOLYGRAVITY_TERMINAL_PORT'
@@ -550,6 +508,16 @@ check_full_annotations() {
         'HOLYGRAVITY_POSTGRES_IMAGE'
         'HOLYGRAVITY_POSTGRES_CONTAINER_NAME'
         'HOLYGRAVITY_POSTGRES_PORT'
+        'HOLYGRAVITY_PGADMIN_IMAGE'
+        'HOLYGRAVITY_PGADMIN_CONTAINER_NAME'
+        'HOLYGRAVITY_PGADMIN_ENTRYPOINT'
+        'PGADMIN_DEFAULT_EMAIL'
+        'PGADMIN_SERVER_JSON_FILE'
+        'SCRIPT_NAME'
+        'X-Script-Name'
+        '/database'
+        'pgadmin_data'
+        'pgadmin-entrypoint.sh'
         'POSTGRES_USER'
         'POSTGRES_PASSWORD'
         'POSTGRES_DB'
@@ -573,17 +541,17 @@ check_full_annotations() {
         'reverse proxy'
     )
     for marker in "${markers[@]}"; do
-        grep -Fq -- "$marker" "$FULL_FILE" \
-            || fail "docker-compose.full.yaml is missing the '${marker}' annotation"
+        grep -Fq -- "$marker" "$COMPOSE_FILE" \
+            || fail "docker-compose.yml is missing the '${marker}' annotation"
     done
-    printf '[compose-contract] full file carries %s annotation markers\n' "${#markers[@]}"
+    printf '[compose-contract] Compose file carries %s annotation markers\n' "${#markers[@]}"
 }
 
 # ------------------------------------------------------------------------------
-# 5. No real secret is committed in the Compose files or .env.example.
+# 5. No real secret is committed in the Compose file or .env.example.
 # ------------------------------------------------------------------------------
 check_no_committed_secrets() {
-    python3 - "$QUICK_FILE" "$FULL_FILE" "$REPO_ROOT/.env.example" <<'PY' \
+    python3 - "$COMPOSE_FILE" "$REPO_ROOT/.env.example" <<'PY' \
         || fail "a committed file appears to contain a real secret"
 import re
 import sys
@@ -602,8 +570,7 @@ for path in sys.argv[1:]:
         if pattern.search(text):
             errors.append(f"{path}: looks like it contains a {name}")
 
-# .env.example must only carry placeholders / empty optional values.
-env_example = sys.argv[3]
+env_example = sys.argv[2]
 allowed_placeholders = {
     # `mdmt` is the documented public default, not a real secret.
     "TTYD_PASSWORD": {"", "replace-with-a-long-random-password", "mdmt"},
@@ -622,25 +589,20 @@ with open(env_example, encoding="utf-8") as handle:
         key, value = match.group(1), match.group(2).strip()
         allowed = allowed_placeholders.get(key)
         if allowed is not None and value not in allowed:
-            errors.append(
-                f"{env_example}:{number}: {key} has a non-placeholder value"
-            )
+            errors.append(f"{env_example}:{number}: {key} has a non-placeholder value")
 
 if errors:
     for message in errors:
         print(f"[compose-contract] secret error: {message}", file=sys.stderr)
     sys.exit(1)
-print("[compose-contract] no real secret found in Compose files or .env.example")
+print("[compose-contract] no real secret found in the Compose file or .env.example")
 PY
 }
 
 # ------------------------------------------------------------------------------
 # 6. Real reachability: use the already-active 8000 mapping in a temp copy,
-#    serve from the container, and fetch a sentinel over the host's
-#    127.0.0.1:8000. The temporary copy comments out the other twelve dev
-#    mappings, the web port, and the Postgres host port so the preflight only
-#    needs the two ports this check uses; production Compose files keep every
-#    mapping active.
+#    serve from the container, fetch a sentinel over the host's loopback, query
+#    Postgres, and reach pgAdmin through the authenticated /database route.
 # ------------------------------------------------------------------------------
 port_in_use() {
     python3 - "$1" <<'PY'
@@ -660,6 +622,7 @@ PY
 
 check_reachability() {
     local sentinel sentinel_body deadline running body pg_probe ports_rule docker_probe port
+    local unauth db_code
     sentinel="reachability-sentinel-$$.txt"
     sentinel_body="holygravity-reachability-ok-$$"
 
@@ -670,16 +633,9 @@ check_reachability() {
         fail "host port ${REACH_PORT} is already in use; set HOLYGRAVITY_REACH_TERMINAL_PORT"
     fi
 
-    cp "$FULL_FILE" "$REACH_FILE"
-    # The documented 8000 mapping is active by default; assert it before
-    # rewriting only its host side when a conflict-free port is requested.
+    cp "$COMPOSE_FILE" "$REACH_FILE"
     grep -Eq '^[[:space:]]*- "127\.0\.0\.1:8000:8000"' "$REACH_FILE" \
-        || fail "the 8000 mapping must be active in docker-compose.full.yaml"
-    # The reachability preflight checks only the 8000 mapping and the terminal
-    # port. Comment out the other twelve dev mappings, the web port, SSH, and the
-    # Postgres host port in this temporary copy so an occupied host port
-    # elsewhere cannot block the check. The production Compose files keep every
-    # mapping active.
+        || fail "the 8000 mapping must be active in docker-compose.yml"
     for port in 3000 5173 5174 5175 4321 4322 4323 4173 4174 4175 8001 8002; do
         sed -E -i \
             "s|^([[:space:]]*)- \"127\\.0\\.0\\.1:${port}:${port}\"|\\1# - \"127.0.0.1:${port}:${port}\"|" \
@@ -694,7 +650,7 @@ check_reachability() {
         "$REACH_FILE"
     # shellcheck disable=SC2016  # ${...} stays literal for Compose substitution
     sed -E -i \
-        '/^  postgres:/,/^networks:/ { s|^([[:space:]]*)ports:|\1# ports:|; s|^([[:space:]]*)- "127\.0\.0\.1:\$\{HOLYGRAVITY_POSTGRES_PORT:-5432\}:5432"|\1# - "127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432"| }' \
+        '/^  postgres:/,/^  pgadmin:/ { s|^([[:space:]]*)ports:|\1# ports:|; s|^([[:space:]]*)- "127\.0\.0\.1:\$\{HOLYGRAVITY_POSTGRES_PORT:-5432\}:5432"|\1# - "127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432"| }' \
         "$REACH_FILE"
     if [ "$REACH_DEV_PORT" != "8000" ]; then
         sed -E -i \
@@ -768,10 +724,29 @@ check_reachability() {
         || fail "in-container docker socket access as dev failed: ${docker_probe}"
     printf '[compose-contract] in-container docker access: %s\n' "$docker_probe"
 
+    # The router must reject unauthenticated /database and proxy authenticated
+    # requests to pgAdmin. pgAdmin can take a while on first boot.
+    deadline=$((SECONDS + TIMEOUT))
+    while :; do
+        unauth="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+            "http://127.0.0.1:${REACH_PORT}/database/" || true)"
+        [ "$unauth" = "401" ] \
+            || fail "unauthenticated /database returned ${unauth:-none}, expected 401"
+        db_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+            -u ":${PASSWORD}" "http://127.0.0.1:${REACH_PORT}/database/" || true)"
+        case "$db_code" in
+            200 | 302 | 303) break ;;
+        esac
+        [ "$SECONDS" -lt "$deadline" ] \
+            || fail "/database did not respond within ${TIMEOUT}s (last HTTP ${db_code:-none})"
+        sleep 2
+    done
+    printf '[compose-contract] /database: unauthenticated=401 authenticated=%s\n' "$db_code"
+
     reach_compose down --volumes --remove-orphans >/dev/null 2>&1 || true
     REACH_CONTAINER_ID=""
     TOUCHED_REACH=0
-    printf '[compose-contract] reachability PASS: container dev server reachable from the host\n'
+    printf '[compose-contract] reachability PASS: dev server, postgres, and /database are reachable\n'
 }
 
 # ------------------------------------------------------------------------------
@@ -782,13 +757,12 @@ docker image inspect "$IMAGE" >/dev/null 2>&1 \
 
 printf '[compose-contract] image=%s PUID=%s PGID=%s\n' "$IMAGE" "$PUID" "$PGID"
 
-validate_files
-check_parity_and_security
-check_dev_ports "$QUICK_FILE" "docker-compose.yaml"
-check_dev_ports "$FULL_FILE" "docker-compose.full.yaml"
-check_full_annotations
+validate_file
+check_contract_and_security
+check_dev_ports
+check_annotations
 check_no_committed_secrets
 check_reachability
 
-printf '[compose-contract] PASS: config=quick+full parity=ports/mounts/env/restart/shm/network security=loopback+nocaps ports=terminal+thirteen-dev+web+ssh+postgres reachability=host-127.0.0.1:%s\n' \
+printf '[compose-contract] PASS: config=one-file services=holygravity+pgadmin+postgres ports=terminal+thirteen-dev+web+ssh+postgres database=/database->pgadmin security=loopback+internal-pgadmin+nocaps reachability=host-127.0.0.1:%s\n' \
     "$REACH_DEV_PORT"

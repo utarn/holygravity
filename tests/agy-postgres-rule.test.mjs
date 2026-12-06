@@ -75,7 +75,7 @@ test('writes a managed rule with literal connection details and no secrets', () 
     assert.ok(content.includes('| Database | holygravity |'), 'database value should be literal');
     assert.ok(content.includes('| User | holygravity |'), 'user value should be literal');
     assert.ok(content.includes('`postgres` service'));
-    assert.ok(content.includes('docker-compose.full.yaml'));
+    assert.ok(!content.includes('docker-compose.full.yaml'));
     assert.ok(content.includes('docker-compose.yml'));
     assert.ok(content.includes('Do not start or install another PostgreSQL server'));
     assert.ok(content.includes('$PGPASSWORD'), 'rule should name the PGPASSWORD variable');

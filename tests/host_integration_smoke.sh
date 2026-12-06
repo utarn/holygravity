@@ -10,6 +10,8 @@
 #     shell) runs as dev, never root
 #   - every published port binds 127.0.0.1; no host networking, SYS_ADMIN,
 #     SYS_PTRACE, or seccomp=unconfined in the resolved Compose config
+#   - the authenticated /database route reaches pgAdmin and rejects anonymous
+#     requests with 401
 #   - eol=lf is enforced for Dockerfile/scripts/compose/s6 files and no tracked
 #     file contains CRLF
 #   - a simulated Windows checkout (core.autocrlf=true) keeps those files LF
@@ -28,7 +30,7 @@
 set -Eeuo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-COMPOSE_FILE="${HOLYGRAVITY_COMPOSE_FILE:-$REPO_ROOT/docker-compose.yaml}"
+COMPOSE_FILE="${HOLYGRAVITY_COMPOSE_FILE:-$REPO_ROOT/docker-compose.yml}"
 PROJECT="${HOLYGRAVITY_SMOKE_PROJECT:-holygravity-host-$$}"
 INVALID_PROJECT="${HOLYGRAVITY_INVALID_PROJECT:-holygravity-host-invalid-$$}"
 PORT="${HOLYGRAVITY_SMOKE_PORT:-17685}"
@@ -164,6 +166,26 @@ wait_for_router() {
             || fail "router did not respond within ${TIMEOUT}s (last HTTP ${code:-none})"
         sleep 2
     done
+}
+
+check_database_route() {
+    local deadline code unauth
+    unauth="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+        "http://127.0.0.1:${PORT}/database/" || true)"
+    [ "$unauth" = "401" ] \
+        || fail "unauthenticated /database returned ${unauth:-none}, expected 401"
+    deadline=$((SECONDS + TIMEOUT))
+    while :; do
+        code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+            -u ":${PASSWORD}" "http://127.0.0.1:${PORT}/database/" || true)"
+        case "$code" in
+            200 | 302 | 303) break ;;
+        esac
+        [ "$SECONDS" -lt "$deadline" ] \
+            || fail "/database did not respond within ${TIMEOUT}s (last HTTP ${code:-none})"
+        sleep 2
+    done
+    printf '[host-integration] /database: unauthenticated=401 authenticated=%s\n' "$code"
 }
 
 # ------------------------------------------------------------------------------
@@ -490,7 +512,7 @@ check_windows_checkout() {
 
     local -a protected=(
         "$sim_root/Dockerfile"
-        "$sim_root/docker-compose.yaml"
+        "$sim_root/docker-compose.yml"
         "$sim_root/scripts/entrypoint.sh"
         "$sim_root/scripts/holygravity-chromium"
     )
@@ -572,6 +594,7 @@ main_compose up -d --no-build || fail "compose up failed"
 CONTAINER_ID="$(main_compose ps -q "$SERVICE")"
 [ -n "$CONTAINER_ID" ] || fail "compose did not start a container"
 wait_for_router "$PORT" "$CONTAINER_ID"
+check_database_route
 
 check_identity
 check_mount_overrides

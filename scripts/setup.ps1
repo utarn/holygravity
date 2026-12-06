@@ -74,7 +74,7 @@ usage: setup.ps1 [options]
                (env HOLYGRAVITY_SETUP_START=0)
   -Build      Build locally instead of pulling the published image
                (env HOLYGRAVITY_SETUP_BUILD=1)
-  -Full       Use docker-compose.full.yaml
+  -Full       Deprecated: docker-compose.yml is the only Compose file
                (env HOLYGRAVITY_SETUP_COMPOSE=full)
   -SkipPrereqs Do not install Git, Docker Desktop, or VS Code
                (env HOLYGRAVITY_SETUP_PREREQS=0)
@@ -552,13 +552,13 @@ usage: setup.ps1 [options]
 
     function Get-RepoRoot {
         $here = (Get-Location).Path
-        if ((Test-Path -LiteralPath (Join-Path $here 'docker-compose.yaml')) -and
+        if ((Test-Path -LiteralPath (Join-Path $here 'docker-compose.yml')) -and
             (Test-Path -LiteralPath (Join-Path $here '.env.example'))) {
             return $here
         }
         if ($ScriptRoot) {
             $candidate = Split-Path -Parent $ScriptRoot
-            if ((Test-Path -LiteralPath (Join-Path $candidate 'docker-compose.yaml')) -and
+            if ((Test-Path -LiteralPath (Join-Path $candidate 'docker-compose.yml')) -and
                 (Test-Path -LiteralPath (Join-Path $candidate '.env.example'))) {
                 return $candidate
             }
@@ -810,10 +810,10 @@ usage: setup.ps1 [options]
             Copy-GitConfig -RepoRoot $repoRoot
         }
 
-        $composeFile = 'docker-compose.yaml'
         if ($SetupCompose -eq 'full') {
-            $composeFile = 'docker-compose.full.yaml'
+            Write-Warn '-Full / HOLYGRAVITY_SETUP_COMPOSE=full is deprecated; docker-compose.yml is the only Compose file.'
         }
+        $composeFile = 'docker-compose.yml'
 
         if ($SetupStart -eq '1') {
             if ($SetupBuild -eq '1') {

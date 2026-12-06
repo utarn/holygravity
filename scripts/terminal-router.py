@@ -6,9 +6,10 @@
 # instances on loopback and exposes a single public port:
 #
 #   0.0.0.0:7681 (this router)
-#     /shell[/...] -> 127.0.0.1:7682  ttyd -b /shell bash -l
-#     /agy[/...]   -> 127.0.0.1:7683  ttyd -b /agy  tmux new -A -s agy agy
-#     /            -> the shell terminal (after authentication)
+#     /shell[/...]    -> 127.0.0.1:7682  ttyd -b /shell bash -l
+#     /agy[/...]      -> 127.0.0.1:7683  ttyd -b /agy  tmux new -A -s agy agy
+#     /database[/...] -> pgadmin:80       pgAdmin 4 (server mode, SCRIPT_NAME)
+#     /               -> the shell terminal (after authentication)
 #
 # Every request is authenticated here with HTTP Basic auth (username empty,
 # password TTYD_PASSWORD) before it is proxied. Each ttyd keeps its own
@@ -36,6 +37,12 @@ LOGGER = logging.getLogger("terminal-router")
 
 SHELL_BACKEND = "http://127.0.0.1:7682"
 AGY_BACKEND = "http://127.0.0.1:7683"
+# pgAdmin is a sibling container on the `holygravity` bridge network. It is
+# never published to the host; the authenticated router is the only way in.
+PGADMIN_BACKEND = os.environ.get(
+    "HOLYGRAVITY_PGADMIN_BACKEND", "http://pgadmin:80"
+)
+PGADMIN_PREFIX = "/database"
 
 LISTEN_HOST = os.environ.get("HOLYGRAVITY_ROUTER_HOST", "0.0.0.0")
 LISTEN_PORT = int(os.environ.get("HOLYGRAVITY_ROUTER_PORT", "7681"))
@@ -113,6 +120,12 @@ def route(raw_path: str) -> Optional[tuple[str, str]]:
         return AGY_BACKEND, "/agy/" + suffix
     if path.startswith("/agy/"):
         return AGY_BACKEND, raw_path
+    if path in ("/database", "/database/"):
+        return PGADMIN_BACKEND, "/database/" + suffix
+    if path.startswith("/database/"):
+        # pgAdmin runs with SCRIPT_NAME=/database, so Gunicorn requires the
+        # prefix on every upstream request: forward the path unchanged.
+        return PGADMIN_BACKEND, raw_path
     if path == "/":
         # Land authenticated browsers on the shell terminal. The ttyd frontend
         # derives its endpoints from window.location.pathname, so a browser
@@ -130,6 +143,41 @@ def forward_request_headers(request: web.Request) -> dict[str, str]:
         if name.lower() in REQUEST_EXCLUDE:
             continue
         headers[name] = value
+    return headers
+
+
+# pgAdmin trusts these upstream headers unconditionally, so the router must
+# overwrite (never forward) any client-supplied value. X-Script-Name and
+# SCRIPT_NAME must agree, and the path must stay prefixed for Gunicorn.
+PGADMIN_HEADER_OVERRIDES = frozenset(
+    {
+        "x-script-name",
+        "x-scheme",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-port",
+        "x-forwarded-prefix",
+        "x-forwarded-proto",
+    }
+)
+
+
+def pgadmin_headers(
+    request: web.Request, headers: dict[str, str]
+) -> dict[str, str]:
+    """Add the subpath/reverse-proxy contract pgAdmin expects."""
+    for name in list(headers):
+        if name.lower() in PGADMIN_HEADER_OVERRIDES:
+            del headers[name]
+    headers["X-Script-Name"] = PGADMIN_PREFIX
+    headers["X-Scheme"] = request.scheme
+    headers["X-Forwarded-Proto"] = request.scheme
+    if request.remote:
+        headers["X-Forwarded-For"] = request.remote
+    host = request.headers.get("Host", "")
+    _, _, port = host.rpartition(":")
+    if port.isdigit():
+        headers["X-Forwarded-Port"] = port
     return headers
 
 
@@ -159,6 +207,8 @@ async def proxy_http(
     url = backend + target
     body = await request.read()
     headers = forward_request_headers(request)
+    if backend == PGADMIN_BACKEND:
+        headers = pgadmin_headers(request, headers)
     index_request = is_terminal_index(request.method, target)
     if index_request:
         # The client may accept gzip, but the index must reach us uncompressed
@@ -334,11 +384,12 @@ def main() -> None:
         format="[terminal-router] %(levelname)s %(message)s",
     )
     LOGGER.info(
-        "listening on %s:%s (shell=%s, agy=%s)",
+        "listening on %s:%s (shell=%s, agy=%s, database=%s)",
         LISTEN_HOST,
         LISTEN_PORT,
         SHELL_BACKEND,
         AGY_BACKEND,
+        PGADMIN_BACKEND,
     )
     web.run_app(
         create_app(),

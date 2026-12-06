@@ -112,7 +112,7 @@ Bash also accepts the equivalent flags.
 | `HOLYGRAVITY_SETUP_REF` | `--ref` | `main` | Branch or tag to clone. |
 | `HOLYGRAVITY_SETUP_START` | `--no-start` | `1` | Set to `0` to configure only and start nothing. |
 | `HOLYGRAVITY_SETUP_BUILD` | `--build` | `0` | Set to `1` to skip the pull and build locally. |
-| `HOLYGRAVITY_SETUP_COMPOSE` | `--full` | `quick` | Set to `full` to use `docker-compose.full.yaml`. |
+| `HOLYGRAVITY_SETUP_COMPOSE` | `--full` | `quick` | Deprecated: `docker-compose.yml` is the only Compose file; `full` prints a warning and proceeds. |
 | `HOLYGRAVITY_SETUP_PREREQS` | `-SkipPrereqs` (PowerShell) | `1` | Set to `0` to skip installing Git, Docker Desktop, and VS Code on Windows. |
 | `HOLYGRAVITY_SETUP_GIT` | `--skip-git-config` / `-SkipGitConfig` | `1` | Set to `0` to skip Git identity setup and copying the host config. |
 | `HOLYGRAVITY_GIT_NAME` | — | empty | Git `user.name` to set when the host has none. |
@@ -199,7 +199,7 @@ closed.
 | Playwright | 1.65.2 | Node and Python bindings; uses the system Chromium. |
 | OpenSSH server | Debian bookworm | `sshd` on container port 22, published on loopback host port 2222 (`127.0.0.1:2222:22`). |
 | fzf | 0.75.0 | |
-| Docker CLI (`docker`) | 29.10.1 | Static client binary; works with the host Docker socket mounted in `docker-compose.full.yaml`. |
+| Docker CLI (`docker`) | 29.10.1 | Static client binary; works with the host Docker socket mounted in `docker-compose.yml`. |
 | Docker Compose plugin (`docker compose`) | 5.8.1 | Installed in `/usr/local/lib/docker/cli-plugins`. |
 | Docker Buildx plugin (`docker buildx`) | 0.39.1 | Installed in `/usr/local/lib/docker/cli-plugins`. |
 | Antigravity skills (`utarn/engineer-skills`, `obra/superpowers`) | 1.8.4 / 7.0.2 | 68 skills staged in `/usr/local/share/holygravity/skills` and auto-seeded into `~/.gemini/config/skills`. |
@@ -244,42 +244,51 @@ The image keeps a deliberately slim surface.
 
 Use the built-in `agy` CLI; do not extract its OAuth token for another client.
 
-## Compose: quick versus full
+## Compose configuration
 
-Two Compose files ship the same stack (`holygravity` plus the companion `postgres`
-database service on a shared user-defined `holygravity` bridge network). Both publish
-the terminal (`127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`), thirteen
-loopback dev-server ports, the web port, SSH (`127.0.0.1:2222:22`), and the
-Postgres host port by default, declare the same five core
-host bind mounts plus the `gemini` Docker named volume, PostgreSQL persistent
-volume (`postgres_data:/var/lib/postgresql`),
-active environment (including `DATABASE_URL` and `PG*` variables pointing at
-`postgres:5432`, and `HOLYGRAVITY_PUBLISHED_PORTS`), restart policy, and `shm_size`.
-`docker-compose.full.yaml` additionally mounts the host Docker daemon socket
+One Compose file ships the stack: `holygravity`, the companion `postgres`
+database service, and an internal-only `pgadmin` service on a shared user-defined
+`holygravity` bridge network. It publishes the terminal
+(`127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`), thirteen loopback
+dev-server ports, the web port, SSH (`127.0.0.1:2222:22`), and the Postgres host
+port by default, declares six core host bind mounts plus the `gemini` Docker
+named volume, PostgreSQL's persistent volume
+(`postgres_data:/var/lib/postgresql`), and pgAdmin's `pgadmin_data` volume. The
+same file mounts the host Docker daemon socket
 (`${HOLYGRAVITY_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock`) so
 `docker`, `docker compose`, and `docker buildx` inside the container can create
 sibling containers on the host daemon (the entrypoint automatically adds `dev` to
 the socket's GID group; on Docker Desktop, which presents the socket as
 `root:root`, it adds `dev` to the container's root group).
-`tests/compose_contract_smoke.sh` enforces the shared parity contract. On startup
-the container also auto-generates Antigravity global rules telling `agy` to
-prefer the companion PostgreSQL database (using the existing `DATABASE_URL`/`PG*`
+`tests/compose_contract_smoke.sh` enforces the contract. On startup the container
+also auto-generates Antigravity global rules telling `agy` to prefer the
+companion PostgreSQL database (using the existing `DATABASE_URL`/`PG*`
 credentials), to prefer those published ports for web apps unless
 `HOLYGRAVITY_PUBLISHED_PORTS` is explicitly emptied, and to deploy every app it
 creates with Docker Compose, PostgreSQL, and `run.sh` / `run.ps1`.
 
-| File | Use it when |
-| --- | --- |
-| [docker-compose.yaml](docker-compose.yaml) | Quick start. Minimal, essential options only (no host Docker socket mount). |
-| [docker-compose.full.yaml](docker-compose.full.yaml) | You want every option annotated inline plus host Docker socket access (`docker` / `docker compose` inside the container). |
+Start it with `docker compose up -d --build`. Every environment variable, port,
+and mount is described in [docs/configuration.md](docs/configuration.md).
 
-Use the full file with `docker compose -f docker-compose.full.yaml up -d --build`.
-Every environment variable, port, and mount is described in
-[docs/configuration.md](docs/configuration.md).
+### pgAdmin 4 (`/database`)
+
+The `pgadmin` service publishes no host port. Open
+`http://127.0.0.1:7681/database`: the terminal router asks for the same HTTP
+Basic credentials as `/shell` (`TTYD_PASSWORD`, empty username), then pgAdmin's
+own login form uses `PGADMIN_DEFAULT_EMAIL` (default `mdmt@scigrad.com`) and the
+same `TTYD_PASSWORD`. The default connection to the `postgres` service is
+pre-seeded with the compose `POSTGRES_USER` / `POSTGRES_DB` credentials and full
+read/write access; the wrapper entrypoint regenerates its saved password on
+every start, so rotating `POSTGRES_PASSWORD` is picked up on restart.
+
+The pinned image is `dpage/pgadmin4:9.19.0`. It predates PostgreSQL 19 support:
+browsing and the query tool work, but Backup/Restore does not (its bundled
+`pg_dump` 18 refuses a PG19 server). Override `HOLYGRAVITY_PGADMIN_IMAGE` to
+`dpage/pgadmin4:9.20` when that release ships (due 2026-12-10).
 
 ### Published dev-server ports
 
-Both files publish the same loopback dev-server mappings by default. The app
+The Compose file publishes the loopback dev-server mappings by default. The app
 inside the container must listen on the same port.
 
 | Host mapping | Typical consumer |
@@ -401,7 +410,7 @@ set to `chmod 700`; Docker manages the `gemini` volume.
 
 Images are published as `registry2.zarimpun.com/ddmt/holygravity` for
 `linux/amd64` by `.github/workflows/publish-image.yml`. The image and application
-version lives in [VERSION](VERSION) (currently `1.1.4`).
+version lives in [VERSION](VERSION) (currently `1.2.0`).
 
 | Tag | When |
 | --- | --- |
@@ -568,14 +577,15 @@ with `TTYD_PASSWORD`.
 
 ```text
 .
-├── VERSION                    # HolyGravity image and application version (1.1.4)
+├── VERSION                    # HolyGravity image and application version (1.2.0)
 ├── Dockerfile                 # amd64 build; pinned downloads and checksums
 ├── Dockerfile.debian-dev      # reusable Debian build base (deps + tmux 3.8)
-├── docker-compose.yaml        # quick stack
-├── docker-compose.full.yaml   # annotated stack
+├── docker-compose.yml         # the Compose stack (holygravity + postgres + pgadmin)
+├── GLOSSARY.md                # project vocabulary
 ├── .env.example               # every supported setting with defaults
 ├── config/tmux.conf           # seeded tmux defaults
 ├── docs/
+│   ├── adr/                   # architecture decision records
 │   ├── antigravity-auth.md    # headless OAuth and agent state
 │   ├── configuration.md       # env vars, ports, and mounts reference
 │   └── runner-provisioning.md # self-hosted publish runner runbook
@@ -594,5 +604,5 @@ with `TTYD_PASSWORD`.
   recovery, persistence, and remote-control notes.
 - [docs/runner-provisioning.md](docs/runner-provisioning.md) — publishing runner
   setup.
-- [docker-compose.full.yaml](docker-compose.full.yaml) — the annotated stack.
+- [docker-compose.yml](docker-compose.yml) — the Compose stack.
 - `.github/workflows/publish-image.yml` — the registry publish pipeline.

@@ -34,7 +34,7 @@ function envValue(envText, key) {
 
 function fixtureRepo(t) {
   const dir = mkdtempSync(join(tmpdir(), 'holygravity-setup-'));
-  for (const file of ['.env.example', 'docker-compose.yaml', 'VERSION']) {
+  for (const file of ['.env.example', 'docker-compose.yml', 'VERSION']) {
     cpSync(join(root, file), join(dir, file));
   }
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -317,7 +317,7 @@ test('setup.ps1 writes .env into the checkout, not the process working directory
   t.after(() => rmSync(parent, { recursive: true, force: true }));
   const dir = join(parent, 'holygravity');
   mkdirSync(join(dir, 'scripts'), { recursive: true });
-  for (const file of ['.env.example', 'docker-compose.yaml', 'VERSION']) {
+  for (const file of ['.env.example', 'docker-compose.yml', 'VERSION']) {
     cpSync(join(root, file), join(dir, file));
   }
   cpSync(setupPs1, join(dir, 'scripts', 'setup.ps1'));
@@ -988,7 +988,7 @@ function checkoutFixture(t) {
     rmSync(origin, { recursive: true, force: true });
     rmSync(parent, { recursive: true, force: true });
   });
-  for (const file of ['.env.example', 'docker-compose.yaml', 'VERSION']) {
+  for (const file of ['.env.example', 'docker-compose.yml', 'VERSION']) {
     cpSync(join(root, file), join(origin, file));
   }
   const git = (args) =>

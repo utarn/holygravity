@@ -115,6 +115,10 @@ Bash also accepts the equivalent flags.
 | `HOLYGRAVITY_GIT_EMAIL` | — | empty | Git `user.email` to set when the host has none. |
 | `HOLYGRAVITY_GIT_CONFIG_DIR` | — | `./data/git` | Host directory mounted at `/home/dev/.config/git`; the setup scripts copy the global Git config here. |
 
+A newly created `.env` sets
+`HOLYGRAVITY_IMAGE=registry2.zarimpun.com/ddmt/holygravity:latest`; an existing
+`.env` is left unchanged.
+
 On Windows, `HOLYGRAVITY_SETUP_SOURCE_URL` overrides the URL used when a piped
 run relaunches itself elevated.
 

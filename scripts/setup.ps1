@@ -699,7 +699,7 @@ usage: setup.ps1 [options]
         if ([string]::IsNullOrWhiteSpace($version)) {
             throw 'VERSION is empty'
         }
-        $image = "${ImageRepo}:$version"
+        $image = "${ImageRepo}:latest"
 
         $createdEnv = $false
         if (-not (Test-Path -LiteralPath '.env')) {

@@ -29,7 +29,7 @@ relative to it.
 | `HOLYGRAVITY_TERMINAL_PORT` | `7681` | Host port for the browser terminal. The container side is fixed at `7681`. Published on `127.0.0.1` only. |
 | `HOLYGRAVITY_WEB_PORT` | `8080` | Host and container port used by the active `HOLYGRAVITY_WEB_PORT` mapping. The app inside the container must listen on the same port. Loopback-bound like every other port. |
 | `HOLYGRAVITY_PUBLISHED_PORTS` | `3000,5173,5174,5175,4321,4322,4323,4173,4174,4175,8000,8001,8002` | Comma- or whitespace-separated list of published application ports. The thirteen dev-server ports are published by default, and an unset value (or one absent from `.env`) resolves to the same list. Change it only when you alter the Compose mappings (for example `13000:3000`) so the entrypoint writes `~/.gemini/config/rules/holygravity-ports.md` with the matching preference order. Set it to an explicitly empty value (`HOLYGRAVITY_PUBLISHED_PORTS=`) to write no rule and remove a HolyGravity-managed one. |
-| `HOLYGRAVITY_IMAGE` | `holygravity:local` | Image tag Compose runs. Override to pin a published tag or an image built elsewhere. |
+| `HOLYGRAVITY_IMAGE` | `holygravity:local` | Image tag Compose runs. Override to pin a published tag or an image built elsewhere. The setup scripts write `registry2.zarimpun.com/ddmt/holygravity:latest` for a new `.env`. |
 | `HOLYGRAVITY_CONTAINER_NAME` | `holygravity` | Container name. Override when running a second instance beside the normal stack. |
 
 ### Bind-mount roots

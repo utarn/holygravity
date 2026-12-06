@@ -85,8 +85,6 @@ test('setup.sh --no-start writes the default terminal password and a generated P
   const dir = fixtureRepo(t);
   const output = runSetup(dir, ['--no-start']);
   const envText = readFileSync(join(dir, '.env'), 'utf8');
-  const version = read('VERSION').trim();
-
   const terminalPassword = envValue(envText, 'TTYD_PASSWORD');
   assert.equal(terminalPassword, 'mdmt');
 
@@ -96,7 +94,7 @@ test('setup.sh --no-start writes the default terminal password and a generated P
 
   assert.equal(
     envValue(envText, 'HOLYGRAVITY_IMAGE'),
-    `registry2.zarimpun.com/ddmt/holygravity:${version}`,
+    'registry2.zarimpun.com/ddmt/holygravity:latest',
   );
 
   const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
@@ -266,7 +264,7 @@ test('setup.ps1 -NoStart configures a fixture checkout when pwsh is available', 
   assert.match(envValue(envText, 'POSTGRES_PASSWORD'), /^[0-9a-f]{48}$/);
   assert.equal(
     envValue(envText, 'HOLYGRAVITY_IMAGE'),
-    `registry2.zarimpun.com/ddmt/holygravity:${read('VERSION').trim()}`,
+    'registry2.zarimpun.com/ddmt/holygravity:latest',
   );
   assert.ok(existsSync(join(dir, 'workspace')));
   assert.ok(existsSync(join(dir, 'data', 'git')));
@@ -314,7 +312,7 @@ test('setup.ps1 writes .env into the checkout, not the process working directory
   const envText = readFileSync(join(dir, '.env'), 'utf8');
   assert.equal(
     envValue(envText, 'HOLYGRAVITY_IMAGE'),
-    `registry2.zarimpun.com/ddmt/holygravity:${read('VERSION').trim()}`,
+    'registry2.zarimpun.com/ddmt/holygravity:latest',
   );
   assert.equal(envValue(envText, 'TTYD_PASSWORD'), 'mdmt');
   assert.ok(

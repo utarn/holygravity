@@ -333,7 +333,7 @@ fi
 
 version="$(tr -d '[:space:]' <VERSION)"
 [ -n "$version" ] || die "VERSION is empty"
-image="$IMAGE_REPO:$version"
+image="$IMAGE_REPO:latest"
 
 created_env=0
 if [ ! -f .env ]; then

@@ -32,6 +32,9 @@ SETUP_COMPOSE="${HOLYGRAVITY_SETUP_COMPOSE:-quick}"
 SETUP_GIT="${HOLYGRAVITY_SETUP_GIT:-1}"
 GIT_NAME="${HOLYGRAVITY_GIT_NAME:-}"
 GIT_EMAIL="${HOLYGRAVITY_GIT_EMAIL:-}"
+GIT_DEFAULT_NAME='HolyGravity User'
+GIT_DEFAULT_EMAIL='mdmt@scigrad.com'
+GIT_IDENTITY_MISSING=0
 
 info() { printf '[holygravity-setup] %s\n' "$*"; }
 warn() { printf '[holygravity-setup] WARNING: %s\n' "$*" >&2; }
@@ -240,37 +243,63 @@ git_config_get() {
   git config --global --get "$1" 2>/dev/null || true
 }
 
+explain_git_identity_required() {
+  local name_missing="$1" email_missing="$2"
+  if [ "$name_missing" = "1" ]; then
+    warn 'Git user.name is unset.'
+  fi
+  if [ "$email_missing" = "1" ]; then
+    warn 'Git user.email is unset.'
+  fi
+  info 'Git requires both user.name and user.email before it can create commits;'
+  info 'without them, git commit fails with "Author identity unknown".'
+  info 'Set them on the host, then re-run setup:'
+  info '  git config --global user.name  "Your Name"'
+  info '  git config --global user.email "you@example.com"'
+  info "Setup copies ~/.gitconfig into HOLYGRAVITY_GIT_CONFIG_DIR (./data/git by default),"
+  info 'which the container mounts at /home/dev/.config/git, so the identity also'
+  info 'applies inside HolyGravity. Non-interactive: set HOLYGRAVITY_GIT_NAME and'
+  info 'HOLYGRAVITY_GIT_EMAIL instead.'
+}
+
 resolve_git_identity() {
-  local name email value
+  local name email value name_missing=0 email_missing=0
   name="$(git_config_get user.name)"
   email="$(git_config_get user.email)"
 
   if [ -z "$name" ]; then
     value="$GIT_NAME"
-    if [ -z "$value" ] && : </dev/tty 2>/dev/null; then
-      printf 'Git user.name: ' >/dev/tty
+    if [ -z "$value" ] && { : </dev/tty; } 2>/dev/null; then
+      printf 'Git user.name [%s]: ' "$GIT_DEFAULT_NAME" >/dev/tty
       IFS= read -r value </dev/tty || value=""
+      [ -n "$value" ] || value="$GIT_DEFAULT_NAME"
     fi
     if [ -n "$value" ]; then
       git config --global user.name "$value"
       info "Set Git user.name to $value"
     else
-      warn 'Git user.name is unset. Set it with: git config --global user.name "Your Name"'
+      name_missing=1
     fi
   fi
 
   if [ -z "$email" ]; then
     value="$GIT_EMAIL"
-    if [ -z "$value" ] && : </dev/tty 2>/dev/null; then
-      printf 'Git user.email: ' >/dev/tty
+    if [ -z "$value" ] && { : </dev/tty; } 2>/dev/null; then
+      printf 'Git user.email [%s]: ' "$GIT_DEFAULT_EMAIL" >/dev/tty
       IFS= read -r value </dev/tty || value=""
+      [ -n "$value" ] || value="$GIT_DEFAULT_EMAIL"
     fi
     if [ -n "$value" ]; then
       git config --global user.email "$value"
       info "Set Git user.email to $value"
     else
-      warn 'Git user.email is unset. Set it with: git config --global user.email "you@example.com"'
+      email_missing=1
     fi
+  fi
+
+  if [ "$name_missing" = "1" ] || [ "$email_missing" = "1" ]; then
+    GIT_IDENTITY_MISSING=1
+    explain_git_identity_required "$name_missing" "$email_missing"
   fi
 }
 
@@ -448,3 +477,11 @@ printf '\n[holygravity-setup] HolyGravity is ready.\n'
 printf '  URL:      http://127.0.0.1:%s\n' "$port"
 printf '  Password: %s\n' "$password"
 printf '\nNext: open http://127.0.0.1:%s/agy and choose "1. Google OAuth".\n' "$port"
+
+if [ "$GIT_IDENTITY_MISSING" = "1" ]; then
+  printf '\n[holygravity-setup] Git identity is incomplete: commits will fail until\n'
+  printf 'user.name and user.email are set.\n'
+  printf '  git config --global user.name  "Your Name"\n'
+  printf '  git config --global user.email "you@example.com"\n'
+  printf 'Then re-run setup so the config is copied into the container.\n'
+fi

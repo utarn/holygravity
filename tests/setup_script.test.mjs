@@ -54,6 +54,32 @@ function runSetup(dir, args = [], env = {}) {
   });
 }
 
+function shellQuote(value) {
+  return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
+// Runs a command on a pseudo-terminal so the setup scripts take their
+// interactive path, then feeds `input` (newlines accept the defaults).
+function runInPty(command, options = {}) {
+  return spawnSync('script', ['-qec', command, '/dev/null'], {
+    encoding: 'utf8',
+    input: '\n\n',
+    ...options,
+  });
+}
+
+function ptyTestsUnsupported(t) {
+  if (process.platform !== 'linux') {
+    t.skip('requires util-linux script');
+    return true;
+  }
+  if (spawnSync('script', ['--version']).error) {
+    t.skip('script is not installed');
+    return true;
+  }
+  return false;
+}
+
 test('setup.sh exposes the documented setup contract', () => {
   const script = read('scripts/setup.sh');
   for (const needle of [
@@ -801,7 +827,33 @@ test('setup.sh does not block when the Git identity is missing and no terminal i
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /Git user\.name is unset|Git user\.email is unset/);
+  const combined = `${result.stdout}\n${result.stderr}`;
+  assert.match(combined, /git config --global user\.name/);
+  assert.match(combined, /git config --global user\.email/);
+  assert.match(combined, /Author identity unknown/);
   assert.ok(!existsSync(join(dir, 'data', 'git', 'config')));
+});
+
+test('setup.sh uses the default Git identity when the prompts are empty', (t) => {
+  if (ptyTestsUnsupported(t)) {
+    return;
+  }
+  const dir = fixtureRepo(t);
+  const home = mkdtempSync(join(tmpdir(), 'holygravity-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const command = [
+    'env',
+    `HOME=${shellQuote(home)}`,
+    'HOLYGRAVITY_SETUP_ALLOW_ROOT=1',
+    `bash ${shellQuote(setupSh)} --no-start`,
+  ].join(' ');
+  const result = runInPty(command, { cwd: dir, env: process.env });
+
+  assert.equal(result.status, 0, result.stderr);
+  const globalConfig = readFileSync(join(home, '.gitconfig'), 'utf8');
+  assert.match(globalConfig, /name = HolyGravity User/);
+  assert.match(globalConfig, /email = mdmt@scigrad\.com/);
 });
 
 test('setup.ps1 sets a missing Git identity and copies the global config when pwsh is available', (t) => {
@@ -894,11 +946,38 @@ test('setup.ps1 warns without prompting when stdin is redirected and the identit
   );
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(
-    `${result.stdout}\n${result.stderr}`,
-    /Git user\.name is unset|Git user\.email is unset/,
-  );
+  const combined = `${result.stdout}\n${result.stderr}`;
+  assert.match(combined, /Git user\.name is unset|Git user\.email is unset/);
+  assert.match(combined, /git config --global user\.name/);
+  assert.match(combined, /git config --global user\.email/);
+  assert.match(combined, /Author identity unknown/);
   assert.ok(!existsSync(join(dir, 'data', 'git', 'config')));
+});
+
+test('setup.ps1 uses the default Git identity when the prompts are empty when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  if (ptyTestsUnsupported(t)) {
+    return;
+  }
+  const dir = fixtureRepo(t);
+  const home = mkdtempSync(join(tmpdir(), 'holygravity-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const command = [
+    'env',
+    `HOME=${shellQuote(home)}`,
+    'HOLYGRAVITY_SETUP_ALLOW_ROOT=1',
+    `pwsh -NoProfile -File ${shellQuote(setupPs1)} -NoStart`,
+  ].join(' ');
+  const result = runInPty(command, { cwd: dir, env: process.env });
+
+  assert.equal(result.status, 0, result.stderr);
+  const globalConfig = readFileSync(join(home, '.gitconfig'), 'utf8');
+  assert.match(globalConfig, /name = HolyGravity User/);
+  assert.match(globalConfig, /email = mdmt@scigrad\.com/);
 });
 
 function checkoutFixture(t) {

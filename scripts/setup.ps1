@@ -49,6 +49,8 @@
     $SetupGit = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_GIT' '1'
     $GitName = Get-SetupEnvValue 'HOLYGRAVITY_GIT_NAME' ''
     $GitEmail = Get-SetupEnvValue 'HOLYGRAVITY_GIT_EMAIL' ''
+    $GitDefaultName = 'HolyGravity User'
+    $GitDefaultEmail = 'mdmt@scigrad.com'
 
     function Write-Info {
         param([string]$Message)
@@ -436,10 +438,29 @@ usage: setup.ps1 [options]
         return ((& git config --global --get $Key 2>$null | Out-String).Trim())
     }
 
+    function Write-GitIdentityGuidance {
+        param([bool]$NameMissing, [bool]$EmailMissing)
+        if ($NameMissing) {
+            Write-Warn 'Git user.name is unset.'
+        }
+        if ($EmailMissing) {
+            Write-Warn 'Git user.email is unset.'
+        }
+        Write-Info 'Git requires both user.name and user.email before it can create commits;'
+        Write-Info 'without them, git commit fails with "Author identity unknown".'
+        Write-Info 'Set them on the host, then re-run setup:'
+        Write-Info '  git config --global user.name  "Your Name"'
+        Write-Info '  git config --global user.email "you@example.com"'
+        Write-Info 'Setup copies the global config into HOLYGRAVITY_GIT_CONFIG_DIR (./data/git by default),'
+        Write-Info 'which the container mounts at /home/dev/.config/git, so the identity also'
+        Write-Info 'applies inside HolyGravity. Non-interactive: set HOLYGRAVITY_GIT_NAME and'
+        Write-Info 'HOLYGRAVITY_GIT_EMAIL instead.'
+    }
+
     function Resolve-GitIdentity {
         if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
             Write-Warn 'git is not installed; skipping Git identity setup.'
-            return
+            return $false
         }
         $interactive = $false
         try {
@@ -451,16 +472,21 @@ usage: setup.ps1 [options]
         }
         $name = Get-GitGlobalValue 'user.name'
         $email = Get-GitGlobalValue 'user.email'
+        $nameMissing = $false
+        $emailMissing = $false
 
         if ([string]::IsNullOrEmpty($name)) {
             $value = $GitName
             if ([string]::IsNullOrEmpty($value) -and $interactive) {
-                $value = ([string](Read-Host 'Git user.name')).Trim()
+                $value = ([string](Read-Host "Git user.name [$GitDefaultName]")).Trim()
+                if ([string]::IsNullOrEmpty($value)) {
+                    $value = $GitDefaultName
+                }
             }
             if ([string]::IsNullOrEmpty($value)) {
-                Write-Warn 'Git user.name is unset. Set it with: git config --global user.name "Your Name"'
+                $nameMissing = $true
             } else {
-                & git config --global user.name $value
+                & git config --global user.name $value | Out-Null
                 Write-Info "Set Git user.name to $value"
             }
         }
@@ -468,15 +494,24 @@ usage: setup.ps1 [options]
         if ([string]::IsNullOrEmpty($email)) {
             $value = $GitEmail
             if ([string]::IsNullOrEmpty($value) -and $interactive) {
-                $value = ([string](Read-Host 'Git user.email')).Trim()
+                $value = ([string](Read-Host "Git user.email [$GitDefaultEmail]")).Trim()
+                if ([string]::IsNullOrEmpty($value)) {
+                    $value = $GitDefaultEmail
+                }
             }
             if ([string]::IsNullOrEmpty($value)) {
-                Write-Warn 'Git user.email is unset. Set it with: git config --global user.email "you@example.com"'
+                $emailMissing = $true
             } else {
-                & git config --global user.email $value
+                & git config --global user.email $value | Out-Null
                 Write-Info "Set Git user.email to $value"
             }
         }
+
+        if ($nameMissing -or $emailMissing) {
+            Write-GitIdentityGuidance -NameMissing $nameMissing -EmailMissing $emailMissing
+            return $true
+        }
+        return $false
     }
 
     function Copy-GitConfig {
@@ -769,8 +804,9 @@ usage: setup.ps1 [options]
             Write-Warn "HOLYGRAVITY_GIT_CONFIG_DIR=$gitConfigDir is not a host path; the container can use a named volume, but setup cannot copy the config into it."
         }
 
+        $gitIdentityMissing = $false
         if ($SetupGit -eq '1') {
-            Resolve-GitIdentity
+            $gitIdentityMissing = [bool](Resolve-GitIdentity)
             Copy-GitConfig -RepoRoot $repoRoot
         }
 
@@ -814,6 +850,14 @@ usage: setup.ps1 [options]
         Write-Host "  Password: $password"
         Write-Host ''
         Write-Host "Next: open http://127.0.0.1:${port}/agy and choose '1. Google OAuth'."
+
+        if ($gitIdentityMissing) {
+            Write-Host ''
+            Write-Warn 'Git identity is incomplete: commits will fail until user.name and user.email are set.'
+            Write-Host '  git config --global user.name  "Your Name"'
+            Write-Host '  git config --global user.email "you@example.com"'
+            Write-Host 'Then re-run setup so the config is copied into the container.'
+        }
     } catch {
         Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
         $exitCode = 1

@@ -24,7 +24,8 @@ users) only when they are missing. Set `HOLYGRAVITY_SETUP_PREREQS=0` or pass
 `-SkipPrereqs` to manage those tools yourself.
 
 The setup scripts prompt only for a missing Git identity and copy your global
-Git config into `./data/git` for the container.
+Git config into `./data/git` for the container. Pressing Enter at either prompt
+accepts the defaults: `HolyGravity User` and `mdmt@scigrad.com`.
 
 Prefer the manual path, or need the annotated Compose file? Use the
 [manual quick start](#manual-quick-start).

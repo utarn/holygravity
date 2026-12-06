@@ -69,6 +69,12 @@ test('setup.sh exposes the documented setup contract', () => {
     'HOLYGRAVITY_SETUP_BUILD',
     'HOLYGRAVITY_SETUP_COMPOSE',
     'chmod 700',
+    'HOLYGRAVITY_SETUP_GIT',
+    'HOLYGRAVITY_GIT_NAME',
+    'HOLYGRAVITY_GIT_EMAIL',
+    'HOLYGRAVITY_GIT_CONFIG_DIR',
+    '--skip-git-config',
+    'git config --global',
   ]) {
     assert.ok(script.includes(needle), `setup.sh missing ${needle}`);
   }
@@ -106,6 +112,7 @@ test('setup.sh --no-start writes the default terminal password and a generated P
     'data/gh',
     'data/glab',
     'data/bdata',
+    'data/git',
   ]) {
     assert.ok(existsSync(join(dir, dirName)), `${dirName} missing`);
   }
@@ -704,4 +711,82 @@ test('setup.ps1 treats reboot-required installer exit codes as success when pwsh
 
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), 'True,True,True,False');
+});
+
+test('setup.sh sets a missing Git identity and copies the global config', (t) => {
+  const dir = fixtureRepo(t);
+  const home = mkdtempSync(join(tmpdir(), 'holygravity-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  runSetup(dir, ['--no-start'], {
+    HOME: home,
+    HOLYGRAVITY_GIT_NAME: 'Test User',
+    HOLYGRAVITY_GIT_EMAIL: 'test@example.com',
+  });
+
+  const globalConfig = readFileSync(join(home, '.gitconfig'), 'utf8');
+  assert.match(globalConfig, /name = Test User/);
+  assert.match(globalConfig, /email = test@example.com/);
+  assert.equal(readFileSync(join(dir, 'data', 'git', 'config'), 'utf8'), globalConfig);
+});
+
+test('setup.sh does not overwrite an existing Git identity', (t) => {
+  const dir = fixtureRepo(t);
+  const home = mkdtempSync(join(tmpdir(), 'holygravity-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  writeFileSync(
+    join(home, '.gitconfig'),
+    '[user]\n\tname = Existing Name\n\temail = existing@example.com\n',
+  );
+
+  runSetup(dir, ['--no-start'], {
+    HOME: home,
+    HOLYGRAVITY_GIT_NAME: 'Ignored',
+    HOLYGRAVITY_GIT_EMAIL: 'ignored@example.com',
+  });
+
+  const globalConfig = readFileSync(join(home, '.gitconfig'), 'utf8');
+  assert.match(globalConfig, /name = Existing Name/);
+  assert.match(globalConfig, /email = existing@example.com/);
+  assert.ok(!globalConfig.includes('Ignored'));
+  assert.equal(readFileSync(join(dir, 'data', 'git', 'config'), 'utf8'), globalConfig);
+});
+
+test('setup.sh fills only the missing Git identity field', (t) => {
+  const dir = fixtureRepo(t);
+  const home = mkdtempSync(join(tmpdir(), 'holygravity-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = Existing Name\n');
+
+  runSetup(dir, ['--no-start'], {
+    HOME: home,
+    HOLYGRAVITY_GIT_NAME: 'Ignored',
+    HOLYGRAVITY_GIT_EMAIL: 'new@example.com',
+  });
+
+  const globalConfig = readFileSync(join(home, '.gitconfig'), 'utf8');
+  assert.match(globalConfig, /name = Existing Name/);
+  assert.match(globalConfig, /email = new@example.com/);
+  assert.ok(!globalConfig.includes('Ignored'));
+});
+
+test('setup.sh does not block when the Git identity is missing and no terminal is available', (t) => {
+  if (spawnSync('setsid', ['true']).error) {
+    t.skip('setsid not installed');
+    return;
+  }
+  const dir = fixtureRepo(t);
+  const home = mkdtempSync(join(tmpdir(), 'holygravity-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const result = spawnSync('setsid', ['bash', setupSh, '--no-start'], {
+    cwd: dir,
+    env: { ...process.env, HOME: home, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1' },
+    encoding: 'utf8',
+    timeout: 30000,
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Git user\.name is unset|Git user\.email is unset/);
+  assert.ok(!existsSync(join(dir, 'data', 'git', 'config')));
 });

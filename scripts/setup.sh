@@ -29,6 +29,9 @@ SETUP_REF="${HOLYGRAVITY_SETUP_REF:-main}"
 SETUP_START="${HOLYGRAVITY_SETUP_START:-1}"
 SETUP_BUILD="${HOLYGRAVITY_SETUP_BUILD:-0}"
 SETUP_COMPOSE="${HOLYGRAVITY_SETUP_COMPOSE:-quick}"
+SETUP_GIT="${HOLYGRAVITY_SETUP_GIT:-1}"
+GIT_NAME="${HOLYGRAVITY_GIT_NAME:-}"
+GIT_EMAIL="${HOLYGRAVITY_GIT_EMAIL:-}"
 
 info() { printf '[holygravity-setup] %s\n' "$*"; }
 warn() { printf '[holygravity-setup] WARNING: %s\n' "$*" >&2; }
@@ -51,6 +54,8 @@ usage: setup.sh [options]
                (env HOLYGRAVITY_SETUP_BUILD=1)
   --full       Use docker-compose.full.yaml
                (env HOLYGRAVITY_SETUP_COMPOSE=full)
+  --skip-git-config  Do not configure the Git identity or copy the host config
+               (env HOLYGRAVITY_SETUP_GIT=0)
   --help       Show this help
 USAGE
 }
@@ -77,6 +82,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --full)
       SETUP_COMPOSE=full
+      shift
+      ;;
+    --skip-git-config)
+      SETUP_GIT=0
       shift
       ;;
     -h | --help)
@@ -217,6 +226,75 @@ ensure_dir() {
   info "  $target"
 }
 
+git_config_get() {
+  git config --global --get "$1" 2>/dev/null || true
+}
+
+resolve_git_identity() {
+  local name email value
+  name="$(git_config_get user.name)"
+  email="$(git_config_get user.email)"
+
+  if [ -z "$name" ]; then
+    value="$GIT_NAME"
+    if [ -z "$value" ] && : </dev/tty 2>/dev/null; then
+      printf 'Git user.name: ' >/dev/tty
+      IFS= read -r value </dev/tty || value=""
+    fi
+    if [ -n "$value" ]; then
+      git config --global user.name "$value"
+      info "Set Git user.name to $value"
+    else
+      warn 'Git user.name is unset. Set it with: git config --global user.name "Your Name"'
+    fi
+  fi
+
+  if [ -z "$email" ]; then
+    value="$GIT_EMAIL"
+    if [ -z "$value" ] && : </dev/tty 2>/dev/null; then
+      printf 'Git user.email: ' >/dev/tty
+      IFS= read -r value </dev/tty || value=""
+    fi
+    if [ -n "$value" ]; then
+      git config --global user.email "$value"
+      info "Set Git user.email to $value"
+    else
+      warn 'Git user.email is unset. Set it with: git config --global user.email "you@example.com"'
+    fi
+  fi
+}
+
+copy_git_config() {
+  local repo_root="$1" git_dir target source
+  git_dir="$(env_get .env HOLYGRAVITY_GIT_CONFIG_DIR ./data/git)"
+  case "$git_dir" in
+    /*) target="$git_dir" ;;
+    */*) target="$repo_root/${git_dir#./}" ;;
+    *)
+      warn "HOLYGRAVITY_GIT_CONFIG_DIR=$git_dir is not a host path; skipping the Git config copy."
+      return 0
+      ;;
+  esac
+
+  source=""
+  if [ -f "${HOME:-}/.gitconfig" ]; then
+    source="$HOME/.gitconfig"
+  elif [ -n "${XDG_CONFIG_HOME:-}" ] && [ -f "$XDG_CONFIG_HOME/git/config" ]; then
+    source="$XDG_CONFIG_HOME/git/config"
+  elif [ -f "${HOME:-}/.config/git/config" ]; then
+    source="$HOME/.config/git/config"
+  fi
+
+  if [ -z "$source" ]; then
+    warn 'No host Git config was found to copy.'
+    return 0
+  fi
+
+  mkdir -p "$target"
+  cp "$source" "$target/config"
+  info "Copied Git config to $target/config"
+}
+
 repo_root="$(find_repo_root)"
 
 if [ -z "$repo_root" ]; then
@@ -305,6 +383,25 @@ ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_TERMINAL_STATE ./data/termin
 ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_GH_CONFIG_DIR ./data/gh)" 700
 ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_GLAB_CONFIG_DIR ./data/glab)" 700
 ensure_dir "$repo_root" "$(env_get .env HOLYGRAVITY_BDATA_CONFIG_DIR ./data/bdata)" 700
+
+git_config_dir="$(env_get .env HOLYGRAVITY_GIT_CONFIG_DIR ./data/git)"
+case "$git_config_dir" in
+  */*)
+    ensure_dir "$repo_root" "$git_config_dir" 755
+    ;;
+  *)
+    warn "HOLYGRAVITY_GIT_CONFIG_DIR=$git_config_dir is not a host path; the container can use a named volume, but setup cannot copy the config into it."
+    ;;
+esac
+
+if [ "$SETUP_GIT" = "1" ]; then
+  if command -v git >/dev/null 2>&1; then
+    resolve_git_identity
+    copy_git_config "$repo_root"
+  else
+    warn 'git is not installed; skipping Git identity setup.'
+  fi
+fi
 
 compose_file="docker-compose.yaml"
 if [ "$SETUP_COMPOSE" = "full" ]; then

@@ -23,6 +23,9 @@ Docker Desktop (all users; Docker VMM on a fresh install), and VS Code (all
 users) only when they are missing. Set `HOLYGRAVITY_SETUP_PREREQS=0` or pass
 `-SkipPrereqs` to manage those tools yourself.
 
+The setup scripts prompt only for a missing Git identity and copy your global
+Git config into `./data/git` for the container.
+
 Prefer the manual path, or need the annotated Compose file? Use the
 [manual quick start](#manual-quick-start).
 
@@ -99,7 +102,7 @@ Both scripts accept the same settings as environment variables, which is how
 you pass options through the one-liners (`irm | iex` cannot forward arguments).
 Bash also accepts the equivalent flags.
 
-| Variable | Flag (bash) | Default | Meaning |
+| Variable | Flag | Default | Meaning |
 | --- | --- | --- | --- |
 | `HOLYGRAVITY_SETUP_DIR` | `--dir` | `./holygravity` | Directory to clone into when not already in a checkout. |
 | `HOLYGRAVITY_SETUP_REF` | `--ref` | `main` | Branch or tag to clone. |
@@ -107,6 +110,10 @@ Bash also accepts the equivalent flags.
 | `HOLYGRAVITY_SETUP_BUILD` | `--build` | `0` | Set to `1` to skip the pull and build locally. |
 | `HOLYGRAVITY_SETUP_COMPOSE` | `--full` | `quick` | Set to `full` to use `docker-compose.full.yaml`. |
 | `HOLYGRAVITY_SETUP_PREREQS` | `-SkipPrereqs` (PowerShell) | `1` | Set to `0` to skip installing Git, Docker Desktop, and VS Code on Windows. |
+| `HOLYGRAVITY_SETUP_GIT` | `--skip-git-config` / `-SkipGitConfig` | `1` | Set to `0` to skip Git identity setup and copying the host config. |
+| `HOLYGRAVITY_GIT_NAME` | — | empty | Git `user.name` to set when the host has none. |
+| `HOLYGRAVITY_GIT_EMAIL` | — | empty | Git `user.email` to set when the host has none. |
+| `HOLYGRAVITY_GIT_CONFIG_DIR` | — | `./data/git` | Host directory mounted at `/home/dev/.config/git`; the setup scripts copy the global Git config here. |
 
 On Windows, `HOLYGRAVITY_SETUP_SOURCE_URL` overrides the URL used when a piped
 run relaunches itself elevated.

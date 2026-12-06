@@ -6,7 +6,7 @@
 # project:
 #   - `docker compose -f <file> config -q` validates for both files
 #   - quick/full parity: both services (`holygravity` and `postgres`), terminal
-#     port mapping, the five bind mounts plus the gemini named volume, the
+#     port mapping, the six bind mounts plus the gemini named volume, the
 #     Postgres named volume
 #     (`/var/lib/postgresql`), the active environments, restart, shm_size,
 #     user-defined bridge network, extra_hosts, depends_on, and healthcheck
@@ -70,7 +70,7 @@ TOUCHED_REACH=0
 
 : > "$EMPTY_ENV"
 mkdir -p "$REACH_DIR/workspace" "$REACH_DIR/agent" "$REACH_DIR/terminal" \
-    "$REACH_DIR/gh" "$REACH_DIR/glab" "$REACH_DIR/bdata"
+    "$REACH_DIR/gh" "$REACH_DIR/glab" "$REACH_DIR/bdata" "$REACH_DIR/git"
 
 run_capped() {
     if command -v taskset >/dev/null 2>&1; then
@@ -285,6 +285,7 @@ expected_volumes = {
     "/home/dev/.config/brightdata-cli": os.path.abspath(
         os.path.join(repo_root, "data", "bdata")
     ),
+    "/home/dev/.config/git": os.path.abspath(os.path.join(repo_root, "data", "git")),
 }
 expected_named_volumes = {
     "/home/dev/.gemini": "gemini",
@@ -488,7 +489,7 @@ if errors:
 print(
     "[compose-contract] parity: terminal=127.0.0.1:7681->7681 web=127.0.0.1:8080->8080 "
     "postgres=127.0.0.1:5432->5432 "
-    "mounts=5(quick)+docker.sock(full)+gemini(named) env=13 keys "
+    "mounts=6(quick)+docker.sock(full)+gemini(named) env=13 keys "
     "postgres=19.0-trixie(postgres_data:/var/lib/postgresql,shm=256m,pg_isready) "
     "restart=unless-stopped shm=2g network=bridge(holygravity) extra_hosts=host-gateway"
 )
@@ -542,6 +543,7 @@ check_full_annotations() {
         'HOLYGRAVITY_GH_CONFIG_DIR'
         'HOLYGRAVITY_GLAB_CONFIG_DIR'
         'HOLYGRAVITY_BDATA_CONFIG_DIR'
+        'HOLYGRAVITY_GIT_CONFIG_DIR'
         'HOLYGRAVITY_DOCKER_SOCKET'
         '/var/run/docker.sock'
         'HOLYGRAVITY_IMAGE'

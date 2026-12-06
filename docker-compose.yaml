@@ -13,7 +13,7 @@
 # This is the quick file. docker-compose.full.yaml is the same stack with every
 # option documented inline plus the host Docker socket mount for creating
 # containers from inside HolyGravity; keep the shared contract in sync
-# (tests/compose_contract_smoke.sh checks that services, ports, the five core
+# (tests/compose_contract_smoke.sh checks that services, ports, the six core
 # bind mounts plus the gemini named volume, environment, restart, shm_size,
 # network, healthcheck, and volumes agree).
 #
@@ -81,6 +81,8 @@ services:
       - ${HOLYGRAVITY_GH_CONFIG_DIR:-./data/gh}:/home/dev/.config/gh
       - ${HOLYGRAVITY_GLAB_CONFIG_DIR:-./data/glab}:/home/dev/.config/glab-cli
       - ${HOLYGRAVITY_BDATA_CONFIG_DIR:-./data/bdata}:/home/dev/.config/brightdata-cli
+      # Host Git identity and global config copied by the setup scripts.
+      - ${HOLYGRAVITY_GIT_CONFIG_DIR:-./data/git}:/home/dev/.config/git
     environment:
       - TZ=${TZ:-UTC}
       - PUID=${PUID:-1000}

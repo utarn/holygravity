@@ -15,7 +15,7 @@
 # `docker buildx` inside the container can create sibling containers on the
 # host daemon. docker-compose.yaml is the same stack without the Docker socket
 # mount; the two must agree on both services (holygravity and postgres), the
-# published ports, the five core bind mounts plus the gemini named volume, the
+# published ports, the six core bind mounts plus the gemini named volume, the
 # Postgres named volume,
 # the active environment, the restart policies, shm_size, bridge network, and
 # healthcheck. tests/compose_contract_smoke.sh enforces that parity, so change
@@ -148,6 +148,10 @@ services:
       # Bright Data CLI (`bdata` / `brightdata`) credentials (`credentials.json`,
       # `scrapers.json`). Treat as a credential store (`chmod 700 ./data/bdata`).
       - ${HOLYGRAVITY_BDATA_CONFIG_DIR:-./data/bdata}:/home/dev/.config/brightdata-cli
+
+      # Host Git identity and global configuration copied by the setup
+      # scripts (user.name/user.email plus any aliases or settings).
+      - ${HOLYGRAVITY_GIT_CONFIG_DIR:-./data/git}:/home/dev/.config/git
 
       # Host Docker daemon socket (Docker-out-of-Docker). Allows `docker`,
       # `docker compose`, and `docker buildx` inside the container to build

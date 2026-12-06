@@ -79,3 +79,24 @@ def rewrite_index_html(
             return payload, False
         return inject_keyboard_toggle(decoded).encode("utf-8"), True
     return payload, False
+
+
+INDEX_PATHS = frozenset({"/shell/", "/agy/"})
+
+
+def is_terminal_index(method: str, target: str) -> bool:
+    """True for the GET that returns the terminal frontend HTML."""
+    return method.upper() == "GET" and target.partition("?")[0] in INDEX_PATHS
+
+
+def rewrite_response(
+    method: str,
+    target: str,
+    payload: bytes,
+    content_type: str,
+    content_encoding: str,
+) -> tuple[bytes, bool]:
+    """Rewrite only the terminal index response; pass every other response through."""
+    if not is_terminal_index(method, target):
+        return payload, False
+    return rewrite_index_html(payload, content_type, content_encoding)

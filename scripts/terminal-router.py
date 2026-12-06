@@ -30,7 +30,7 @@ from typing import Optional
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 from multidict import CIMultiDict
 
-from terminal_router_html import rewrite_index_html
+from terminal_router_html import is_terminal_index, rewrite_response
 
 LOGGER = logging.getLogger("terminal-router")
 
@@ -124,14 +124,6 @@ def route(raw_path: str) -> Optional[tuple[str, str]]:
     return None
 
 
-INDEX_PATHS = frozenset({"/shell/", "/agy/"})
-
-
-def is_terminal_index(method: str, target: str) -> bool:
-    """True for the GET that returns the terminal frontend HTML."""
-    return method.upper() == "GET" and target.partition("?")[0] in INDEX_PATHS
-
-
 def forward_request_headers(request: web.Request) -> dict[str, str]:
     headers: dict[str, str] = {}
     for name, value in request.headers.items():
@@ -167,9 +159,11 @@ async def proxy_http(
     url = backend + target
     body = await request.read()
     headers = forward_request_headers(request)
-    if is_terminal_index(request.method, target):
-        # Ask ttyd for the uncompressed index so the keyboard toggle can be
-        # injected; libwebsockets would otherwise stream-compress it.
+    index_request = is_terminal_index(request.method, target)
+    if index_request:
+        # The client may accept gzip, but the index must reach us uncompressed
+        # so the keyboard toggle can be injected. Strip its header and tell
+        # aiohttp not to add its own default Accept-Encoding.
         headers = {
             name: value
             for name, value in headers.items()
@@ -183,6 +177,7 @@ async def proxy_http(
             headers=headers,
             data=body,
             allow_redirects=False,
+            skip_auto_headers=("Accept-Encoding",) if index_request else (),
         ) as upstream:
             response_headers = CIMultiDict()
             for name, value in upstream.headers.items():
@@ -190,7 +185,9 @@ async def proxy_http(
                     continue
                 response_headers.add(name, value)
             payload = await upstream.read()
-            payload, encoding_removed = rewrite_index_html(
+            payload, encoding_removed = rewrite_response(
+                request.method,
+                target,
                 payload,
                 upstream.headers.get("Content-Type", ""),
                 upstream.headers.get("Content-Encoding", ""),

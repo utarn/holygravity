@@ -54,6 +54,34 @@ function rewrite(payloadBase64, contentType, contentEncoding) {
   };
 }
 
+function rewriteResponse(method, target, payloadBase64, contentType, contentEncoding) {
+  const source = [
+    'import base64, json, sys',
+    'sys.path.insert(0, "scripts")',
+    'import terminal_router_html as helper',
+    'request = json.load(sys.stdin)',
+    'body, removed = helper.rewrite_response(',
+    '    request["method"], request["target"], base64.b64decode(request["payload"]),',
+    '    request["type"], request["encoding"])',
+    'json.dump({"body": base64.b64encode(body).decode(), "removed": removed}, sys.stdout)',
+  ].join('\n');
+  const output = runPython(
+    source,
+    JSON.stringify({
+      method,
+      target,
+      payload: payloadBase64,
+      type: contentType,
+      encoding: contentEncoding,
+    }),
+  );
+  const parsed = JSON.parse(output);
+  return {
+    body: Buffer.from(parsed.body, 'base64'),
+    removed: parsed.removed,
+  };
+}
+
 const page = '<html><head><title>t</title></head><body><script>x()</script></body></html>';
 
 test('the injected control hides the keyboard on fine pointers and persists the choice', () => {
@@ -115,6 +143,57 @@ test('unknown content encodings pass through untouched', () => {
   assert.deepEqual(result, { body: Buffer.from(page), removed: false });
 });
 
+test('the index response is rewritten for both endpoints and query strings', () => {
+  for (const target of ['/shell/', '/agy/', '/shell/?arg=x']) {
+    const result = rewriteResponse(
+      'GET',
+      target,
+      Buffer.from(page).toString('base64'),
+      'text/html; charset=utf-8',
+      '',
+    );
+    assert.match(result.body.toString('utf8'), /class="hg-kb-toggle"/);
+    assert.equal(result.removed, false);
+  }
+});
+
+test('gzip-encoded index responses drop the encoding header', () => {
+  const gzipped = runPython(
+    [
+      'import base64, gzip, sys',
+      'sys.stdout.write(base64.b64encode(gzip.compress(sys.stdin.buffer.read())).decode())',
+    ].join('\n'),
+    page,
+  );
+  const result = rewriteResponse(
+    'GET',
+    '/shell/',
+    gzipped,
+    'text/html; charset=utf-8',
+    'gzip',
+  );
+  assert.equal(result.removed, true);
+  assert.match(result.body.toString('utf8'), /hg-kb-toggle/);
+});
+
+test('non-index html (ttyd 404) and HEAD responses pass through untouched', () => {
+  const notFound = '<html><body>404 not found</body></html>';
+  for (const [method, target] of [
+    ['GET', '/shell/nope'],
+    ['GET', '/agy/nope'],
+    ['HEAD', '/shell/'],
+  ]) {
+    const result = rewriteResponse(
+      method,
+      target,
+      Buffer.from(notFound).toString('base64'),
+      'text/html',
+      '',
+    );
+    assert.deepEqual(result, { body: Buffer.from(notFound), removed: false });
+  }
+});
+
 const routerSource = readFileSync(
   fileURLToPath(new URL('../scripts/terminal-router.py', import.meta.url)),
   'utf8',
@@ -125,12 +204,16 @@ const dockerfile = readFileSync(
 );
 
 test('the router imports and calls the HTML rewriter', () => {
-  assert.match(routerSource, /from terminal_router_html import rewrite_index_html/);
-  assert.match(routerSource, /rewrite_index_html\(/);
+  assert.match(
+    routerSource,
+    /from terminal_router_html import is_terminal_index, rewrite_response/,
+  );
+  assert.match(routerSource, /rewrite_response\(/);
+  assert.match(routerSource, /del response_headers\["Content-Encoding"\]/);
 });
 
-test('the router requests the terminal index without content encoding', () => {
-  assert.match(routerSource, /INDEX_PATHS/);
+test('the router skips aiohttp default headers for the terminal index', () => {
+  assert.match(routerSource, /skip_auto_headers=\("Accept-Encoding",\)/);
   assert.match(routerSource, /accept-encoding/i);
 });
 

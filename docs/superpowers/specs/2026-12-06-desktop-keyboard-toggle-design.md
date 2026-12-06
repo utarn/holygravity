@@ -55,13 +55,18 @@ Inject a self-contained snippet into the terminal index response inside
 
 Router changes:
 
-- For the index GET (upstream `text/html` response), strip
-  `Accept-Encoding` from the forwarded request.
+- For the index GET, strip `Accept-Encoding` from the forwarded request and
+  pass `skip_auto_headers=("Accept-Encoding",)` so aiohttp does not add its own
+  default; otherwise libwebsockets receives `gzip, deflate` and compresses the
+  page anyway.
 - If the response is still compressed (defense in depth), decompress gzip
   before injecting; skip injection for unknown encodings and log it.
 - Replace upstream `content-length`/`content-encoding` headers with the
   rewritten body's length (aiohttp computes it for `web.Response`).
-- Inject before `</body>`; leave all other responses untouched.
+- Inject only for the terminal index (`GET /shell/` or `/agy/`, optionally with
+  a query): the style before `</head>` and the control before `</body>`; leave
+  every other response, including ttyd's HTML 404 pages, byte-for-byte
+  untouched.
 
 The alternative (patch `html/src` and rebuild with npm, or rewrite the gzipped
 `src/html.h` blob) was rejected: it forks a pinned third-party artifact and

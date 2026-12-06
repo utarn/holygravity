@@ -180,6 +180,19 @@ test('setup.ps1 exists and exposes the documented setup contract', () => {
     'HOLYGRAVITY_SETUP_BUILD',
     'HOLYGRAVITY_SETUP_COMPOSE',
     'icacls',
+    'Start-Process',
+    '-Verb RunAs',
+    '-NoExit',
+    'winget',
+    'Git.Git',
+    'Docker.DockerDesktop',
+    'Microsoft.VisualStudioCode',
+    '--backend=docker-vmm',
+    'HOLYGRAVITY_SETUP_PREREQS',
+    '-SkipPrereqs',
+    'Get-MissingPrereqs',
+    'Test-PendingReboot',
+    'Update-SessionPath',
   ]) {
     assert.ok(script.includes(needle), `setup.ps1 missing ${needle}`);
   }
@@ -527,6 +540,21 @@ test('setup.ps1 refuses to run as root unless HOLYGRAVITY_SETUP_ALLOW_ROOT=1 whe
     { cwd: dir, env: { ...env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1' }, encoding: 'utf8' },
   );
   assert.equal(allowed.status, 0, allowed.stderr);
+});
+
+test('setup.ps1 accepts -SkipPrereqs on non-Windows when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const dir = fixtureRepo(t);
+  const result = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart', '-SkipPrereqs'],
+    { cwd: dir, env: { ...process.env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1' }, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(existsSync(join(dir, 'workspace')));
 });
 
 test('setup.ps1 does not leak state when invoked through iex when pwsh is available', (t) => {

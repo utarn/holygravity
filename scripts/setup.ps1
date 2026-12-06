@@ -44,6 +44,8 @@
     $SetupStart = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_START' '1'
     $SetupBuild = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_BUILD' '0'
     $SetupCompose = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_COMPOSE' 'quick'
+    $SetupPrereqs = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_PREREQS' '1'
+    $SetupSourceUrl = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_SOURCE_URL' ''
 
     function Write-Info {
         param([string]$Message)
@@ -69,6 +71,8 @@ usage: setup.ps1 [options]
                (env HOLYGRAVITY_SETUP_BUILD=1)
   -Full       Use docker-compose.full.yaml
                (env HOLYGRAVITY_SETUP_COMPOSE=full)
+  -SkipPrereqs Do not install Git, Docker Desktop, or VS Code
+               (env HOLYGRAVITY_SETUP_PREREQS=0)
   -Help       Show this help
 '@
     }
@@ -155,6 +159,243 @@ usage: setup.ps1 [options]
         # outside the checkout and Compose keeps .env.example's local image tag.
         $resolved = (Resolve-Path -LiteralPath $Path).Path
         [System.IO.File]::WriteAllText($resolved, $text, $utf8)
+    }
+
+    function Test-IsElevated {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+        return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    }
+
+    function Get-DockerDesktopPath {
+        $candidates = @()
+        if ($env:ProgramFiles) {
+            $candidates += (Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe')
+        }
+        if ($env:LOCALAPPDATA) {
+            $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\Docker Desktop.exe')
+        }
+        foreach ($candidate in $candidates) {
+            if (Test-Path -LiteralPath $candidate) {
+                return $candidate
+            }
+        }
+        return $null
+    }
+
+    function Test-PrereqMissing {
+        param([string]$Tool)
+        switch ($Tool) {
+            'Git' {
+                if (Get-Command git -ErrorAction SilentlyContinue) { return $false }
+                if ($env:ProgramFiles -and (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'Git\cmd\git.exe'))) { return $false }
+                return $true
+            }
+            'Docker' {
+                if (Get-DockerDesktopPath) { return $false }
+                if (Get-Service -Name 'com.docker.service' -ErrorAction SilentlyContinue) { return $false }
+                return $true
+            }
+            'VSCode' {
+                if (Get-Command code -ErrorAction SilentlyContinue) { return $false }
+                if ($env:ProgramFiles -and (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'Microsoft VS Code\Code.exe'))) { return $false }
+                return $true
+            }
+        }
+        return $true
+    }
+
+    function Get-MissingPrereqs {
+        $missing = @()
+        foreach ($tool in @('Git', 'Docker', 'VSCode')) {
+            if (Test-PrereqMissing -Tool $tool) { $missing += $tool }
+        }
+        return $missing
+    }
+
+    function Format-ArgumentToken {
+        param([string]$Value)
+        if ($Value -match '[\s"'']') {
+            return "'" + ($Value -replace "'", "''") + "'"
+        }
+        return $Value
+    }
+
+    function Invoke-ElevatedRelaunch {
+        param([string[]]$ForwardArgs)
+        $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        if (-not (Test-Path -LiteralPath $shell)) { $shell = 'powershell.exe' }
+        $forward = ''
+        foreach ($item in $ForwardArgs) {
+            $forward += ' ' + (Format-ArgumentToken ([string]$item))
+        }
+        if ($PSCommandPath) {
+            $target = "& '" + ($PSCommandPath -replace "'", "''") + "'" + $forward
+        } else {
+            $url = $SetupSourceUrl
+            if (-not $url) {
+                $url = 'https://raw.githubusercontent.com/utarn/holygravity/' + $SetupRef + '/scripts/setup.ps1'
+            }
+            $target = "irm '" + ($url -replace "'", "''") + "' | iex"
+        }
+        $arguments = '-NoProfile -ExecutionPolicy Bypass -NoExit -Command "' + ($target -replace '"', '\"') + '"'
+        try {
+            Start-Process -FilePath $shell -Verb RunAs -ArgumentList $arguments | Out-Null
+        } catch {
+            throw 'Administrator rights are required to install the missing prerequisites. Re-run this script from an elevated PowerShell.'
+        }
+    }
+
+    function Update-SessionPath {
+        $parts = @()
+        $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        if ($machinePath) { $parts += $machinePath }
+        if ($userPath) { $parts += $userPath }
+        $env:Path = ($parts -join ';')
+        $extras = @()
+        if ($env:ProgramFiles) {
+            $extras += (Join-Path $env:ProgramFiles 'Git\cmd')
+            $extras += (Join-Path $env:ProgramFiles 'Docker\Docker\resources\bin')
+            $extras += (Join-Path $env:ProgramFiles 'Microsoft VS Code\bin')
+        }
+        foreach ($extra in $extras) {
+            if ((Test-Path -LiteralPath $extra) -and ($env:Path -notlike "*$extra*")) {
+                $env:Path = "$extra;$env:Path"
+            }
+        }
+    }
+
+    function Get-GitInstallerUrl {
+        $pattern = '^Git-.*-64-bit\.exe$'
+        if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $pattern = '^Git-.*-arm64\.exe$' }
+        $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/git-for-windows/git/releases/latest' -Headers @{ 'User-Agent' = 'holygravity-setup' } -UseBasicParsing
+        $asset = $release.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
+        if (-not $asset) { throw 'Could not find the Git for Windows installer.' }
+        return $asset.browser_download_url
+    }
+
+    function Get-VSCodeInstallerUrl {
+        $arch = 'win32-x64'
+        if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $arch = 'win32-arm64' }
+        return "https://update.code.visualstudio.com/latest/$arch/stable"
+    }
+
+    function Get-DockerInstallerUrl {
+        $arch = 'amd64'
+        if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $arch = 'arm64' }
+        return "https://desktop.docker.com/win/main/$arch/Docker%20Desktop%20Installer.exe"
+    }
+
+    function Install-WithWinget {
+        param([string]$Tool)
+        $winget = Get-Command winget -ErrorAction SilentlyContinue
+        if (-not $winget) { return $false }
+        $common = @('--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+        switch ($Tool) {
+            'Git' {
+                $id = 'Git.Git'
+                $extra = @('--scope', 'machine')
+            }
+            'VSCode' {
+                $id = 'Microsoft.VisualStudioCode'
+                $extra = @('--scope', 'machine')
+            }
+            'Docker' {
+                $id = 'Docker.DockerDesktop'
+                $custom = '--accept-license --always-run-service'
+                if ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64') {
+                    $custom = '--accept-license --backend=docker-vmm --always-run-service'
+                } else {
+                    Write-Warn 'Docker VMM requires x86_64; installing Docker Desktop with its default backend.'
+                }
+                $extra = @('--scope', 'machine', '--custom', $custom)
+            }
+            default { return $false }
+        }
+        Write-Info "Installing $Tool with winget ($id)"
+        & $winget.Source install --id $id @extra @common
+        return ($LASTEXITCODE -eq 0)
+    }
+
+    function Install-Direct {
+        param([string]$Tool)
+        $work = Join-Path $env:TEMP ('holygravity-' + $Tool + '-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force -Path $work | Out-Null
+        try {
+            switch ($Tool) {
+                'Git' {
+                    $url = Get-GitInstallerUrl
+                    $exe = Join-Path $work 'git-installer.exe'
+                    $installerArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-')
+                }
+                'VSCode' {
+                    $url = Get-VSCodeInstallerUrl
+                    $exe = Join-Path $work 'vscode-installer.exe'
+                    $installerArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/MERGETASKS=!runcode')
+                }
+                'Docker' {
+                    $url = Get-DockerInstallerUrl
+                    $exe = Join-Path $work 'docker-installer.exe'
+                    $installerArgs = @('install', '--quiet', '--accept-license')
+                    if ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64') {
+                        $installerArgs += '--backend=docker-vmm'
+                    }
+                    $installerArgs += '--always-run-service'
+                }
+                default { throw "unknown prerequisite: $Tool" }
+            }
+            Write-Info "Downloading the $Tool installer"
+            Invoke-WebRequest -Uri $url -OutFile $exe -UseBasicParsing
+            Write-Info "Running the $Tool installer"
+            $process = Start-Process -FilePath $exe -ArgumentList $installerArgs -Wait -PassThru
+            if ($process.ExitCode -ne 0) {
+                throw "$Tool installer exited with code $($process.ExitCode)."
+            }
+        } finally {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    function Install-Prereq {
+        param([string]$Tool)
+        $installed = $false
+        if (Install-WithWinget -Tool $Tool) {
+            Update-SessionPath
+            $installed = -not (Test-PrereqMissing -Tool $Tool)
+        }
+        if (-not $installed) {
+            Install-Direct -Tool $Tool
+            Update-SessionPath
+            $installed = -not (Test-PrereqMissing -Tool $Tool)
+        }
+        if (-not $installed) {
+            throw "Could not install $Tool. Install it manually, then re-run this script."
+        }
+    }
+
+    function Test-PendingReboot {
+        if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') {
+            return $true
+        }
+        $rename = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -ErrorAction SilentlyContinue
+        return [bool]$rename
+    }
+
+    function Start-DockerDesktop {
+        param([int]$WaitSeconds = 180)
+        $exe = Get-DockerDesktopPath
+        if (-not $exe) { return $false }
+        if (-not (Get-Process -Name 'Docker Desktop' -ErrorAction SilentlyContinue)) {
+            Write-Info 'Starting Docker Desktop'
+            Start-Process -FilePath $exe | Out-Null
+        }
+        for ($elapsed = 0; $elapsed -lt $WaitSeconds; $elapsed += 5) {
+            Start-Sleep -Seconds 5
+            & docker info *> $null
+            if ($LASTEXITCODE -eq 0) { return $true }
+        }
+        return $false
     }
 
     function Get-RepoRoot {
@@ -248,11 +489,38 @@ usage: setup.ps1 [options]
                 $SetupBuild = '1'
             } elseif ($argument -eq '-Full') {
                 $SetupCompose = 'full'
+            } elseif ($argument -eq '-SkipPrereqs') {
+                $SetupPrereqs = '0'
             } elseif ($argument -eq '-Help' -or $argument -eq '--help') {
                 Show-Usage
                 return
             } else {
                 throw "unknown argument: $argument (try -Help)"
+            }
+        }
+
+        if ($SetupPrereqs -eq '1' -and $env:OS -eq 'Windows_NT') {
+            $missingPrereqs = @(Get-MissingPrereqs)
+            if ($missingPrereqs.Count -gt 0) {
+                if (-not (Test-IsElevated)) {
+                    Write-Info ("Missing " + ($missingPrereqs -join ', ') + '; relaunching elevated (one UAC prompt).')
+                    Invoke-ElevatedRelaunch -ForwardArgs $argList
+                    return
+                }
+                foreach ($tool in $missingPrereqs) {
+                    Install-Prereq -Tool $tool
+                }
+                Update-SessionPath
+                $stillMissing = @(Get-MissingPrereqs)
+                if ($stillMissing.Count -gt 0) {
+                    throw ("Could not install: " + ($stillMissing -join ', ') + '. Install manually, then re-run this script.')
+                }
+                if (($missingPrereqs -contains 'Docker') -and (Test-PendingReboot)) {
+                    Write-Warn 'A reboot is required to finish enabling Docker Desktop and Docker VMM.'
+                    if ($SetupStart -eq '1') {
+                        throw 'Reboot Windows, then re-run setup.ps1.'
+                    }
+                }
             }
         }
 
@@ -309,6 +577,11 @@ usage: setup.ps1 [options]
                 throw 'Docker Compose v2 is required. Install it: https://docs.docker.com/compose/install/'
             }
             & docker info *> $null
+            if ($LASTEXITCODE -ne 0 -and $env:OS -eq 'Windows_NT' -and $SetupPrereqs -eq '1') {
+                if (Start-DockerDesktop -WaitSeconds 180) {
+                    & docker info *> $null
+                }
+            }
             if ($LASTEXITCODE -ne 0) {
                 throw 'The Docker daemon is not reachable. Start Docker Desktop or the docker service.'
             }

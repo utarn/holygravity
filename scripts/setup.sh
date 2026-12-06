@@ -196,14 +196,24 @@ env_get() {
 }
 
 # Set KEY=VALUE in an env file without executing it. Replaces the first
-# matching line or appends.
+# matching line or appends, preserving the file's line endings.
 env_set() {
-  local file="$1" key="$2" value="$3" tmp
+  local file="$1" key="$2" value="$3" tmp cr
   tmp="$(mktemp "${TMPDIR:-/tmp}/holygravity-env.XXXXXX")"
-  awk -v k="$key" -v v="$value" '
+  cr=""
+  if grep -q $'\r$' "$file" 2>/dev/null; then
+    cr=$'\r'
+  fi
+  awk -v k="$key" -v v="$value" -v cr="$cr" '
     BEGIN { done = 0 }
-    $0 ~ "^[[:space:]]*" k "=" && done == 0 { print k "=" v; done = 1; next }
+    $0 ~ "^[[:space:]]*" k "=" && done == 0 {
+      sub(/\r$/, "", $0)
+      print k "=" v cr
+      done = 1
+      next
+    }
     { print }
+    END { if (!done) print k "=" v cr }
   ' "$file" >"$tmp"
   mv "$tmp" "$file"
 }
@@ -319,6 +329,13 @@ if [ -z "$repo_root" ]; then
   repo_root="$(cd "$target" && pwd)"
 fi
 
+if [ -d "$repo_root/.git" ] && command -v git >/dev/null 2>&1; then
+  info "Refreshing the checkout with git pull --ff-only"
+  if ! git -C "$repo_root" pull --ff-only; then
+    warn "git pull --ff-only failed; using the current checkout"
+  fi
+fi
+
 cd "$repo_root"
 info "Repository root: $repo_root"
 
@@ -359,11 +376,11 @@ else
       ;;
   esac
   existing_image="$(env_get .env HOLYGRAVITY_IMAGE holygravity:local)"
-  if [ "$SETUP_BUILD" != "1" ] &&
-    { [ -z "$existing_image" ] || [ "$existing_image" = "holygravity:local" ]; }; then
-    warn "Existing .env pins HOLYGRAVITY_IMAGE=${existing_image:-holygravity:local}, so the pull uses the local tag. Delete .env or set HOLYGRAVITY_IMAGE=$image to pull the published image."
+  if [ "$existing_image" != "$image" ]; then
+    env_set .env HOLYGRAVITY_IMAGE "$image"
+    info "Updated HOLYGRAVITY_IMAGE to $image"
   fi
-  info "Using existing .env (left unchanged)"
+  info "Using existing .env (other values left unchanged)"
 fi
 
 info "Creating bind-mount roots:"

@@ -137,7 +137,24 @@ usage: setup.ps1 [options]
 
     function Set-EnvValue {
         param([string]$Path, [string]$Key, [string]$Value)
-        $lines = @(Get-Content -LiteralPath $Path)
+        # [System.IO.File] resolves a relative path against the *process* working
+        # directory, which PowerShell's Push-Location does not update. The
+        # one-liner starts in the caller's directory (not the clone), so resolve
+        # through the PowerShell provider first; otherwise .env is written
+        # outside the checkout and Compose keeps .env.example's local image tag.
+        $resolved = (Resolve-Path -LiteralPath $Path).Path
+        $raw = [System.IO.File]::ReadAllText($resolved)
+        $newline = "`n"
+        if ($raw.Contains("`r`n")) { $newline = "`r`n" }
+
+        $lines = @()
+        if ($raw.Length -gt 0) {
+            $lines = @($raw -split "`r?`n")
+            if ($lines.Count -gt 0 -and $lines[$lines.Count - 1] -eq '') {
+                $lines = @($lines | Select-Object -First ($lines.Count - 1))
+            }
+        }
+
         $pattern = '^\s*' + [regex]::Escape($Key) + '='
         $found = $false
         for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -147,22 +164,16 @@ usage: setup.ps1 [options]
                 break
             }
         }
-        $text = ($lines -join "`n")
+        $text = ($lines -join $newline)
         if ($found) {
-            $text += "`n"
+            $text += $newline
         } else {
-            if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) {
-                $text += "`n"
+            if ($text.Length -gt 0 -and -not $text.EndsWith($newline)) {
+                $text += $newline
             }
-            $text += "$Key=$Value`n"
+            $text += "$Key=$Value$newline"
         }
         $utf8 = New-Object System.Text.UTF8Encoding($false)
-        # [System.IO.File] resolves a relative path against the *process* working
-        # directory, which PowerShell's Push-Location does not update. The
-        # one-liner starts in the caller's directory (not the clone), so resolve
-        # through the PowerShell provider first; otherwise .env is written
-        # outside the checkout and Compose keeps .env.example's local image tag.
-        $resolved = (Resolve-Path -LiteralPath $Path).Path
         [System.IO.File]::WriteAllText($resolved, $text, $utf8)
     }
 
@@ -672,6 +683,15 @@ usage: setup.ps1 [options]
             $repoRoot = (Resolve-Path -LiteralPath $target).Path
         }
 
+        if ((Test-Path -LiteralPath (Join-Path $repoRoot '.git')) -and
+            (Get-Command git -ErrorAction SilentlyContinue)) {
+            Write-Info 'Refreshing the checkout with git pull --ff-only'
+            & git -C $repoRoot pull --ff-only
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warn 'git pull --ff-only failed; using the current checkout.'
+            }
+        }
+
         Push-Location $repoRoot
         $pushed = $true
         Write-Info "Repository root: $repoRoot"
@@ -722,10 +742,11 @@ usage: setup.ps1 [options]
                 Write-Warn 'Existing .env uses the public default TTYD_PASSWORD. Change it before exposing the terminal.'
             }
             $existingImage = Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_IMAGE' -Default 'holygravity:local'
-            if ($SetupBuild -ne '1' -and ($existingImage -eq 'holygravity:local' -or $existingImage -eq '')) {
-                Write-Warn "Existing .env pins HOLYGRAVITY_IMAGE=$existingImage, so the pull uses the local tag. Delete .env or set HOLYGRAVITY_IMAGE=$image to pull the published image."
+            if ($existingImage -ne $image) {
+                Set-EnvValue -Path '.env' -Key 'HOLYGRAVITY_IMAGE' -Value $image
+                Write-Info "Updated HOLYGRAVITY_IMAGE to $image"
             }
-            Write-Info 'Using existing .env (left unchanged)'
+            Write-Info 'Using existing .env (other values left unchanged)'
         }
 
         Write-Info 'Creating bind-mount roots:'

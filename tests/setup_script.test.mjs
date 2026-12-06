@@ -75,6 +75,8 @@ test('setup.sh exposes the documented setup contract', () => {
     'HOLYGRAVITY_GIT_CONFIG_DIR',
     '--skip-git-config',
     'git config --global',
+    'git pull --ff-only',
+    'Updated HOLYGRAVITY_IMAGE',
   ]) {
     assert.ok(script.includes(needle), `setup.sh missing ${needle}`);
   }
@@ -206,6 +208,8 @@ test('setup.ps1 exists and exposes the documented setup contract', () => {
     'git config --global',
     'Resolve-GitIdentity',
     'Copy-GitConfig',
+    'git pull --ff-only',
+    'Updated HOLYGRAVITY_IMAGE',
   ]) {
     assert.ok(script.includes(needle), `setup.ps1 missing ${needle}`);
   }
@@ -895,4 +899,156 @@ test('setup.ps1 warns without prompting when stdin is redirected and the identit
     /Git user\.name is unset|Git user\.email is unset/,
   );
   assert.ok(!existsSync(join(dir, 'data', 'git', 'config')));
+});
+
+function checkoutFixture(t) {
+  const origin = mkdtempSync(join(tmpdir(), 'holygravity-origin-'));
+  const parent = mkdtempSync(join(tmpdir(), 'holygravity-clone-'));
+  const dir = join(parent, 'holygravity');
+  t.after(() => {
+    rmSync(origin, { recursive: true, force: true });
+    rmSync(parent, { recursive: true, force: true });
+  });
+  for (const file of ['.env.example', 'docker-compose.yaml', 'VERSION']) {
+    cpSync(join(root, file), join(origin, file));
+  }
+  const git = (args) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
+      { cwd: origin, encoding: 'utf8' },
+    );
+  git(['init', '-q']);
+  git(['add', '.']);
+  git(['commit', '-qm', 'initial']);
+  execFileSync('git', ['clone', '-q', origin, dir], { encoding: 'utf8' });
+  writeFileSync(join(origin, 'refresh-marker.txt'), 'refreshed\n');
+  git(['add', 'refresh-marker.txt']);
+  git(['commit', '-qm', 'refresh']);
+  return dir;
+}
+
+test('setup.sh refreshes an existing checkout with git pull --ff-only', (t) => {
+  const dir = checkoutFixture(t);
+
+  runSetup(dir, ['--no-start'], { HOLYGRAVITY_SETUP_GIT: '0' });
+
+  assert.ok(existsSync(join(dir, 'refresh-marker.txt')), 'setup.sh must pull the checkout');
+});
+
+test('setup.sh updates a non-latest HOLYGRAVITY_IMAGE in an existing .env', (t) => {
+  const dir = fixtureRepo(t);
+  writeFileSync(
+    join(dir, '.env'),
+    [
+      'TTYD_PASSWORD=keep-me',
+      'HOLYGRAVITY_IMAGE=registry2.zarimpun.com/ddmt/holygravity:1.0.0',
+      '',
+    ].join('\n'),
+  );
+
+  runSetup(dir, ['--no-start'], { HOLYGRAVITY_SETUP_GIT: '0' });
+
+  const envText = readFileSync(join(dir, '.env'), 'utf8');
+  assert.equal(
+    envValue(envText, 'HOLYGRAVITY_IMAGE'),
+    'registry2.zarimpun.com/ddmt/holygravity:latest',
+  );
+  assert.equal(envValue(envText, 'TTYD_PASSWORD'), 'keep-me');
+});
+
+test('setup.sh leaves an existing latest HOLYGRAVITY_IMAGE untouched', (t) => {
+  const dir = fixtureRepo(t);
+  const original = [
+    'TTYD_PASSWORD=keep-me',
+    'HOLYGRAVITY_IMAGE=registry2.zarimpun.com/ddmt/holygravity:latest',
+    '',
+  ].join('\n');
+  writeFileSync(join(dir, '.env'), original);
+
+  runSetup(dir, ['--no-start'], { HOLYGRAVITY_SETUP_GIT: '0' });
+
+  assert.equal(readFileSync(join(dir, '.env'), 'utf8'), original);
+});
+
+test('setup.ps1 refreshes an existing checkout with git pull --ff-only when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const dir = checkoutFixture(t);
+
+  const result = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
+    {
+      cwd: dir,
+      env: { ...process.env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1', HOLYGRAVITY_SETUP_GIT: '0' },
+      encoding: 'utf8',
+    },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(existsSync(join(dir, 'refresh-marker.txt')), 'setup.ps1 must pull the checkout');
+});
+
+test('setup.ps1 updates a non-latest HOLYGRAVITY_IMAGE in an existing .env when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const dir = fixtureRepo(t);
+  writeFileSync(
+    join(dir, '.env'),
+    [
+      'TTYD_PASSWORD=keep-me',
+      'HOLYGRAVITY_IMAGE=registry2.zarimpun.com/ddmt/holygravity:1.0.0',
+      '',
+    ].join('\n'),
+  );
+
+  const result = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
+    {
+      cwd: dir,
+      env: { ...process.env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1', HOLYGRAVITY_SETUP_GIT: '0' },
+      encoding: 'utf8',
+    },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  const envText = readFileSync(join(dir, '.env'), 'utf8');
+  assert.equal(
+    envValue(envText, 'HOLYGRAVITY_IMAGE'),
+    'registry2.zarimpun.com/ddmt/holygravity:latest',
+  );
+  assert.equal(envValue(envText, 'TTYD_PASSWORD'), 'keep-me');
+});
+
+test('setup.ps1 leaves an existing latest HOLYGRAVITY_IMAGE untouched when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const dir = fixtureRepo(t);
+  const original = [
+    'TTYD_PASSWORD=keep-me',
+    'HOLYGRAVITY_IMAGE=registry2.zarimpun.com/ddmt/holygravity:latest',
+    '',
+  ].join('\n');
+  writeFileSync(join(dir, '.env'), original);
+
+  const result = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
+    {
+      cwd: dir,
+      env: { ...process.env, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1', HOLYGRAVITY_SETUP_GIT: '0' },
+      encoding: 'utf8',
+    },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(dir, '.env'), 'utf8'), original);
 });

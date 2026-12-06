@@ -8,13 +8,21 @@ dependency-free so it can be unit tested without aiohttp.
 from __future__ import annotations
 
 import gzip
+from html import escape
 
 KEYBOARD_TOGGLE_MARKER = "hg-kb-toggle"
+
+THAI_KEYBOARD_MARKER = "hg-th-keyboard"
 
 _STYLE_BLOCK = """<style>
 html.hg-kb-hidden .keyboard{display:none!important}
 .hg-kb-toggle{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:10px;z-index:50;width:34px;height:30px;border:1px solid #555;border-radius:6px;background:rgba(45,45,45,.75);color:#eee;font-size:16px;line-height:1;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;padding:0}
 .hg-kb-toggle:active{background:rgba(90,90,90,.85)}
+.hg-th-keyboard{display:none;gap:4px;padding:4px;padding-bottom:calc(4px + env(safe-area-inset-bottom,0px))}
+html.hg-th-active:not(.hg-kb-hidden) .hg-th-keyboard{display:flex}
+html.hg-th-active .keyboard:not(.hg-th-keyboard){display:none!important}
+.hg-th-keyboard .kb-row{gap:4px}
+.hg-th-keyboard .kb-key{font-size:15px}
 </style>"""
 
 _CONTROL_BLOCK = """<button type="button" class="hg-kb-toggle" aria-label="Toggle keyboard" aria-pressed="true">⌨</button>
@@ -40,6 +48,60 @@ _CONTROL_BLOCK = """<button type="button" class="hg-kb-toggle" aria-label="Toggl
 </script>"""
 
 
+THAI_NUMBER_ROW = (
+    ("ๅ", "+"), ("/", "๑"), ("-", "๒"), ("ภ", "๓"), ("ถ", "๔"), ("ุ", "ู"),
+    ("ึ", "฿"), ("ค", "๕"), ("ต", "๖"), ("จ", "๗"), ("ข", "๘"), ("ช", "๙"),
+)
+THAI_TOP_ROW = (
+    ("ๆ", "๐"), ("ไ", '"'), ("ำ", "ฎ"), ("พ", "ฑ"), ("ะ", "ฐ"), ("ั", "ํ"),
+    ("ี", "๊"), ("ร", "ณ"), ("น", "ฯ"), ("ย", "ญ"), ("บ", "ธ"), ("ล", ","),
+)
+THAI_HOME_ROW = (
+    ("ฟ", "ฤ"), ("ห", "ฆ"), ("ก", "ฏ"), ("ด", "โ"), ("เ", "ฌ"), ("้", "็"),
+    ("่", "๋"), ("า", "ษ"), ("ส", "ศ"), ("ว", "ซ"), ("ง", "."),
+)
+THAI_BOTTOM_ROW = (
+    ("ผ", "("), ("ป", ")"), ("แ", "ฉ"), ("อ", "ฮ"), ("ิ", "ฺ"), ("ื", "์"),
+    ("ท", "?"), ("ม", "ฒ"), ("ใ", "ฬ"), ("ฝ", "ฦ"),
+)
+
+_THAI_CONTROL_ROW = """<div class="kb-row">
+  <button type="button" class="kb-key kb-wide" data-key="shift">Shift</button>
+  <button type="button" class="kb-key kb-wide" data-key="backspace">Bksp</button>
+  <button type="button" class="kb-key kb-space" data-char=" " data-shift=" "> </button>
+  <button type="button" class="kb-key kb-enter" data-key="enter">Enter</button>
+</div>"""
+
+
+def _thai_key(unshifted: str, shifted: str) -> str:
+    char = escape(unshifted)
+    return (
+        f'<button type="button" class="kb-key" '
+        f'data-char="{char}" data-shift="{escape(shifted)}">{char}</button>'
+    )
+
+
+def _thai_row(pairs: tuple[tuple[str, str], ...]) -> str:
+    return '<div class="kb-row">' + "".join(
+        _thai_key(unshifted, shifted) for unshifted, shifted in pairs
+    ) + "</div>"
+
+
+def thai_keyboard_html() -> str:
+    """Render the hidden Kedmanee keyboard panel."""
+    rows = [
+        _thai_row(THAI_NUMBER_ROW),
+        _thai_row(THAI_TOP_ROW),
+        _thai_row(THAI_HOME_ROW),
+        _thai_row(THAI_BOTTOM_ROW),
+        _THAI_CONTROL_ROW,
+    ]
+    return (
+        '<div class="keyboard hg-th-keyboard" aria-label="Thai keyboard" '
+        'aria-hidden="true">' + "".join(rows) + "</div>"
+    )
+
+
 def _insert_before(html: str, anchor: str, block: str) -> tuple[bool, str]:
     index = html.lower().find(anchor)
     if index == -1:
@@ -54,6 +116,9 @@ def inject_keyboard_toggle(html: str) -> str:
     inserted, html = _insert_before(html, "</head>", _STYLE_BLOCK)
     if not inserted:
         html = _STYLE_BLOCK + html
+    inserted, html = _insert_before(html, "</body>", thai_keyboard_html())
+    if not inserted:
+        html = html + thai_keyboard_html()
     inserted, html = _insert_before(html, "</body>", _CONTROL_BLOCK)
     if not inserted:
         html = html + _CONTROL_BLOCK

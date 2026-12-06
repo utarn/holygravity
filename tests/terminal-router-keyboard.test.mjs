@@ -111,6 +111,7 @@ test('injection is idempotent', () => {
   const twice = inject(once);
   assert.equal(twice, once);
   assert.equal(twice.match(/class="hg-kb-toggle"/g).length, 1);
+  assert.equal(twice.match(/class="keyboard hg-th-keyboard"/g).length, 1);
 });
 
 test('documents without head or body anchors still get one control', () => {
@@ -222,4 +223,38 @@ test('the image ships the helper next to the router', () => {
     dockerfile,
     /COPY scripts\/terminal_router_html\.py \/usr\/local\/bin\/terminal_router_html\.py/,
   );
+});
+
+test('the Thai keyboard ships the full Kedmanee layout', () => {
+  const html = inject(page);
+  const start = html.indexOf('class="keyboard hg-th-keyboard"');
+  assert.ok(start >= 0, 'Thai keyboard container missing');
+  const block = html.slice(start, html.indexOf('</script>', start));
+  assert.equal((block.match(/<div class="kb-row">/g) || []).length, 5);
+  for (const pair of [
+    'data-char="ๅ" data-shift="+"',
+    'data-char="/" data-shift="๑"',
+    'data-char="ๆ" data-shift="๐"',
+    'data-char="ไ" data-shift="&quot;"',
+    'data-char="ฟ" data-shift="ฤ"',
+    'data-char="ผ" data-shift="("',
+    'data-char="ฝ" data-shift="ฦ"',
+  ]) {
+    assert.ok(block.includes(pair), `Kedmanee key missing: ${pair}`);
+  }
+  for (const control of ['data-key="shift"', 'data-key="backspace"', 'data-key="enter"', 'kb-space']) {
+    assert.ok(block.includes(control), `control missing: ${control}`);
+  }
+});
+
+test('the Thai keyboard is hidden until Thai mode is active', () => {
+  const html = inject(page);
+  for (const rule of [
+    '.hg-th-keyboard{display:none',
+    'html.hg-th-active:not(.hg-kb-hidden) .hg-th-keyboard{display:flex}',
+    'html.hg-th-active .keyboard:not(.hg-th-keyboard){display:none!important}',
+    '.hg-th-keyboard .kb-key{font-size:15px}',
+  ]) {
+    assert.ok(html.includes(rule), `style missing: ${rule}`);
+  }
 });

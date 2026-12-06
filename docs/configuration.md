@@ -165,7 +165,8 @@ and `7683` (`agy`). They are never published to the host; only the router on
 `7681` is. The mobile-friendly frontend is served on the same URLs, so a phone
 can use `/shell` and `/agy` with the on-screen keyboard and touch selection. On
 mouse-driven screens the keyboard starts hidden; the floating ⌨ button toggles
-it, and each browser remembers its choice.
+it, each browser remembers its choice, and the `ไทย` / `EN` button switches the
+keyboard between the English and Thai Kedmanee layouts.
 
 ### SSH server
 

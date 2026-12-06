@@ -43,7 +43,8 @@ mounts, and exposes exactly one authenticated port.
   bundled `ttyd-mobile` fork adds an on-screen keyboard, touch selection, and
   WebApp-friendly layout for phones while keeping the desktop UI. On
   mouse-driven screens the keyboard is hidden by default; a floating ⌨ button
-  shows or hides it, and the choice is remembered per browser.
+  shows or hides it, the `ไทย` / `EN` button switches between the English and
+  Thai Kedmanee layouts, and both choices are remembered per browser.
 - The image is `linux/amd64` only. Native on Linux x86_64; emulated or virtualized
   elsewhere (see the [platform matrix](#platform-support-matrix)).
 

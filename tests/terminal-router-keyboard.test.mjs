@@ -258,3 +258,36 @@ test('the Thai keyboard is hidden until Thai mode is active', () => {
     assert.ok(html.includes(rule), `style missing: ${rule}`);
   }
 });
+
+test('the language toggle persists and composes with keyboard visibility', () => {
+  const html = inject(page);
+  assert.match(html, /class="hg-kb-lang"/);
+  assert.ok(html.includes('holygravity.keyboard.lang'));
+  assert.ok(html.includes('try { storedLang = localStorage.getItem(LANG_KEY); } catch (e) {}'));
+  assert.ok(html.includes('try { localStorage.setItem(LANG_KEY, lang); } catch (e) {}'));
+  assert.ok(html.includes('root.classList.toggle("hg-th-active", lang === "th")'));
+  assert.ok(html.includes('lang = lang === "th" ? "en" : "th"'));
+});
+
+test('Thai keys use the exposed xterm input path and refit', () => {
+  const html = inject(page);
+  assert.ok(html.includes('var term = window.term;'));
+  assert.ok(html.includes('typeof term.input !== "function"'));
+  assert.ok(html.includes('term.input(text)'));
+  assert.ok(html.includes('if (window.term && typeof window.term.fit === "function") window.term.fit();'));
+  assert.ok(html.includes('window.dispatchEvent(new Event("resize"))'));
+  assert.ok(html.includes('container.appendChild(thai)'));
+});
+
+test('shift, backspace repeat, and language switch reset correctly', () => {
+  const html = inject(page);
+  assert.ok(html.includes('shift = !shift'));
+  assert.ok(html.includes('if (shift) { shift = false; renderThai(); }'));
+  assert.ok(html.includes('setInterval(function () { send("\\x7f"); }, 75)'));
+  assert.ok(html.includes('addEventListener("pointerup", stop)'));
+  assert.ok(html.includes('addEventListener("pointerleave", stop)'));
+  assert.ok(html.includes('addEventListener("pointercancel", stop)'));
+  assert.ok(html.includes('key.addEventListener("pointerdown"'));
+  assert.ok(!html.includes('key.addEventListener("click"'));
+  assert.ok(html.includes('shift = false;'));
+});

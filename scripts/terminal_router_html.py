@@ -16,6 +16,8 @@ THAI_KEYBOARD_MARKER = "hg-th-keyboard"
 
 _STYLE_BLOCK = """<style>
 html.hg-kb-hidden .keyboard{display:none!important}
+.hg-kb-lang{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:50px;z-index:50;height:30px;min-width:38px;padding:0 6px;border:1px solid #555;border-radius:6px;background:rgba(45,45,45,.75);color:#eee;font-size:14px;line-height:1;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.hg-kb-lang:active{background:rgba(90,90,90,.85)}
 .hg-kb-toggle{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:10px;z-index:50;width:34px;height:30px;border:1px solid #555;border-radius:6px;background:rgba(45,45,45,.75);color:#eee;font-size:16px;line-height:1;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;padding:0}
 .hg-kb-toggle:active{background:rgba(90,90,90,.85)}
 .hg-th-keyboard{display:none;gap:4px;padding:4px;padding-bottom:calc(4px + env(safe-area-inset-bottom,0px))}
@@ -25,25 +27,110 @@ html.hg-th-active .keyboard:not(.hg-th-keyboard){display:none!important}
 .hg-th-keyboard .kb-key{font-size:15px}
 </style>"""
 
-_CONTROL_BLOCK = """<button type="button" class="hg-kb-toggle" aria-label="Toggle keyboard" aria-pressed="true">⌨</button>
+_CONTROL_BLOCK = r"""<button type="button" class="hg-kb-toggle" aria-label="Toggle keyboard" aria-pressed="true">⌨</button>
+<button type="button" class="hg-kb-lang" aria-label="Switch keyboard to Thai">ไทย</button>
 <script>
 (function () {
   var KEY = "holygravity.keyboard";
+  var LANG_KEY = "holygravity.keyboard.lang";
   var root = document.documentElement;
   var stored = null;
   try { stored = localStorage.getItem(KEY); } catch (e) {}
   var fine = !!(window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches);
   var hidden = stored ? stored === "hidden" : fine;
+  var storedLang = null;
+  try { storedLang = localStorage.getItem(LANG_KEY); } catch (e) {}
+  var lang = storedLang === "th" ? "th" : "en";
+  var shift = false;
   var button = document.querySelector(".hg-kb-toggle");
+  var langButton = document.querySelector(".hg-kb-lang");
+  var thai = document.querySelector(".hg-th-keyboard");
+  var container = document.getElementById("terminal-container");
+  if (thai && container && thai.parentNode !== container) container.appendChild(thai);
+
+  function refit() {
+    window.dispatchEvent(new Event("resize"));
+    if (window.term && typeof window.term.fit === "function") window.term.fit();
+  }
+  function send(text) {
+    var term = window.term;
+    if (!term || typeof term.input !== "function") return;
+    term.input(text);
+  }
+  function renderThai() {
+    if (!thai) return;
+    var keys = thai.querySelectorAll("[data-char]");
+    for (var i = 0; i < keys.length; i++) {
+      keys[i].textContent = shift ? keys[i].getAttribute("data-shift") : keys[i].getAttribute("data-char");
+    }
+    var shiftKey = thai.querySelector('[data-key="shift"]');
+    if (shiftKey) shiftKey.classList.toggle("active", shift);
+  }
+  function applyLang() {
+    root.classList.toggle("hg-th-active", lang === "th");
+    if (thai) thai.setAttribute("aria-hidden", lang === "th" ? "false" : "true");
+    if (langButton) {
+      var target = lang === "th" ? "en" : "th";
+      var label = target === "th" ? "ไทย" : "EN";
+      var description = "Switch keyboard to " + (target === "th" ? "Thai" : "English");
+      langButton.textContent = label;
+      langButton.title = description;
+      langButton.setAttribute("aria-label", description);
+    }
+    try { localStorage.setItem(LANG_KEY, lang); } catch (e) {}
+    refit();
+  }
   function apply() {
     root.classList.toggle("hg-kb-hidden", hidden);
     button.setAttribute("aria-pressed", String(!hidden));
     button.title = hidden ? "Show keyboard" : "Hide keyboard";
     try { localStorage.setItem(KEY, hidden ? "hidden" : "shown"); } catch (e) {}
-    window.dispatchEvent(new Event("resize"));
+    refit();
   }
+  function pressKey(key) {
+    var text = shift ? key.getAttribute("data-shift") : key.getAttribute("data-char");
+    if (text === null) return;
+    send(text);
+    if (shift) { shift = false; renderThai(); }
+  }
+  if (thai) {
+    var keys = thai.querySelectorAll("button");
+    for (var i = 0; i < keys.length; i++) {
+      (function (key) {
+        var action = key.getAttribute("data-key");
+        if (action === "shift") {
+          key.addEventListener("pointerdown", function (event) { event.preventDefault(); shift = !shift; renderThai(); });
+        } else if (action === "backspace") {
+          var delay, repeat;
+          function stop() { clearTimeout(delay); clearInterval(repeat); delay = repeat = null; }
+          function start() {
+            stop();
+            send("\x7f");
+            delay = setTimeout(function () { repeat = setInterval(function () { send("\x7f"); }, 75); }, 400);
+          }
+          key.addEventListener("pointerdown", function (event) { event.preventDefault(); start(); });
+          key.addEventListener("pointerup", stop);
+          key.addEventListener("pointerleave", stop);
+          key.addEventListener("pointercancel", stop);
+        } else if (action === "enter") {
+          key.addEventListener("pointerdown", function (event) { event.preventDefault(); send("\r"); });
+        } else if (key.hasAttribute("data-char")) {
+          key.addEventListener("pointerdown", function (event) { event.preventDefault(); pressKey(key); });
+        }
+      })(keys[i]);
+    }
+  }
+  langButton.addEventListener("pointerdown", function (event) {
+    event.preventDefault();
+    lang = lang === "th" ? "en" : "th";
+    shift = false;
+    renderThai();
+    applyLang();
+  });
   button.addEventListener("click", function () { hidden = !hidden; apply(); });
+  renderThai();
   apply();
+  applyLang();
 })();
 </script>"""
 

@@ -44,7 +44,8 @@ mounts, and exposes exactly one authenticated port.
   bundled `ttyd-mobile` fork adds an on-screen keyboard, touch selection, and
   WebApp-friendly layout for phones while keeping the desktop UI. On
   mouse-driven screens the keyboard is hidden by default; a floating ⌨ button
-  shows or hides it, and the choice is remembered per browser.
+  shows or hides it, the `ไทย` / `EN` button switches between the English and
+  Thai Kedmanee layouts, and both choices are remembered per browser.
 - The image is `linux/amd64` only. Native on Linux x86_64; emulated or virtualized
   elsewhere (see the [platform matrix](#platform-support-matrix)).
 
@@ -400,7 +401,7 @@ set to `chmod 700`; Docker manages the `gemini` volume.
 
 Images are published as `registry2.zarimpun.com/ddmt/holygravity` for
 `linux/amd64` by `.github/workflows/publish-image.yml`. The image and application
-version lives in [VERSION](VERSION) (currently `1.1.3`).
+version lives in [VERSION](VERSION) (currently `1.1.4`).
 
 | Tag | When |
 | --- | --- |
@@ -567,7 +568,7 @@ with `TTYD_PASSWORD`.
 
 ```text
 .
-├── VERSION                    # HolyGravity image and application version (1.1.3)
+├── VERSION                    # HolyGravity image and application version (1.1.4)
 ├── Dockerfile                 # amd64 build; pinned downloads and checksums
 ├── Dockerfile.debian-dev      # reusable Debian build base (deps + tmux 3.8)
 ├── docker-compose.yaml        # quick stack

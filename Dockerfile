@@ -236,12 +236,14 @@ RUN set -eux; \
 
 # Base runtime dependencies: bash login shell, libevent (for tmux 3.8), the
 # shared libraries required by ttyd-mobile, agy, and s6-overlay.
+# libwebsockets-evlib-uv is the libuv event-loop plugin that ttyd's statically
+# linked libwebsockets dlopens at startup (LWS_SERVER_OPTION_LIBUV).
 RUN --mount=type=cache,id=holygravity-apt-runtime,target=/var/cache/apt,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean \
     && apt-get update && apt-get install -y --no-install-recommends \
     -o APT::Keep-Downloaded-Packages=true \
     bash ca-certificates curl git less libevent-core-2.1-7 openssh-server passwd procps tzdata unzip xz-utils \
-    libjson-c5 libuv1 libssl3 libcap2 zlib1g \
+    libjson-c5 libuv1 libssl3 libcap2 zlib1g libwebsockets-evlib-uv \
     && rm -rf /var/lib/apt/lists/*
 
 # Non-root runtime user. The official Node slim image already owns UID/GID
@@ -330,7 +332,15 @@ RUN set -eux; \
     test "$tmux_version" = "tmux ${TMUX_VERSION}"; \
     ttyd_version="$(/usr/local/bin/ttyd --version 2>&1)"; \
     printf '[build] ttyd --version: %s\n' "$ttyd_version"; \
-    test "$ttyd_version" = "ttyd version ${TTYD_MOBILE_VERSION}"
+    test "$ttyd_version" = "ttyd version ${TTYD_MOBILE_VERSION}"; \
+    timeout 3 /usr/local/bin/ttyd -p 7681 -i 127.0.0.1 -- /bin/true >/tmp/ttyd-check.log 2>&1 || true; \
+    if grep -Fq 'unable to load evlib plugin' /tmp/ttyd-check.log; then \
+        cat /tmp/ttyd-check.log >&2; \
+        echo '[build] ERROR: ttyd cannot load the libwebsockets evlib_uv plugin' >&2; \
+        echo '[build] Install libwebsockets-evlib-uv in the runtime image.' >&2; \
+        exit 1; \
+    fi; \
+    rm -f /tmp/ttyd-check.log
 
 # Runtime-UID-independent toolchain writability (#23). The runtime dev user is
 # remapped to PUID:PGID, so its UID normally differs from this build's 1000.
@@ -419,7 +429,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # s6-overlay runs as PID 1; the entrypoint prepares the filesystem first.
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
-ARG HOLYGRAVITY_VERSION=1.1.1
+ARG HOLYGRAVITY_VERSION=1.1.2
 COPY VERSION /usr/local/share/holygravity/VERSION
 ENV HOLYGRAVITY_VERSION=${HOLYGRAVITY_VERSION}
 LABEL org.opencontainers.image.title="HolyGravity" \

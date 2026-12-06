@@ -112,6 +112,7 @@ _CONTROL_BLOCK = r"""<button type="button" class="hg-kb-toggle" aria-label="Togg
           key.addEventListener("pointerup", stop);
           key.addEventListener("pointerleave", stop);
           key.addEventListener("pointercancel", stop);
+          window.addEventListener("blur", stop);
         } else if (action === "enter") {
           key.addEventListener("pointerdown", function (event) { event.preventDefault(); send("\r"); });
         } else if (key.hasAttribute("data-char")) {
@@ -120,13 +121,15 @@ _CONTROL_BLOCK = r"""<button type="button" class="hg-kb-toggle" aria-label="Togg
       })(keys[i]);
     }
   }
-  langButton.addEventListener("pointerdown", function (event) {
-    event.preventDefault();
-    lang = lang === "th" ? "en" : "th";
-    shift = false;
-    renderThai();
-    applyLang();
-  });
+  if (langButton) {
+    langButton.addEventListener("pointerdown", function (event) {
+      event.preventDefault();
+      lang = lang === "th" ? "en" : "th";
+      shift = false;
+      renderThai();
+      applyLang();
+    });
+  }
   button.addEventListener("click", function () { hidden = !hidden; apply(); });
   renderThai();
   apply();
@@ -198,14 +201,15 @@ def _insert_before(html: str, anchor: str, block: str) -> tuple[bool, str]:
 
 def inject_keyboard_toggle(html: str) -> str:
     """Insert the keyboard toggle once; re-injecting is a no-op."""
-    if KEYBOARD_TOGGLE_MARKER in html:
+    if KEYBOARD_TOGGLE_MARKER in html or THAI_KEYBOARD_MARKER in html:
         return html
     inserted, html = _insert_before(html, "</head>", _STYLE_BLOCK)
     if not inserted:
         html = _STYLE_BLOCK + html
-    inserted, html = _insert_before(html, "</body>", thai_keyboard_html())
+    panel = thai_keyboard_html()
+    inserted, html = _insert_before(html, "</body>", panel)
     if not inserted:
-        html = html + thai_keyboard_html()
+        html = html + panel
     inserted, html = _insert_before(html, "</body>", _CONTROL_BLOCK)
     if not inserted:
         html = html + _CONTROL_BLOCK

@@ -84,6 +84,16 @@ function rewriteResponse(method, target, payloadBase64, contentType, contentEnco
 
 const page = '<html><head><title>t</title></head><body><script>x()</script></body></html>';
 
+test('every injected script body parses as JavaScript', () => {
+  const html = inject(page);
+  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)];
+  assert.ok(scripts.length > 1, 'expected the page and injected scripts');
+  for (const [, body] of scripts) {
+    if (body.trim() === '') continue;
+    assert.doesNotThrow(() => new Function(body), 'injected script has a syntax error');
+  }
+});
+
 test('the injected control hides the keyboard on fine pointers and persists the choice', () => {
   const html = inject(page);
   assert.match(html, /\(hover: hover\) and \(pointer: fine\)/);
@@ -231,17 +241,59 @@ test('the Thai keyboard ships the full Kedmanee layout', () => {
   assert.ok(start >= 0, 'Thai keyboard container missing');
   const block = html.slice(start, html.indexOf('</script>', start));
   assert.equal((block.match(/<div class="kb-row">/g) || []).length, 5);
-  for (const pair of [
+  const pairs = [
     'data-char="ๅ" data-shift="+"',
     'data-char="/" data-shift="๑"',
+    'data-char="-" data-shift="๒"',
+    'data-char="ภ" data-shift="๓"',
+    'data-char="ถ" data-shift="๔"',
+    'data-char="ุ" data-shift="ู"',
+    'data-char="ึ" data-shift="฿"',
+    'data-char="ค" data-shift="๕"',
+    'data-char="ต" data-shift="๖"',
+    'data-char="จ" data-shift="๗"',
+    'data-char="ข" data-shift="๘"',
+    'data-char="ช" data-shift="๙"',
     'data-char="ๆ" data-shift="๐"',
     'data-char="ไ" data-shift="&quot;"',
+    'data-char="ำ" data-shift="ฎ"',
+    'data-char="พ" data-shift="ฑ"',
+    'data-char="ะ" data-shift="ฐ"',
+    'data-char="ั" data-shift="ํ"',
+    'data-char="ี" data-shift="๊"',
+    'data-char="ร" data-shift="ณ"',
+    'data-char="น" data-shift="ฯ"',
+    'data-char="ย" data-shift="ญ"',
+    'data-char="บ" data-shift="ธ"',
+    'data-char="ล" data-shift=","',
     'data-char="ฟ" data-shift="ฤ"',
+    'data-char="ห" data-shift="ฆ"',
+    'data-char="ก" data-shift="ฏ"',
+    'data-char="ด" data-shift="โ"',
+    'data-char="เ" data-shift="ฌ"',
+    'data-char="้" data-shift="็"',
+    'data-char="่" data-shift="๋"',
+    'data-char="า" data-shift="ษ"',
+    'data-char="ส" data-shift="ศ"',
+    'data-char="ว" data-shift="ซ"',
+    'data-char="ง" data-shift="."',
     'data-char="ผ" data-shift="("',
+    'data-char="ป" data-shift=")"',
+    'data-char="แ" data-shift="ฉ"',
+    'data-char="อ" data-shift="ฮ"',
+    'data-char="ิ" data-shift="ฺ"',
+    'data-char="ื" data-shift="์"',
+    'data-char="ท" data-shift="?"',
+    'data-char="ม" data-shift="ฒ"',
+    'data-char="ใ" data-shift="ฬ"',
     'data-char="ฝ" data-shift="ฦ"',
-  ]) {
+  ];
+  assert.equal(pairs.length, 45, 'Kedmanee layout must have 45 character keys');
+  for (const pair of pairs) {
     assert.ok(block.includes(pair), `Kedmanee key missing: ${pair}`);
   }
+  assert.ok(!block.includes('ฃ'), 'archaic ฃ must be omitted');
+  assert.ok(!block.includes('ฅ'), 'archaic ฅ must be omitted');
   for (const control of ['data-key="shift"', 'data-key="backspace"', 'data-key="enter"', 'kb-space']) {
     assert.ok(block.includes(control), `control missing: ${control}`);
   }
@@ -287,6 +339,7 @@ test('shift, backspace repeat, and language switch reset correctly', () => {
   assert.ok(html.includes('addEventListener("pointerup", stop)'));
   assert.ok(html.includes('addEventListener("pointerleave", stop)'));
   assert.ok(html.includes('addEventListener("pointercancel", stop)'));
+  assert.ok(html.includes('window.addEventListener("blur", stop);'));
   assert.ok(html.includes('key.addEventListener("pointerdown"'));
   assert.ok(!html.includes('key.addEventListener("click"'));
   assert.ok(html.includes('shift = false;'));

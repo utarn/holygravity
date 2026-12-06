@@ -364,6 +364,7 @@ test('README puts both one-liners above the manual quick start', () => {
     'HOLYGRAVITY_SETUP_START',
     'HOLYGRAVITY_SETUP_BUILD',
     'HOLYGRAVITY_SETUP_COMPOSE',
+    'HOLYGRAVITY_SETUP_PREREQS',
   ]) {
     assert.ok(readme.includes(name), `README must document ${name}`);
   }

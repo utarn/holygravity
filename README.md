@@ -18,6 +18,11 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/utarn/holygravity/main/scripts/setup.ps1 | iex
 ```
 
+On Windows, the script asks for UAC once and then installs Git for Windows,
+Docker Desktop (all users; Docker VMM on a fresh install), and VS Code (all
+users) only when they are missing. Set `HOLYGRAVITY_SETUP_PREREQS=0` or pass
+`-SkipPrereqs` to manage those tools yourself.
+
 Prefer the manual path, or need the annotated Compose file? Use the
 [manual quick start](#manual-quick-start).
 
@@ -101,6 +106,10 @@ Bash also accepts the equivalent flags.
 | `HOLYGRAVITY_SETUP_START` | `--no-start` | `1` | Set to `0` to configure only and start nothing. |
 | `HOLYGRAVITY_SETUP_BUILD` | `--build` | `0` | Set to `1` to skip the pull and build locally. |
 | `HOLYGRAVITY_SETUP_COMPOSE` | `--full` | `quick` | Set to `full` to use `docker-compose.full.yaml`. |
+| `HOLYGRAVITY_SETUP_PREREQS` | `-SkipPrereqs` (PowerShell) | `1` | Set to `0` to skip installing Git, Docker Desktop, and VS Code on Windows. |
+
+On Windows, `HOLYGRAVITY_SETUP_SOURCE_URL` overrides the URL used when a piped
+run relaunches itself elevated.
 
 An existing `.env` is never modified. Re-running the script is safe. Run it as
 your normal user: it refuses to run as root unless
@@ -133,7 +142,7 @@ means per host:
 | Linux x86_64 | Native | The reference platform. Needs Docker Engine and Compose v2. |
 | macOS on Apple Silicon (M-series) | Emulated | Runs the amd64 image under Rosetta/QEMU emulation through Docker Desktop. Slower, especially for builds and Chromium. VirtioFS file-event propagation into containers is unreliable, so file watchers may miss host edits; prefer polling in dev servers or edit inside the container. |
 | macOS on Intel | Native architecture | `linux/amd64` matches the host CPU, but the container still runs in Docker Desktop's Linux VM. |
-| Windows 11 x86_64 | Virtualized | PowerShell-first. Docker Desktop manages a Linux VM (WSL2 backend or the optional Docker VMM/Hyper-V backend), so the container itself always runs in a VM. Loopback URLs work from the host browser. |
+| Windows 11 x86_64 | Virtualized | PowerShell-first. Docker Desktop manages a Linux VM, so the container itself always runs in a VM. A fresh `setup.ps1` install uses Docker VMM; an existing Docker Desktop keeps its current backend. Loopback URLs work from the host browser. |
 | Windows on Arm | Unsupported | Docker's Linux VM there requires WSL2 and arm64 emulation of the amd64 image. This combination is untested and out of scope. |
 | GPU (CUDA, etc.) | Unsupported | GPU passthrough needs host-specific configuration and WSL2 on Windows; it is undocumented and out of scope. Chromium runs CPU-only with `--disable-gpu`. |
 
@@ -465,6 +474,9 @@ Do not edit repository files with an editor that writes CRLF.
   context that the profile's user/SYSTEM/Administrators ACEs do not cover, so a
   narrower ACL makes container creation fail with `Access is denied`. Keep the
   checkout under a single-user profile on a workstation.
+- The first Docker Desktop install enables Windows Hypervisor Platform and
+  Virtual Machine Platform and may require a reboot. Reboot, then re-run
+  `setup.ps1`.
 
 ### Terminal rendering
 

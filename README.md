@@ -41,7 +41,9 @@ mounts, and exposes exactly one authenticated port.
   (the Antigravity TUI in a persistent tmux session, started with
   `--dangerously-skip-permissions` so tool requests are auto-approved). The
   bundled `ttyd-mobile` fork adds an on-screen keyboard, touch selection, and
-  WebApp-friendly layout for phones while keeping the desktop UI.
+  WebApp-friendly layout for phones while keeping the desktop UI. On
+  mouse-driven screens the keyboard is hidden by default; a floating ⌨ button
+  shows or hides it, and the choice is remembered per browser.
 - The image is `linux/amd64` only. Native on Linux x86_64; emulated or virtualized
   elsewhere (see the [platform matrix](#platform-support-matrix)).
 
@@ -116,8 +118,10 @@ Bash also accepts the equivalent flags.
 | `HOLYGRAVITY_GIT_CONFIG_DIR` | — | `./data/git` | Host directory mounted at `/home/dev/.config/git`; the setup scripts copy the global Git config here. |
 
 A newly created `.env` sets
-`HOLYGRAVITY_IMAGE=registry2.zarimpun.com/ddmt/holygravity:latest`; an existing
-`.env` is left unchanged.
+`HOLYGRAVITY_IMAGE=registry2.zarimpun.com/ddmt/holygravity:latest`, and an
+existing `.env` is updated to that tag when it differs; all other values are
+preserved. Both scripts refresh an existing checkout with `git pull --ff-only`
+before configuring it.
 
 On Windows, `HOLYGRAVITY_SETUP_SOURCE_URL` overrides the URL used when a piped
 run relaunches itself elevated.

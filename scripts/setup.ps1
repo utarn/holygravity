@@ -46,6 +46,9 @@
     $SetupCompose = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_COMPOSE' 'quick'
     $SetupPrereqs = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_PREREQS' '1'
     $SetupSourceUrl = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_SOURCE_URL' ''
+    $SetupGit = Get-SetupEnvValue 'HOLYGRAVITY_SETUP_GIT' '1'
+    $GitName = Get-SetupEnvValue 'HOLYGRAVITY_GIT_NAME' ''
+    $GitEmail = Get-SetupEnvValue 'HOLYGRAVITY_GIT_EMAIL' ''
 
     function Write-Info {
         param([string]$Message)
@@ -73,6 +76,8 @@ usage: setup.ps1 [options]
                (env HOLYGRAVITY_SETUP_COMPOSE=full)
   -SkipPrereqs Do not install Git, Docker Desktop, or VS Code
                (env HOLYGRAVITY_SETUP_PREREQS=0)
+  -SkipGitConfig Do not configure the Git identity or copy the host config
+                 (env HOLYGRAVITY_SETUP_GIT=0)
   -Help       Show this help
 '@
     }
@@ -414,6 +419,91 @@ usage: setup.ps1 [options]
         return $false
     }
 
+    function Get-GitGlobalValue {
+        param([string]$Key)
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return '' }
+        return ((& git config --global --get $Key 2>$null | Out-String).Trim())
+    }
+
+    function Resolve-GitIdentity {
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+            Write-Warn 'git is not installed; skipping Git identity setup.'
+            return
+        }
+        $interactive = $false
+        try {
+            if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+                $interactive = $true
+            }
+        } catch {
+            $interactive = $false
+        }
+        $name = Get-GitGlobalValue 'user.name'
+        $email = Get-GitGlobalValue 'user.email'
+
+        if ([string]::IsNullOrEmpty($name)) {
+            $value = $GitName
+            if ([string]::IsNullOrEmpty($value) -and $interactive) {
+                $value = ([string](Read-Host 'Git user.name')).Trim()
+            }
+            if ([string]::IsNullOrEmpty($value)) {
+                Write-Warn 'Git user.name is unset. Set it with: git config --global user.name "Your Name"'
+            } else {
+                & git config --global user.name $value
+                Write-Info "Set Git user.name to $value"
+            }
+        }
+
+        if ([string]::IsNullOrEmpty($email)) {
+            $value = $GitEmail
+            if ([string]::IsNullOrEmpty($value) -and $interactive) {
+                $value = ([string](Read-Host 'Git user.email')).Trim()
+            }
+            if ([string]::IsNullOrEmpty($value)) {
+                Write-Warn 'Git user.email is unset. Set it with: git config --global user.email "you@example.com"'
+            } else {
+                & git config --global user.email $value
+                Write-Info "Set Git user.email to $value"
+            }
+        }
+    }
+
+    function Copy-GitConfig {
+        param([string]$RepoRoot)
+        $gitDir = Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_GIT_CONFIG_DIR' -Default './data/git'
+        if ($gitDir -notmatch '[\\/]') {
+            Write-Warn 'HOLYGRAVITY_GIT_CONFIG_DIR is not a host path; skipping the Git config copy.'
+            return
+        }
+        if ([System.IO.Path]::IsPathRooted($gitDir)) {
+            $target = $gitDir
+        } else {
+            $target = Join-Path $RepoRoot ($gitDir -replace '^\./', '')
+        }
+
+        $source = $null
+        $homeDir = $HOME
+        if ($homeDir -and (Test-Path -LiteralPath (Join-Path $homeDir '.gitconfig'))) {
+            $source = Join-Path $homeDir '.gitconfig'
+        } elseif ($env:XDG_CONFIG_HOME -and
+            (Test-Path -LiteralPath (Join-Path $env:XDG_CONFIG_HOME 'git/config'))) {
+            $source = Join-Path $env:XDG_CONFIG_HOME 'git/config'
+        } elseif ($homeDir -and
+            (Test-Path -LiteralPath (Join-Path $homeDir '.config/git/config'))) {
+            $source = Join-Path $homeDir '.config/git/config'
+        }
+
+        if (-not $source) {
+            Write-Warn 'No host Git config was found to copy.'
+            return
+        }
+
+        New-Item -ItemType Directory -Force -Path $target | Out-Null
+        $destination = Join-Path $target 'config'
+        Copy-Item -LiteralPath $source -Destination $destination -Force
+        Write-Info "Copied Git config to $destination"
+    }
+
     function Get-RepoRoot {
         $here = (Get-Location).Path
         if ((Test-Path -LiteralPath (Join-Path $here 'docker-compose.yaml')) -and
@@ -507,6 +597,8 @@ usage: setup.ps1 [options]
                 $SetupCompose = 'full'
             } elseif ($argument -eq '-SkipPrereqs') {
                 $SetupPrereqs = '0'
+            } elseif ($argument -eq '-SkipGitConfig') {
+                $SetupGit = '0'
             } elseif ($argument -eq '-Help' -or $argument -eq '--help') {
                 Show-Usage
                 return
@@ -648,6 +740,18 @@ usage: setup.ps1 [options]
         New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_GH_CONFIG_DIR' -Default './data/gh') -Credential $true
         New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_GLAB_CONFIG_DIR' -Default './data/glab') -Credential $true
         New-MountRoot -RepoRoot $repoRoot -Relative (Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_BDATA_CONFIG_DIR' -Default './data/bdata') -Credential $true
+
+        $gitConfigDir = Get-EnvValue -Path '.env' -Key 'HOLYGRAVITY_GIT_CONFIG_DIR' -Default './data/git'
+        if ($gitConfigDir -match '[\\/]') {
+            New-MountRoot -RepoRoot $repoRoot -Relative $gitConfigDir -Credential $false
+        } else {
+            Write-Warn "HOLYGRAVITY_GIT_CONFIG_DIR=$gitConfigDir is not a host path; the container can use a named volume, but setup cannot copy the config into it."
+        }
+
+        if ($SetupGit -eq '1') {
+            Resolve-GitIdentity
+            Copy-GitConfig -RepoRoot $repoRoot
+        }
 
         $composeFile = 'docker-compose.yaml'
         if ($SetupCompose -eq 'full') {

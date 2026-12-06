@@ -200,6 +200,14 @@ test('setup.ps1 exists and exposes the documented setup contract', () => {
     'Get-MissingPrereqs',
     'Test-PendingReboot',
     'Update-SessionPath',
+    'HOLYGRAVITY_SETUP_GIT',
+    'HOLYGRAVITY_GIT_NAME',
+    'HOLYGRAVITY_GIT_EMAIL',
+    'HOLYGRAVITY_GIT_CONFIG_DIR',
+    '-SkipGitConfig',
+    'git config --global',
+    'Resolve-GitIdentity',
+    'Copy-GitConfig',
   ]) {
     assert.ok(script.includes(needle), `setup.ps1 missing ${needle}`);
   }
@@ -261,6 +269,7 @@ test('setup.ps1 -NoStart configures a fixture checkout when pwsh is available', 
     `registry2.zarimpun.com/ddmt/holygravity:${read('VERSION').trim()}`,
   );
   assert.ok(existsSync(join(dir, 'workspace')));
+  assert.ok(existsSync(join(dir, 'data', 'git')));
   assert.ok(
     !existsSync(join(dir, 'gemini')),
     'the gemini Docker named volume must not be created on the host',
@@ -788,5 +797,102 @@ test('setup.sh does not block when the Git identity is missing and no terminal i
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /Git user\.name is unset|Git user\.email is unset/);
+  assert.ok(!existsSync(join(dir, 'data', 'git', 'config')));
+});
+
+test('setup.ps1 sets a missing Git identity and copies the global config when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const dir = fixtureRepo(t);
+  const home = mkdtempSync(join(tmpdir(), 'holygravity-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const result = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
+    {
+      cwd: dir,
+      env: {
+        ...process.env,
+        HOME: home,
+        HOLYGRAVITY_SETUP_ALLOW_ROOT: '1',
+        HOLYGRAVITY_GIT_NAME: 'Test User',
+        HOLYGRAVITY_GIT_EMAIL: 'test@example.com',
+      },
+      encoding: 'utf8',
+    },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  const globalConfig = readFileSync(join(home, '.gitconfig'), 'utf8');
+  assert.match(globalConfig, /name = Test User/);
+  assert.match(globalConfig, /email = test@example.com/);
+  assert.equal(readFileSync(join(dir, 'data', 'git', 'config'), 'utf8'), globalConfig);
+});
+
+test('setup.ps1 does not overwrite an existing Git identity when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const dir = fixtureRepo(t);
+  const home = mkdtempSync(join(tmpdir(), 'holygravity-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  writeFileSync(
+    join(home, '.gitconfig'),
+    '[user]\n\tname = Existing Name\n\temail = existing@example.com\n',
+  );
+
+  const result = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
+    {
+      cwd: dir,
+      env: {
+        ...process.env,
+        HOME: home,
+        HOLYGRAVITY_SETUP_ALLOW_ROOT: '1',
+        HOLYGRAVITY_GIT_NAME: 'Ignored',
+        HOLYGRAVITY_GIT_EMAIL: 'ignored@example.com',
+      },
+      encoding: 'utf8',
+    },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  const globalConfig = readFileSync(join(home, '.gitconfig'), 'utf8');
+  assert.match(globalConfig, /name = Existing Name/);
+  assert.match(globalConfig, /email = existing@example.com/);
+  assert.ok(!globalConfig.includes('Ignored'));
+  assert.equal(readFileSync(join(dir, 'data', 'git', 'config'), 'utf8'), globalConfig);
+});
+
+test('setup.ps1 warns without prompting when stdin is redirected and the identity is missing', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const dir = fixtureRepo(t);
+  const home = mkdtempSync(join(tmpdir(), 'holygravity-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+
+  const result = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-NonInteractive', '-File', setupPs1, '-NoStart'],
+    {
+      cwd: dir,
+      env: { ...process.env, HOME: home, HOLYGRAVITY_SETUP_ALLOW_ROOT: '1' },
+      encoding: 'utf8',
+      timeout: 30000,
+    },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(
+    `${result.stdout}\n${result.stderr}`,
+    /Git user\.name is unset|Git user\.email is unset/,
+  );
   assert.ok(!existsSync(join(dir, 'data', 'git', 'config')));
 });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
@@ -112,4 +113,30 @@ test('gzip-encoded html is decoded, injected, and flagged for header removal', (
 test('unknown content encodings pass through untouched', () => {
   const result = rewrite(Buffer.from(page).toString('base64'), 'text/html', 'br');
   assert.deepEqual(result, { body: Buffer.from(page), removed: false });
+});
+
+const routerSource = readFileSync(
+  fileURLToPath(new URL('../scripts/terminal-router.py', import.meta.url)),
+  'utf8',
+);
+const dockerfile = readFileSync(
+  fileURLToPath(new URL('../Dockerfile', import.meta.url)),
+  'utf8',
+);
+
+test('the router imports and calls the HTML rewriter', () => {
+  assert.match(routerSource, /from terminal_router_html import rewrite_index_html/);
+  assert.match(routerSource, /rewrite_index_html\(/);
+});
+
+test('the router requests the terminal index without content encoding', () => {
+  assert.match(routerSource, /INDEX_PATHS/);
+  assert.match(routerSource, /accept-encoding/i);
+});
+
+test('the image ships the helper next to the router', () => {
+  assert.match(
+    dockerfile,
+    /COPY scripts\/terminal_router_html\.py \/usr\/local\/bin\/terminal_router_html\.py/,
+  );
 });

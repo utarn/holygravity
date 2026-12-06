@@ -30,6 +30,8 @@ from typing import Optional
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 from multidict import CIMultiDict
 
+from terminal_router_html import rewrite_index_html
+
 LOGGER = logging.getLogger("terminal-router")
 
 SHELL_BACKEND = "http://127.0.0.1:7682"
@@ -122,6 +124,14 @@ def route(raw_path: str) -> Optional[tuple[str, str]]:
     return None
 
 
+INDEX_PATHS = frozenset({"/shell/", "/agy/"})
+
+
+def is_terminal_index(method: str, target: str) -> bool:
+    """True for the GET that returns the terminal frontend HTML."""
+    return method.upper() == "GET" and target.partition("?")[0] in INDEX_PATHS
+
+
 def forward_request_headers(request: web.Request) -> dict[str, str]:
     headers: dict[str, str] = {}
     for name, value in request.headers.items():
@@ -157,6 +167,14 @@ async def proxy_http(
     url = backend + target
     body = await request.read()
     headers = forward_request_headers(request)
+    if is_terminal_index(request.method, target):
+        # Ask ttyd for the uncompressed index so the keyboard toggle can be
+        # injected; libwebsockets would otherwise stream-compress it.
+        headers = {
+            name: value
+            for name, value in headers.items()
+            if name.lower() != "accept-encoding"
+        }
 
     try:
         async with session.request(
@@ -172,6 +190,13 @@ async def proxy_http(
                     continue
                 response_headers.add(name, value)
             payload = await upstream.read()
+            payload, encoding_removed = rewrite_index_html(
+                payload,
+                upstream.headers.get("Content-Type", ""),
+                upstream.headers.get("Content-Encoding", ""),
+            )
+            if encoding_removed and "Content-Encoding" in response_headers:
+                del response_headers["Content-Encoding"]
             return web.Response(
                 status=upstream.status,
                 headers=response_headers,

@@ -401,6 +401,7 @@ COPY s6-overlay/s6-rc.d/sshd/type /etc/s6-overlay/s6-rc.d/sshd/type
 COPY s6-overlay/s6-rc.d/sshd/run /etc/s6-overlay/s6-rc.d/sshd/run
 COPY config/sshd.conf /etc/ssh/sshd_config.d/holygravity.conf
 COPY scripts/terminal-router.py /usr/local/bin/terminal-router.py
+COPY scripts/terminal_router_html.py /usr/local/bin/terminal_router_html.py
 COPY scripts/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY config/tmux.conf /usr/local/share/holygravity/tmux.conf
 

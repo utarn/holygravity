@@ -30,6 +30,8 @@ from typing import Optional
 from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 from multidict import CIMultiDict
 
+from terminal_router_html import is_terminal_index, rewrite_response
+
 LOGGER = logging.getLogger("terminal-router")
 
 SHELL_BACKEND = "http://127.0.0.1:7682"
@@ -157,6 +159,16 @@ async def proxy_http(
     url = backend + target
     body = await request.read()
     headers = forward_request_headers(request)
+    index_request = is_terminal_index(request.method, target)
+    if index_request:
+        # The client may accept gzip, but the index must reach us uncompressed
+        # so the keyboard toggle can be injected. Strip its header and tell
+        # aiohttp not to add its own default Accept-Encoding.
+        headers = {
+            name: value
+            for name, value in headers.items()
+            if name.lower() != "accept-encoding"
+        }
 
     try:
         async with session.request(
@@ -165,6 +177,7 @@ async def proxy_http(
             headers=headers,
             data=body,
             allow_redirects=False,
+            skip_auto_headers=("Accept-Encoding",) if index_request else (),
         ) as upstream:
             response_headers = CIMultiDict()
             for name, value in upstream.headers.items():
@@ -172,6 +185,15 @@ async def proxy_http(
                     continue
                 response_headers.add(name, value)
             payload = await upstream.read()
+            payload, encoding_removed = rewrite_response(
+                request.method,
+                target,
+                payload,
+                upstream.headers.get("Content-Type", ""),
+                upstream.headers.get("Content-Encoding", ""),
+            )
+            if encoding_removed and "Content-Encoding" in response_headers:
+                del response_headers["Content-Encoding"]
             return web.Response(
                 status=upstream.status,
                 headers=response_headers,

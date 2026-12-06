@@ -592,3 +592,116 @@ test('setup.ps1 does not leak state when invoked through iex when pwsh is availa
   );
   assert.equal(result.status, 0, result.stderr);
 });
+
+// Runs selected function definitions from setup.ps1 without executing the
+// script's main body. The Windows-only paths cannot run end to end on the Linux
+// test host, so this exercises the pure decision logic directly.
+function runSetupFunctions(functionNames, body) {
+  const quotedNames = functionNames.map((name) => JSON.stringify(name)).join(', ');
+  const command = [
+    '$tokens = $null; $errors = $null;',
+    `$ast = [System.Management.Automation.Language.Parser]::ParseFile(${JSON.stringify(setupPs1)}, [ref]$tokens, [ref]$errors);`,
+    'if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }',
+    `$names = @(${quotedNames});`,
+    '$defs = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | Where-Object { $names -contains $_.Name };',
+    'foreach ($def in $defs) { Invoke-Expression $def.Extent.Text }',
+    body,
+  ].join('\n');
+  return spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', command], {
+    encoding: 'utf8',
+  });
+}
+
+test('setup.ps1 elevated relaunch preserves the working directory when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const work = mkdtempSync(join(tmpdir(), 'holygravity-cwd-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+
+  const result = runSetupFunctions(['Format-ArgumentToken', 'Get-ElevatedCommand'], [
+    "$SetupSourceUrl = ''",
+    "$SetupRef = 'main'",
+    `Set-Location -LiteralPath ${JSON.stringify(work)}`,
+    "$command = Get-ElevatedCommand -ForwardArgs @() -WorkingDirectory (Get-Location).ProviderPath -ScriptPath ''",
+    '[Console]::Out.Write($command)',
+  ].join('\n'));
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(
+    result.stdout.includes(`Set-Location -LiteralPath '${work}'`),
+    `elevated command must preserve the caller directory: ${result.stdout}`,
+  );
+  assert.ok(
+    result.stdout.includes(
+      "irm 'https://raw.githubusercontent.com/utarn/holygravity/main/scripts/setup.ps1'",
+    ),
+    result.stdout,
+  );
+  assert.ok(result.stdout.startsWith('-NoProfile'), result.stdout);
+});
+
+test('setup.ps1 elevated relaunch forwards file runs and spaced arguments when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+
+  const result = runSetupFunctions(['Format-ArgumentToken', 'Get-ElevatedCommand'], [
+    "$SetupSourceUrl = ''",
+    "$SetupRef = 'main'",
+    "$command = Get-ElevatedCommand -ForwardArgs @('-NoStart', '-Dir', 'C:\\a b', '-Ref', 'x$y') -WorkingDirectory 'C:\\work' -ScriptPath 'C:\\fake\\setup.ps1'",
+    '[Console]::Out.Write($command)',
+  ].join('\n'));
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.includes("Set-Location -LiteralPath 'C:\\work'"), result.stdout);
+  assert.ok(
+    result.stdout.includes("& 'C:\\fake\\setup.ps1' -NoStart -Dir 'C:\\a b' -Ref 'x$y'"),
+    result.stdout,
+  );
+});
+
+test('setup.ps1 treats per-user Git and VS Code installs as present when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+  const root = mkdtempSync(join(tmpdir(), 'holygravity-peruser-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const emptyBin = join(root, 'empty-bin');
+  const local = join(root, 'local');
+  mkdirSync(emptyBin, { recursive: true });
+  mkdirSync(join(local, 'Programs', 'Git', 'cmd'), { recursive: true });
+  writeFileSync(join(local, 'Programs', 'Git', 'cmd', 'git.exe'), '');
+  mkdirSync(join(local, 'Programs', 'Microsoft VS Code'), { recursive: true });
+  writeFileSync(join(local, 'Programs', 'Microsoft VS Code', 'Code.exe'), '');
+
+  const result = runSetupFunctions(['Get-DockerDesktopPath', 'Test-PrereqMissing'], [
+    `$env:PATH = ${JSON.stringify(emptyBin)}`,
+    `$env:LOCALAPPDATA = ${JSON.stringify(local)}`,
+    "$env:ProgramFiles = ''",
+    '$gitMissing = Test-PrereqMissing -Tool Git',
+    '$codeMissing = Test-PrereqMissing -Tool VSCode',
+    '[Console]::Out.Write("$gitMissing,$codeMissing")',
+  ].join('\n'));
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'False,False');
+});
+
+test('setup.ps1 treats reboot-required installer exit codes as success when pwsh is available', (t) => {
+  if (!hasPwsh()) {
+    t.skip('pwsh not installed');
+    return;
+  }
+
+  const result = runSetupFunctions(['Test-InstallerSuccess'], [
+    '$results = @((Test-InstallerSuccess 0), (Test-InstallerSuccess 1641), (Test-InstallerSuccess 3010), (Test-InstallerSuccess 1))',
+    '[Console]::Out.Write(($results -join \',\'))',
+  ].join('\n'));
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'True,True,True,False');
+});

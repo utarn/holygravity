@@ -189,6 +189,7 @@ usage: setup.ps1 [options]
             'Git' {
                 if (Get-Command git -ErrorAction SilentlyContinue) { return $false }
                 if ($env:ProgramFiles -and (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'Git\cmd\git.exe'))) { return $false }
+                if ($env:LOCALAPPDATA -and (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd\git.exe'))) { return $false }
                 return $true
             }
             'Docker' {
@@ -199,6 +200,7 @@ usage: setup.ps1 [options]
             'VSCode' {
                 if (Get-Command code -ErrorAction SilentlyContinue) { return $false }
                 if ($env:ProgramFiles -and (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'Microsoft VS Code\Code.exe'))) { return $false }
+                if ($env:LOCALAPPDATA -and (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs\Microsoft VS Code\Code.exe'))) { return $false }
                 return $true
             }
         }
@@ -215,22 +217,24 @@ usage: setup.ps1 [options]
 
     function Format-ArgumentToken {
         param([string]$Value)
-        if ($Value -match '[\s"'']') {
+        if ($Value -match '[\s"''`$]') {
             return "'" + ($Value -replace "'", "''") + "'"
         }
         return $Value
     }
 
-    function Invoke-ElevatedRelaunch {
-        param([string[]]$ForwardArgs)
-        $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        if (-not (Test-Path -LiteralPath $shell)) { $shell = 'powershell.exe' }
+    function Get-ElevatedCommand {
+        param([string[]]$ForwardArgs, [string]$WorkingDirectory, [string]$ScriptPath)
         $forward = ''
         foreach ($item in $ForwardArgs) {
             $forward += ' ' + (Format-ArgumentToken ([string]$item))
         }
-        if ($PSCommandPath) {
-            $target = "& '" + ($PSCommandPath -replace "'", "''") + "'" + $forward
+        $prefix = ''
+        if ($WorkingDirectory) {
+            $prefix = "Set-Location -LiteralPath '" + ($WorkingDirectory -replace "'", "''") + "'; "
+        }
+        if ($ScriptPath) {
+            $target = "& '" + ($ScriptPath -replace "'", "''") + "'" + $forward
         } else {
             $url = $SetupSourceUrl
             if (-not $url) {
@@ -238,7 +242,14 @@ usage: setup.ps1 [options]
             }
             $target = "irm '" + ($url -replace "'", "''") + "' | iex"
         }
-        $arguments = '-NoProfile -ExecutionPolicy Bypass -NoExit -Command "' + ($target -replace '"', '\"') + '"'
+        return '-NoProfile -ExecutionPolicy Bypass -NoExit -Command "' + ($prefix + $target -replace '"', '\"') + '"'
+    }
+
+    function Invoke-ElevatedRelaunch {
+        param([string[]]$ForwardArgs)
+        $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        if (-not (Test-Path -LiteralPath $shell)) { $shell = 'powershell.exe' }
+        $arguments = Get-ElevatedCommand -ForwardArgs $ForwardArgs -WorkingDirectory (Get-Location).ProviderPath -ScriptPath $PSCommandPath
         try {
             Start-Process -FilePath $shell -Verb RunAs -ArgumentList $arguments | Out-Null
         } catch {
@@ -318,6 +329,11 @@ usage: setup.ps1 [options]
         return ($LASTEXITCODE -eq 0)
     }
 
+    function Test-InstallerSuccess {
+        param([int]$ExitCode)
+        return ($ExitCode -eq 0 -or $ExitCode -eq 1641 -or $ExitCode -eq 3010)
+    }
+
     function Install-Direct {
         param([string]$Tool)
         $work = Join-Path $env:TEMP ('holygravity-' + $Tool + '-' + [guid]::NewGuid().ToString('N'))
@@ -349,7 +365,7 @@ usage: setup.ps1 [options]
             Invoke-WebRequest -Uri $url -OutFile $exe -UseBasicParsing
             Write-Info "Running the $Tool installer"
             $process = Start-Process -FilePath $exe -ArgumentList $installerArgs -Wait -PassThru
-            if ($process.ExitCode -ne 0) {
+            if (-not (Test-InstallerSuccess $process.ExitCode)) {
                 throw "$Tool installer exited with code $($process.ExitCode)."
             }
         } finally {

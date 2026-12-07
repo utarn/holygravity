@@ -42,6 +42,17 @@ def is_files_api_path(raw_path: str) -> bool:
     return path == "/api/files" or path.startswith("/api/files/")
 
 
+def is_projects_api_path(raw_path: str) -> bool:
+    """Return True when *raw_path* targets the router-owned ``/api/projects`` endpoint."""
+    return raw_path.partition("?")[0] == "/api/projects"
+
+
+def is_checkpoints_api_path(raw_path: str) -> bool:
+    """Return True when *raw_path* targets a router-owned ``/api/checkpoints/*`` endpoint."""
+    path = raw_path.partition("?")[0]
+    return path == "/api/checkpoints" or path.startswith("/api/checkpoints/")
+
+
 def upload_target_for_path(raw_path: str) -> Optional[str]:
     """Return ``'agy'`` or ``'shell'`` for upload paths, else ``None``."""
     return UPLOAD_PATHS.get(raw_path.partition("?")[0])

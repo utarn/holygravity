@@ -91,6 +91,7 @@ class MiniElement {
     this.hidden = 'hidden' in attrs;
     this.disabled = 'disabled' in attrs;
     this.checked = 'checked' in attrs;
+    this.value = attrs.value || '';
     this.title = attrs.title || '';
     this.lang = attrs.lang || '';
     this.listeners = new Map();
@@ -581,10 +582,10 @@ test('Dashboard checklist stays expanded when required checks fail, renders EN/T
   let currentPayload = needsSetupPayload;
   const fetchImpl = (url) => {
     fetchUrls.push(url);
-    if (url.startsWith('/api/files/list')) {
+    if (url.startsWith('/api/projects') || url.startsWith('/api/files/list')) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve({ ok: true, path: '', entries: [] }),
+        json: () => Promise.resolve({ ok: true, projects: [], entries: [] }),
       });
     }
     return Promise.resolve({
@@ -698,7 +699,7 @@ test('Dashboard renders Workspace Project cards with bilingual EN/TH Smart ZIP a
         json: () => Promise.resolve({ required_ready: true, checks: {} }),
       });
     }
-    if (url.startsWith('/api/files/list')) {
+    if (url.startsWith('/api/projects')) {
       if (failList) {
         return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ ok: false }) });
       }
@@ -707,14 +708,11 @@ test('Dashboard renders Workspace Project cards with bilingual EN/TH Smart ZIP a
         json: () =>
           Promise.resolve({
             ok: true,
-            path: '',
-            entries: [
-              { name: '.uploads', path: '.uploads', type: 'dir', is_hidden: true },
-              { name: '.hidden_proj', path: '.hidden_proj', type: 'dir', is_hidden: true },
-              { name: 'alpha-app', path: 'alpha-app', type: 'dir', is_hidden: false },
-              { name: '<img src=x>beta', path: '<img src=x>beta', type: 'dir', is_hidden: false },
-              { name: 'README.md', path: 'README.md', type: 'file', is_hidden: false },
-              { name: '.env', path: '.env', type: 'file', is_hidden: true },
+            projects: [
+              { name: '.uploads', path: '.uploads', has_git: false, dirty: false, changed_count: 0, checkpoint_count: 0, latest_checkpoint: null, can_undo: false, can_redo: false, has_env: false, has_env_example: false },
+              { name: '.hidden_proj', path: '.hidden_proj', has_git: false, dirty: false, changed_count: 0, checkpoint_count: 0, latest_checkpoint: null, can_undo: false, can_redo: false, has_env: false, has_env_example: false },
+              { name: 'alpha-app', path: 'alpha-app', has_git: true, dirty: false, changed_count: 0, checkpoint_count: 2, latest_checkpoint: { sha: 'aaaa1111', short_sha: 'aaaa111', timestamp: '2026-12-07T07:00:00Z', message: 'Working home page' }, can_undo: true, can_redo: false, has_env: true, has_env_example: true },
+              { name: '<img src=x>beta', path: '<img src=x>beta', has_git: false, dirty: false, changed_count: 0, checkpoint_count: 0, latest_checkpoint: null, can_undo: false, can_redo: false, has_env: false, has_env_example: true },
             ],
           }),
       });
@@ -725,7 +723,7 @@ test('Dashboard renders Workspace Project cards with bilingual EN/TH Smart ZIP a
   const page = mountPage(dashboardHtml, { pathname: '/', storage, fetchImpl });
   await flushMicrotasks();
 
-  assert.ok(fetchUrls.includes('/api/files/list?path='));
+  assert.ok(fetchUrls.includes('/api/projects'));
   const projectsList = page.document.getElementById('hg-projects-list');
   const cards = projectsList.querySelectorAll('.hg-project-card');
   assert.equal(cards.length, 2, 'only top-level non-hidden directories should render as projects');
@@ -804,4 +802,298 @@ test('Dashboard renders Workspace Project cards with bilingual EN/TH Smart ZIP a
   retryBtn.dispatch('click');
   await flushMicrotasks();
   assert.equal(projectsList.querySelectorAll('.hg-project-card').length, 2);
+});
+
+test('Dashboard Time Machine wires Save Checkpoint, Undo, conditional Redo, expandable Timeline restore, .env links, and EN/TH live switching', async () => {
+  const dashboardHtml = getDashboardHtml();
+  const storage = createStorage();
+  const calls = [];
+
+  let projectsState = [
+    {
+      name: 'shop-app',
+      path: 'shop-app',
+      has_git: true,
+      dirty: true,
+      changed_count: 3,
+      checkpoint_count: 2,
+      latest_checkpoint: {
+        sha: '2222222222222222',
+        short_sha: '2222222',
+        timestamp: '2026-12-07T07:15:00Z',
+        message: 'Added checkout flow',
+      },
+      can_undo: true,
+      can_redo: false,
+      has_env: true,
+      has_env_example: true,
+    },
+    {
+      name: 'fresh-app',
+      path: 'fresh-app',
+      has_git: false,
+      dirty: false,
+      changed_count: 0,
+      checkpoint_count: 0,
+      latest_checkpoint: null,
+      can_undo: false,
+      can_redo: false,
+      has_env: false,
+      has_env_example: true,
+    },
+    {
+      name: 'plain-app',
+      path: 'plain-app',
+      has_git: false,
+      dirty: false,
+      changed_count: 0,
+      checkpoint_count: 0,
+      latest_checkpoint: null,
+      can_undo: false,
+      can_redo: false,
+      has_env: false,
+      has_env_example: false,
+    },
+  ];
+
+  let timelineItems = [
+    {
+      sha: '2222222222222222',
+      short_sha: '2222222',
+      timestamp: '2026-12-07T07:15:00Z',
+      message: 'Added checkout flow',
+    },
+    {
+      sha: '1111111111111111',
+      short_sha: '1111111',
+      timestamp: '2026-12-07T07:00:00Z',
+      message: '<script>alert(1)</script> Initial setup',
+    },
+  ];
+
+  const fetchImpl = (url, opts = {}) => {
+    calls.push({ url, opts });
+    if (url.startsWith('/api/status')) {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ required_ready: true, checks: {} }),
+      });
+    }
+    if (url === '/api/projects') {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ ok: true, projects: projectsState }),
+      });
+    }
+    if (url.startsWith('/api/checkpoints?')) {
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            ok: true,
+            project: 'shop-app',
+            checkpoints: timelineItems,
+            total: timelineItems.length,
+          }),
+      });
+    }
+    if (url === '/api/checkpoints/save') {
+      const parsed = JSON.parse(opts.body);
+      projectsState = projectsState.map((p) =>
+        p.name === parsed.project
+          ? {
+              ...p,
+              has_git: true,
+              dirty: false,
+              changed_count: 0,
+              checkpoint_count: p.checkpoint_count + 1,
+              can_undo: p.checkpoint_count + 1 >= 2,
+              latest_checkpoint: {
+                sha: '3333333333333333',
+                short_sha: '3333333',
+                timestamp: '2026-12-07T07:20:00Z',
+                message: parsed.message || 'Checkpoint saved',
+              },
+            }
+          : p,
+      );
+      if (parsed.project === 'shop-app') {
+        timelineItems = [
+          {
+            sha: '3333333333333333',
+            short_sha: '3333333',
+            timestamp: '2026-12-07T07:20:00Z',
+            message: parsed.message || 'Checkpoint saved',
+          },
+          ...timelineItems,
+        ];
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            ok: true,
+            action: 'save',
+            created: true,
+            ignored_secrets: ['.env'],
+            project_status: projectsState.find((p) => p.name === parsed.project),
+          }),
+      });
+    }
+    if (url === '/api/checkpoints/undo') {
+      const parsed = JSON.parse(opts.body);
+      projectsState = projectsState.map((p) =>
+        p.name === parsed.project
+          ? {
+              ...p,
+              dirty: false,
+              changed_count: 0,
+              can_undo: true,
+              can_redo: true,
+            }
+          : p,
+      );
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            ok: true,
+            action: 'undo',
+            changed: true,
+            project_status: projectsState.find((p) => p.name === parsed.project),
+          }),
+      });
+    }
+    if (url === '/api/checkpoints/redo') {
+      const parsed = JSON.parse(opts.body);
+      projectsState = projectsState.map((p) =>
+        p.name === parsed.project
+          ? {
+              ...p,
+              dirty: false,
+              changed_count: 0,
+              can_redo: false,
+            }
+          : p,
+      );
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            ok: true,
+            action: 'redo',
+            created: true,
+            project_status: projectsState.find((p) => p.name === parsed.project),
+          }),
+      });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({ ok: false }) });
+  };
+
+  const page = mountPage(dashboardHtml, { pathname: '/', storage, fetchImpl });
+  await flushMicrotasks();
+
+  const list = page.document.getElementById('hg-projects-list');
+  const shopCard = list.querySelector('[data-hg-project="shop-app"]');
+  const freshCard = list.querySelector('[data-hg-project="fresh-app"]');
+  const plainCard = list.querySelector('[data-hg-project="plain-app"]');
+
+  // 1. Jargon-free status badges
+  assert.ok(shopCard.querySelector('[data-hg-status-badge="count"]').textContent.includes('2 checkpoints'));
+  assert.equal(shopCard.querySelector('[data-hg-status-badge="dirty"]').textContent, 'Unsaved changes (3)');
+  assert.equal(freshCard.querySelector('[data-hg-status-badge="untracked"]').textContent, 'Not tracked yet');
+
+  // 2. Quick .env links reflect has_env vs has_env_example vs neither
+  assert.equal(
+    shopCard.querySelector('[data-hg-action="open-project-env"]').getAttribute('href'),
+    '/files?path=shop-app&file=shop-app%2F.env',
+  );
+  assert.equal(
+    freshCard.querySelector('[data-hg-action="open-project-env"]').getAttribute('href'),
+    '/files?path=fresh-app',
+  );
+  assert.equal(plainCard.querySelector('[data-hg-action="open-project-env"]'), null);
+
+  // 3. Conditional Redo hidden initially; Undo disabled on untracked project
+  assert.equal(shopCard.querySelector('[data-hg-action="redo-checkpoint"]'), null);
+  assert.equal(shopCard.querySelector('[data-hg-action="undo-checkpoint"]').disabled, false);
+  assert.equal(freshCard.querySelector('[data-hg-action="undo-checkpoint"]').disabled, true);
+
+  // 4. Save Checkpoint with optional note sends CSRF header + JSON body
+  const noteInput = shopCard.querySelector('[data-hg-checkpoint-note="shop-app"]');
+  noteInput.value = 'Before payment refactor';
+  noteInput.dispatch('input');
+  shopCard.querySelector('[data-hg-action="save-checkpoint"]').dispatch('click');
+  await flushMicrotasks();
+
+  const saveCall = calls.find((c) => c.url === '/api/checkpoints/save');
+  assert.ok(saveCall, 'expected POST /api/checkpoints/save');
+  assert.equal(saveCall.opts.method, 'POST');
+  assert.equal(saveCall.opts.credentials, 'same-origin');
+  assert.equal(saveCall.opts.headers['X-Requested-With'], 'holygravity');
+  assert.equal(saveCall.opts.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(saveCall.opts.body), {
+    project: 'shop-app',
+    message: 'Before payment refactor',
+  });
+
+  // After save: All saved badge, 3 checkpoints, feedback shows secret protection note
+  const shopAfterSave = list.querySelector('[data-hg-project="shop-app"]');
+  assert.equal(shopAfterSave.querySelector('[data-hg-status-badge="clean"]').textContent, 'All saved');
+  assert.equal(shopAfterSave.querySelector('[data-hg-status-badge="count"]').textContent, '3 checkpoints');
+  assert.ok(
+    shopAfterSave.querySelector('[data-hg-slot="project-feedback"]').textContent.includes('Secret files'),
+  );
+
+  // 5. Expand timeline -> fetches GET /api/checkpoints?project=shop-app, XSS-safe, Restore this point works
+  shopAfterSave.querySelector('[data-hg-action="toggle-timeline"]').dispatch('click');
+  await flushMicrotasks();
+
+  const tlCall = calls.find((c) => c.url.startsWith('/api/checkpoints?project=shop-app'));
+  assert.ok(tlCall, 'expected GET /api/checkpoints?project=shop-app');
+  const shopWithTl = list.querySelector('[data-hg-project="shop-app"]');
+  const timelineEl = shopWithTl.querySelector('[data-hg-slot="project-timeline"]');
+  assert.ok(timelineEl, 'timeline panel should be visible');
+  assert.equal(timelineEl.querySelector('script'), null, 'timeline messages must be XSS-safe');
+  assert.ok(timelineEl.textContent.includes('<script>alert(1)</script> Initial setup'));
+  assert.ok(timelineEl.querySelector('[data-hg-current-checkpoint="1"]'), 'top clean checkpoint shows Current');
+
+  // Click "Restore this point" on the earliest checkpoint
+  const restoreBtns = timelineEl.querySelectorAll('[data-hg-action="restore-checkpoint"]');
+  assert.equal(restoreBtns.length, 2);
+  const oldestBtn = restoreBtns.find(
+    (b) => b.getAttribute('data-hg-checkpoint-sha') === '1111111111111111',
+  );
+  assert.ok(oldestBtn);
+  oldestBtn.dispatch('click');
+  await flushMicrotasks();
+
+  const restoreCall = calls.find((c) => c.url === '/api/checkpoints/undo');
+  assert.ok(restoreCall);
+  assert.equal(restoreCall.opts.headers['X-Requested-With'], 'holygravity');
+  assert.deepEqual(JSON.parse(restoreCall.opts.body), {
+    project: 'shop-app',
+    to: '1111111111111111',
+  });
+
+  // 6. Conditional Redo now appears! Switch EN -> TH and verify Thai copy before clicking Redo
+  page.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  const shopTh = list.querySelector('[data-hg-project="shop-app"]');
+  assert.equal(shopTh.querySelector('[data-hg-status-badge="clean"]').textContent, 'บันทึกแล้ว');
+  assert.equal(shopTh.querySelector('[data-hg-action="save-checkpoint"]').textContent, 'บันทึกจุดเซฟ');
+  assert.equal(shopTh.querySelector('[data-hg-action="undo-checkpoint"]').textContent, 'ย้อนกลับ');
+  const redoBtn = shopTh.querySelector('[data-hg-action="redo-checkpoint"]');
+  assert.ok(redoBtn, 'Redo button should appear when can_redo is true');
+  assert.equal(redoBtn.textContent, 'ทำซ้ำ');
+
+  // Click Redo -> sends POST /api/checkpoints/redo with CSRF header and hides Redo afterward
+  redoBtn.dispatch('click');
+  await flushMicrotasks();
+
+  const redoCall = calls.find((c) => c.url === '/api/checkpoints/redo');
+  assert.ok(redoCall);
+  assert.equal(redoCall.opts.headers['X-Requested-With'], 'holygravity');
+  assert.deepEqual(JSON.parse(redoCall.opts.body), { project: 'shop-app' });
+  const shopAfterRedo = list.querySelector('[data-hg-project="shop-app"]');
+  assert.equal(shopAfterRedo.querySelector('[data-hg-action="redo-checkpoint"]'), null);
 });

@@ -10,6 +10,12 @@ from .config import (
 )
 
 
+UPLOAD_PATHS: dict[str, str] = {
+    "/agy/upload": "agy",
+    "/shell/upload": "shell",
+}
+
+
 def is_dashboard_path(raw_path: str) -> bool:
     """Return True when *raw_path* targets the router-owned Dashboard at ``/``."""
     return raw_path.partition("?")[0] == "/"
@@ -18,6 +24,16 @@ def is_dashboard_path(raw_path: str) -> bool:
 def is_status_api_path(raw_path: str) -> bool:
     """Return True when *raw_path* targets the router-owned ``/api/status`` endpoint."""
     return raw_path.partition("?")[0] == "/api/status"
+
+
+def is_upload_path(raw_path: str) -> bool:
+    """Return True when *raw_path* targets a router-owned terminal upload endpoint."""
+    return raw_path.partition("?")[0] in UPLOAD_PATHS
+
+
+def upload_target_for_path(raw_path: str) -> Optional[str]:
+    """Return ``'agy'`` or ``'shell'`` for upload paths, else ``None``."""
+    return UPLOAD_PATHS.get(raw_path.partition("?")[0])
 
 
 def resolve_proxy_route(
@@ -30,9 +46,12 @@ def resolve_proxy_route(
     """Map an encoded request target to ``(backend_url, target_path)``.
 
     ``raw_path`` is the encoded request target, e.g. ``/agy/ws?arg=x``.
-    Router-owned routes such as the Dashboard at ``/`` return ``None``.
+    Router-owned routes such as the Dashboard at ``/`` and terminal upload
+    endpoints return ``None``.
     """
     path, separator, query = raw_path.partition("?")
+    if path in UPLOAD_PATHS:
+        return None
     suffix = f"?{query}" if separator else ""
 
     if path in ("/shell", "/shell/"):

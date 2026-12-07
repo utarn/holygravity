@@ -13,8 +13,25 @@ PGADMIN_PREFIX = "/database"
 DEFAULT_LISTEN_HOST = "0.0.0.0"
 DEFAULT_LISTEN_PORT = 7681
 DEFAULT_WORKSPACE_ROOT = "/workspace"
+DEFAULT_UPLOAD_TTL_DAYS = 7
 
 WWW_AUTHENTICATE = 'Basic realm="holygravity"'
+
+
+def parse_upload_ttl_days(raw: str | None) -> int:
+    """Parse ``HOLYGRAVITY_UPLOAD_TTL_DAYS`` safely (default 7, ``0`` disables)."""
+    if raw is None:
+        return DEFAULT_UPLOAD_TTL_DAYS
+    stripped = raw.strip()
+    if not stripped:
+        return DEFAULT_UPLOAD_TTL_DAYS
+    try:
+        value = int(stripped)
+    except ValueError:
+        return DEFAULT_UPLOAD_TTL_DAYS
+    if value < 0:
+        return DEFAULT_UPLOAD_TTL_DAYS
+    return value
 
 
 def load_password(env: Mapping[str, str] | None = None) -> bytes:
@@ -41,6 +58,7 @@ class RouterConfig:
     listen_host: str = DEFAULT_LISTEN_HOST
     listen_port: int = DEFAULT_LISTEN_PORT
     workspace_root: str = DEFAULT_WORKSPACE_ROOT
+    upload_ttl_days: int = DEFAULT_UPLOAD_TTL_DAYS
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> RouterConfig:
@@ -67,5 +85,8 @@ class RouterConfig:
             ),
             workspace_root=source.get(
                 "HOLYGRAVITY_WORKSPACE_ROOT", DEFAULT_WORKSPACE_ROOT
+            ),
+            upload_ttl_days=parse_upload_ttl_days(
+                source.get("HOLYGRAVITY_UPLOAD_TTL_DAYS")
             ),
         )

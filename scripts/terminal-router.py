@@ -55,13 +55,20 @@ from holygravity_router.dashboard import render_dashboard_html
 from holygravity_router.routing import (
     is_dashboard_path,
     is_status_api_path,
+    is_upload_path,
     resolve_proxy_route,
+    upload_target_for_path,
 )
 from holygravity_router.security import (
     expected_basic_credentials,
     is_request_authenticated,
 )
 from holygravity_router.status import StatusService
+from holygravity_router.uploads import (
+    MAX_UPLOAD_FILE_BYTES,
+    MAX_UPLOAD_REQUEST_BYTES,
+    handle_upload_request,
+)
 from terminal_router_html import is_terminal_index, rewrite_response
 
 LOGGER = logging.getLogger("terminal-router")
@@ -219,6 +226,29 @@ async def handle(request: web.Request) -> web.StreamResponse:
             status=405,
             headers={"Allow": "GET, HEAD"},
             text="Method Not Allowed\n",
+        )
+
+    if is_upload_path(request.raw_path):
+        cfg = app.get("config") if hasattr(app, "get") else None
+        effective_cfg = cfg if cfg is not None else CONFIG
+        max_file_bytes = (
+            app.get("max_upload_file_bytes", MAX_UPLOAD_FILE_BYTES)
+            if hasattr(app, "get")
+            else MAX_UPLOAD_FILE_BYTES
+        )
+        max_request_bytes = (
+            app.get("max_upload_request_bytes", MAX_UPLOAD_REQUEST_BYTES)
+            if hasattr(app, "get")
+            else MAX_UPLOAD_REQUEST_BYTES
+        )
+        target = upload_target_for_path(request.raw_path) or "agy"
+        return await handle_upload_request(
+            request,
+            target=target,
+            workspace_root=effective_cfg.workspace_root,
+            ttl_days=effective_cfg.upload_ttl_days,
+            max_file_bytes=max_file_bytes,
+            max_request_bytes=max_request_bytes,
         )
 
     if is_dashboard_path(request.raw_path):

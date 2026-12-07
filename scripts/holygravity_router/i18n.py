@@ -29,6 +29,31 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "nav.keyboardHide": "Hide on-screen keyboard",
         "nav.upload": "Upload",
         "nav.uploadTitle": "Attach image or file",
+        "upload.dropTitle": "Drop files to upload",
+        "upload.dropHintAgy": (
+            "Images & videos attach inline; other files insert as @path"
+        ),
+        "upload.dropHintShell": (
+            "Files save to /workspace/.uploads/ and paste into shell"
+        ),
+        "upload.uploading": "Uploading...",
+        "upload.uploadedMedia": "Attached to agy",
+        "upload.uploadedFile": "Inserted path",
+        "upload.uploadedShell": "Saved to /workspace/.uploads/",
+        "upload.copyPath": "Copy path",
+        "upload.copied": "Copied!",
+        "upload.reinsert": "Re-insert",
+        "upload.reinserted": "Inserted!",
+        "upload.dismiss": "Dismiss",
+        "upload.errorGeneric": "Upload failed",
+        "upload.errorTooLarge": (
+            "File too large (max 25 MiB per file, 50 MiB total)"
+        ),
+        "upload.errorAuth": "Authentication required — refresh and sign in again",
+        "upload.errorCsrf": (
+            "Upload blocked by security check — refresh the page and retry"
+        ),
+        "upload.errorNetwork": "Network error while uploading",
         "hero.title": "Ready to vibe code?",
         "hero.subtitle": (
             "Describe your app to agy, preview it live, and undo mistakes in one click."
@@ -213,6 +238,31 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "nav.keyboardHide": "ซ่อนคีย์บอร์ดบนหน้าจอ",
         "nav.upload": "แนบไฟล์",
         "nav.uploadTitle": "แนบรูปภาพหรือไฟล์",
+        "upload.dropTitle": "วางไฟล์เพื่ออัปโหลด",
+        "upload.dropHintAgy": (
+            "รูปและวิดีโอจะแนบอัตโนมัติ ไฟล์อื่นจะแทรกเป็น @path"
+        ),
+        "upload.dropHintShell": (
+            "บันทึกไฟล์ที่ /workspace/.uploads/ และวางพาธลงเทอร์มินัล"
+        ),
+        "upload.uploading": "กำลังอัปโหลด...",
+        "upload.uploadedMedia": "แนบไฟล์เข้า agy แล้ว",
+        "upload.uploadedFile": "แทรกพาธไฟล์แล้ว",
+        "upload.uploadedShell": "บันทึกไฟล์ที่ /workspace/.uploads/ แล้ว",
+        "upload.copyPath": "คัดลอกพาธ",
+        "upload.copied": "คัดลอกแล้ว",
+        "upload.reinsert": "แทรกอีกครั้ง",
+        "upload.reinserted": "แทรกแล้ว",
+        "upload.dismiss": "ปิด",
+        "upload.errorGeneric": "อัปโหลดไม่สำเร็จ",
+        "upload.errorTooLarge": (
+            "ไฟล์ใหญ่เกินกำหนด (สูงสุด 25 MiB ต่อไฟล์, รวม 50 MiB)"
+        ),
+        "upload.errorAuth": "ต้องยืนยันตัวตนใหม่ กรุณารีเฟรชหน้าแล้วล็อกอินอีกครั้ง",
+        "upload.errorCsrf": (
+            "การอัปโหลดถูกบล็อกโดยระบบความปลอดภัย กรุณารีเฟรชแล้วลองใหม่"
+        ),
+        "upload.errorNetwork": "เกิดข้อผิดพลาดเครือข่ายระหว่างอัปโหลด",
         "hero.title": "พร้อมเริ่ม Vibe Code แล้วหรือยัง?",
         "hero.subtitle": (
             "พิมพ์บอก agy ให้สร้างแอป ดูตัวอย่างสด และกดย้อนกลับได้ในคลิกเดียว"

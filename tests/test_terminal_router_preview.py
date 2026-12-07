@@ -1255,7 +1255,8 @@ class TestPreviewRouterIntegration(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("app-a-http", await resp.text())
 
                 async with client.get(f"{base_http}/studio", headers=cookie_hdr) as resp:
-                    self.assertEqual(resp.status, 404)
+                    self.assertEqual(resp.status, 200)
+                    self.assertNotIn("app-a-http", await resp.text())
 
                 async with client.get(f"{base_http}/api/apps", headers=cookie_hdr) as resp:
                     self.assertEqual(resp.status, 200)

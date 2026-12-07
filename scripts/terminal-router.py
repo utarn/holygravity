@@ -7,6 +7,7 @@
 #
 #   0.0.0.0:7681 (this router)
 #     /                   -> Variant A Dashboard HTML (after authentication)
+#     /studio             -> Split-screen Agent (/agy) & live Preview workspace
 #     /files              -> Lightweight workspace file browser & .env editor
 #     /api/files/*        -> Workspace-contained file & .env API endpoints
 #     /api/apps           -> Active in-container & sibling Docker web apps
@@ -65,6 +66,7 @@ from holygravity_router.files import (
     handle_files_api_request,
 )
 from holygravity_router.files_ui import render_files_html
+from holygravity_router.studio import render_studio_html
 from holygravity_router.preview import (
     PreviewService,
     handle_preview_fallback_request,
@@ -85,6 +87,7 @@ from holygravity_router.routing import (
     is_projects_api_path,
     is_router_owned_path,
     is_status_api_path,
+    is_studio_page_path,
     is_upload_path,
     resolve_proxy_route,
     upload_target_for_path,
@@ -395,6 +398,30 @@ async def handle(request: web.Request) -> web.StreamResponse:
             return web.Response(
                 status=200,
                 text=render_files_html(),
+                content_type="text/html",
+                charset="utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
+        if method == "HEAD":
+            return web.Response(
+                status=200,
+                body=b"",
+                content_type="text/html",
+                charset="utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
+        return web.Response(
+            status=405,
+            headers={"Allow": "GET, HEAD"},
+            text="Method Not Allowed\n",
+        )
+
+    if is_studio_page_path(request.raw_path):
+        method = request.method.upper()
+        if method == "GET":
+            return web.Response(
+                status=200,
+                text=render_studio_html(),
                 content_type="text/html",
                 charset="utf-8",
                 headers={"Cache-Control": "no-store"},

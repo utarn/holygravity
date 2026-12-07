@@ -73,6 +73,16 @@ test('writes a managed app-deployment rule', () => {
     assert.ok(content.includes('postgres:19.0-trixie'));
     assert.ok(!content.includes('docker-compose.full.yaml'));
     assert.ok(content.includes('SQLite'));
+    assert.ok(
+      content.includes('in-container dev servers') &&
+        content.includes('sibling Docker Compose apps'),
+      'deployment rule must distinguish in-container dev servers from sibling Docker Compose apps',
+    );
+    assert.ok(
+      content.includes('free host port outside') &&
+        content.includes('port is already allocated'),
+      'deployment rule must instruct sibling Compose apps to pick free host ports outside HolyGravity published ports',
+    );
     assert.equal(statSync(target).mode & 0o777, 0o644);
 
     // The seeder is static: unrelated HOLYGRAVITY_* variables must not change

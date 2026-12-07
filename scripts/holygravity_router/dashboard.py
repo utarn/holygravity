@@ -93,6 +93,14 @@ def _dashboard_css() -> str:
         ".hg-empty-title{font-size:13px;font-weight:600}"
         ".hg-empty-body{font-size:12px;line-height:1.5;color:var(--muted)}"
         ".hg-empty-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}"
+        ".hg-app-list{display:flex;flex-direction:column;gap:10px}"
+        ".hg-app-card{background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px}"
+        ".hg-app-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}"
+        ".hg-app-name{font-size:13.5px;font-weight:600;color:#dbeafe;text-decoration:none;display:inline-flex;align-items:center;gap:7px;min-width:0;word-break:break-word}"
+        ".hg-app-name:hover{color:#fff;text-decoration:underline}"
+        ".hg-app-badges{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}"
+        ".hg-app-meta{font-size:11.5px;color:var(--muted);font-family:var(--mono);line-height:1.4;word-break:break-word}"
+        ".hg-app-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}"
         ".hg-project-list{display:flex;flex-direction:column;gap:10px}"
         ".hg-project-card{background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:9px}"
         ".hg-project-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}"
@@ -1273,6 +1281,315 @@ def _dashboard_script() -> str:
         "  }\n"
         "  loadProjects();\n"
         "})();\n"
+        "(function () {\n"
+        '  var appsSection = document.getElementById("hg-apps-slot");\n'
+        '  var appsListEl = document.getElementById("hg-apps-list");\n'
+        '  var appsBadge = appsSection ? appsSection.querySelector("[data-hg-slot=\\"apps-count\\"]") : null;\n'
+        '  var appsRefresh = document.getElementById("hg-apps-refresh");\n'
+        "  if (!appsSection || !appsListEl) return;\n"
+        "  var appsData = null;\n"
+        "  var appsFailed = false;\n"
+        "  var appsLoading = false;\n"
+        "  var appsReqSeq = 0;\n"
+        "  function t(key) {\n"
+        '    if (window.HolyGravityI18n && typeof window.HolyGravityI18n.t === "function") {\n'
+        "      return window.HolyGravityI18n.t(key);\n"
+        "    }\n"
+        "    return key;\n"
+        "  }\n"
+        "  function formatAppCount(count) {\n"
+        '    if (count === 1) return t("apps.countOne");\n'
+        '    return t("apps.countMany").replace("{n}", String(count));\n'
+        "  }\n"
+        "  function safePort(app) {\n"
+        "    var p = Number(app && app.port);\n"
+        "    if (!Number.isInteger(p) || p < 1 || p > 65535) return null;\n"
+        "    return p;\n"
+        "  }\n"
+        "  function previewUrlFor(app, port) {\n"
+        '    if (app && typeof app.preview_url === "string" && /^\\/preview\\/\\d+\\/$/.test(app.preview_url)) {\n'
+        "      return app.preview_url;\n"
+        "    }\n"
+        '    return "/preview/" + port + "/";\n'
+        "  }\n"
+        "  function studioUrlFor(app, port) {\n"
+        '    if (app && typeof app.studio_url === "string" && /^\\/studio\\?port=\\d+$/.test(app.studio_url)) {\n'
+        "      return app.studio_url;\n"
+        "    }\n"
+        '    return "/studio?port=" + port;\n'
+        "  }\n"
+        "  function directUrlFor(app, port) {\n"
+        '    if (app && typeof app.direct_url === "string" && /^http:\\/\\/(?:127\\.0\\.0\\.1|\\[::1\\]):\\d+$/.test(app.direct_url)) {\n'
+        "      return app.direct_url;\n"
+        "    }\n"
+        '    return "http://127.0.0.1:" + port;\n'
+        "  }\n"
+        "  function renderAppsHeader() {\n"
+        "    if (appsRefresh) {\n"
+        "      appsRefresh.disabled = appsLoading;\n"
+        '      var rKey = appsLoading ? "apps.refreshing" : "apps.refresh";\n'
+        '      appsRefresh.setAttribute("data-i18n", rKey);\n'
+        "      appsRefresh.textContent = t(rKey);\n"
+        "    }\n"
+        "    if (!appsBadge) return;\n"
+        "    if (appsData && appsData.length > 0) {\n"
+        '      appsBadge.className = "hg-badge ok";\n'
+        '      appsBadge.removeAttribute("data-i18n");\n'
+        "      appsBadge.textContent = formatAppCount(appsData.length);\n"
+        "    } else {\n"
+        '      appsBadge.className = "hg-badge";\n'
+        '      appsBadge.setAttribute("data-i18n", "apps.badgeReady");\n'
+        '      appsBadge.textContent = t("apps.badgeReady");\n'
+        "    }\n"
+        "  }\n"
+        "  function renderAppsEmpty() {\n"
+        '    var emptyBox = document.createElement("div");\n'
+        '    emptyBox.className = "hg-empty";\n'
+        '    var emptyTitle = document.createElement("div");\n'
+        '    emptyTitle.className = "hg-empty-title";\n'
+        '    emptyTitle.setAttribute("data-i18n", "apps.emptyTitle");\n'
+        '    emptyTitle.textContent = t("apps.emptyTitle");\n'
+        '    var emptyBody = document.createElement("div");\n'
+        '    emptyBody.className = "hg-empty-body";\n'
+        '    emptyBody.setAttribute("data-i18n", "apps.emptyBody");\n'
+        '    emptyBody.textContent = t("apps.emptyBody");\n'
+        '    var emptyActions = document.createElement("div");\n'
+        '    emptyActions.className = "hg-empty-actions";\n'
+        '    var agyLink = document.createElement("a");\n'
+        '    agyLink.className = "hg-btn primary sm";\n'
+        '    agyLink.setAttribute("href", "/agy");\n'
+        '    var agyIcon = document.createElement("span");\n'
+        '    agyIcon.setAttribute("aria-hidden", "true");\n'
+        '    agyIcon.textContent = "🤖 ";\n'
+        '    var agySpan = document.createElement("span");\n'
+        '    agySpan.setAttribute("data-i18n", "apps.startAgy");\n'
+        '    agySpan.textContent = t("apps.startAgy");\n'
+        "    agyLink.appendChild(agyIcon);\n"
+        "    agyLink.appendChild(agySpan);\n"
+        '    var studioLink = document.createElement("a");\n'
+        '    studioLink.className = "hg-btn sm";\n'
+        '    studioLink.setAttribute("href", "/studio");\n'
+        '    var studioIcon = document.createElement("span");\n'
+        '    studioIcon.setAttribute("aria-hidden", "true");\n'
+        '    studioIcon.textContent = "◫ ";\n'
+        '    var studioSpan = document.createElement("span");\n'
+        '    studioSpan.setAttribute("data-i18n", "apps.emptyAction");\n'
+        '    studioSpan.textContent = t("apps.emptyAction");\n'
+        "    studioLink.appendChild(studioIcon);\n"
+        "    studioLink.appendChild(studioSpan);\n"
+        "    emptyActions.appendChild(agyLink);\n"
+        "    emptyActions.appendChild(studioLink);\n"
+        "    emptyBox.appendChild(emptyTitle);\n"
+        "    emptyBox.appendChild(emptyBody);\n"
+        "    emptyBox.appendChild(emptyActions);\n"
+        "    appsListEl.appendChild(emptyBox);\n"
+        "  }\n"
+        "  function buildAppMetaText(app, port) {\n"
+        "    var parts = [];\n"
+        '    if (app.source === "docker") {\n'
+        '      if (app.container_name) parts.push(String(app.container_name));\n'
+        '      if (app.private_port && app.private_port !== port) parts.push(":" + port + " → :" + app.private_port);\n'
+        "    } else {\n"
+        '      if (app.project) parts.push("/workspace/" + app.project);\n'
+        '      if (app.process) parts.push(String(app.process));\n'
+        '      if (app.ipv6_only && app.bind === "::1") parts.push("[::1]");\n'
+        "    }\n"
+        '    return parts.join(" · ");\n'
+        "  }\n"
+        "  function renderApps() {\n"
+        "    renderAppsHeader();\n"
+        '    appsListEl.textContent = "";\n'
+        "    if (appsFailed) {\n"
+        '      var errBox = document.createElement("div");\n'
+        '      errBox.className = "hg-empty";\n'
+        '      var errTitle = document.createElement("div");\n'
+        '      errTitle.className = "hg-empty-title";\n'
+        '      errTitle.setAttribute("data-i18n", "apps.loadError");\n'
+        '      errTitle.textContent = t("apps.loadError");\n'
+        '      var errActions = document.createElement("div");\n'
+        '      errActions.className = "hg-empty-actions";\n'
+        '      var retryBtn = document.createElement("button");\n'
+        '      retryBtn.setAttribute("type", "button");\n'
+        '      retryBtn.className = "hg-btn sm";\n'
+        '      retryBtn.setAttribute("data-hg-action", "retry-apps");\n'
+        '      retryBtn.textContent = t("apps.retry");\n'
+        '      retryBtn.addEventListener("click", function () { loadApps(true); });\n'
+        "      errActions.appendChild(retryBtn);\n"
+        "      errBox.appendChild(errTitle);\n"
+        "      errBox.appendChild(errActions);\n"
+        "      appsListEl.appendChild(errBox);\n"
+        "      return;\n"
+        "    }\n"
+        "    if (!appsData || appsData.length === 0) {\n"
+        "      renderAppsEmpty();\n"
+        "      return;\n"
+        "    }\n"
+        '    var listWrap = document.createElement("div");\n'
+        '    listWrap.className = "hg-app-list";\n'
+        "    for (var i = 0; i < appsData.length; i++) {\n"
+        "      var app = appsData[i];\n"
+        "      var port = safePort(app);\n"
+        "      if (port === null) continue;\n"
+        '      var source = app.source === "docker" ? "docker" : "container";\n'
+        '      var labelText = (app.label && typeof app.label === "string") ? app.label : ("Port " + port);\n'
+        "      var studioUrl = studioUrlFor(app, port);\n"
+        "      var previewUrl = previewUrlFor(app, port);\n"
+        "      var directUrl = directUrlFor(app, port);\n"
+        "\n"
+        '      var card = document.createElement("article");\n'
+        '      card.className = "hg-app-card";\n'
+        '      card.setAttribute("data-hg-app-port", String(port));\n'
+        '      card.setAttribute("data-hg-app-source", source);\n'
+        "\n"
+        '      var head = document.createElement("div");\n'
+        '      head.className = "hg-app-head";\n'
+        '      var nameLink = document.createElement("a");\n'
+        '      nameLink.className = "hg-app-name";\n'
+        '      nameLink.setAttribute("href", studioUrl);\n'
+        '      nameLink.setAttribute("data-hg-action", "open-app-card");\n'
+        '      var dot = document.createElement("span");\n'
+        '      dot.className = "hg-dot ok";\n'
+        '      dot.setAttribute("aria-hidden", "true");\n'
+        '      var nameSpan = document.createElement("span");\n'
+        "      nameSpan.textContent = labelText;\n"
+        "      nameLink.appendChild(dot);\n"
+        "      nameLink.appendChild(nameSpan);\n"
+        "\n"
+        '      var badges = document.createElement("div");\n'
+        '      badges.className = "hg-app-badges";\n'
+        '      var portBadge = document.createElement("span");\n'
+        '      portBadge.className = "hg-badge hg-mono ok";\n'
+        '      portBadge.setAttribute("data-hg-app-badge", "port");\n'
+        '      portBadge.textContent = ":" + port;\n'
+        '      var srcBadge = document.createElement("span");\n'
+        '      srcBadge.className = "hg-badge";\n'
+        '      srcBadge.setAttribute("data-hg-app-badge", "source");\n'
+        '      var srcKey = source === "docker" ? "apps.sourceDocker" : "apps.sourceContainer";\n'
+        '      srcBadge.setAttribute("data-i18n", srcKey);\n'
+        "      srcBadge.textContent = t(srcKey);\n"
+        "      badges.appendChild(portBadge);\n"
+        "      badges.appendChild(srcBadge);\n"
+        "      head.appendChild(nameLink);\n"
+        "      head.appendChild(badges);\n"
+        "      card.appendChild(head);\n"
+        "\n"
+        "      var metaText = buildAppMetaText(app, port);\n"
+        "      if (metaText) {\n"
+        '        var metaEl = document.createElement("div");\n'
+        '        metaEl.className = "hg-app-meta";\n'
+        "        metaEl.textContent = metaText;\n"
+        "        card.appendChild(metaEl);\n"
+        "      }\n"
+        "\n"
+        '      var actions = document.createElement("div");\n'
+        '      actions.className = "hg-app-actions";\n'
+        "\n"
+        '      var studioBtn = document.createElement("a");\n'
+        '      studioBtn.className = "hg-btn primary xs";\n'
+        '      studioBtn.setAttribute("href", studioUrl);\n'
+        '      studioBtn.setAttribute("data-hg-action", "open-app-studio");\n'
+        '      var studioIc = document.createElement("span");\n'
+        '      studioIc.setAttribute("aria-hidden", "true");\n'
+        '      studioIc.textContent = "◫ ";\n'
+        '      var studioLbl = document.createElement("span");\n'
+        '      studioLbl.setAttribute("data-i18n", "apps.studio");\n'
+        '      studioLbl.textContent = t("apps.studio");\n'
+        "      studioBtn.appendChild(studioIc);\n"
+        "      studioBtn.appendChild(studioLbl);\n"
+        "      actions.appendChild(studioBtn);\n"
+        "\n"
+        '      var previewBtn = document.createElement("a");\n'
+        '      previewBtn.className = "hg-btn xs";\n'
+        '      previewBtn.setAttribute("href", previewUrl);\n'
+        '      previewBtn.setAttribute("data-hg-action", "open-app-preview");\n'
+        '      var previewLbl = document.createElement("span");\n'
+        '      previewLbl.setAttribute("data-i18n", "apps.preview");\n'
+        '      previewLbl.textContent = t("apps.preview");\n'
+        "      previewBtn.appendChild(previewLbl);\n"
+        "      actions.appendChild(previewBtn);\n"
+        "\n"
+        '      var directBtn = document.createElement("a");\n'
+        '      directBtn.className = "hg-btn xs";\n'
+        '      directBtn.setAttribute("href", directUrl);\n'
+        '      directBtn.setAttribute("target", "_blank");\n'
+        '      directBtn.setAttribute("rel", "noopener noreferrer");\n'
+        '      directBtn.setAttribute("data-hg-action", "open-app-direct");\n'
+        '      directBtn.setAttribute("title", t("apps.openDirectTitle") + " (" + directUrl + ")");\n'
+        '      var directLbl = document.createElement("span");\n'
+        '      directLbl.setAttribute("data-i18n", "apps.open");\n'
+        '      directLbl.textContent = t("apps.open");\n'
+        '      var directHost = document.createElement("span");\n'
+        '      directHost.className = "hg-mono";\n'
+        '      directHost.textContent = " " + directUrl;\n'
+        '      var directExt = document.createElement("span");\n'
+        '      directExt.setAttribute("aria-hidden", "true");\n'
+        '      directExt.textContent = " ↗";\n'
+        "      directBtn.appendChild(directLbl);\n"
+        "      directBtn.appendChild(directHost);\n"
+        "      directBtn.appendChild(directExt);\n"
+        "      actions.appendChild(directBtn);\n"
+        "\n"
+        "      card.appendChild(actions);\n"
+        "      listWrap.appendChild(card);\n"
+        "    }\n"
+        "    if (listWrap.children.length === 0) {\n"
+        "      renderAppsEmpty();\n"
+        "      return;\n"
+        "    }\n"
+        "    appsListEl.appendChild(listWrap);\n"
+        "  }\n"
+        "  function loadApps(forceRefresh) {\n"
+        '    if (typeof window.fetch !== "function") return;\n'
+        "    if (appsLoading && !forceRefresh) return;\n"
+        "    var seq = ++appsReqSeq;\n"
+        "    appsLoading = true;\n"
+        "    renderAppsHeader();\n"
+        '    var url = forceRefresh ? "/api/apps?refresh=1" : "/api/apps";\n'
+        '    window.fetch(url, { credentials: "same-origin", cache: "no-store" })\n'
+        "      .then(function (resp) {\n"
+        '        if (!resp || !resp.ok) throw new Error("apps_http_error");\n'
+        "        return resp.json();\n"
+        "      })\n"
+        "      .then(function (payload) {\n"
+        "        if (seq !== appsReqSeq) return;\n"
+        "        appsLoading = false;\n"
+        "        if (payload && payload.ok === false) {\n"
+        "          appsFailed = true;\n"
+        "          renderApps();\n"
+        "          return;\n"
+        "        }\n"
+        "        appsFailed = false;\n"
+        "        appsData = (payload && Array.isArray(payload.apps)) ? payload.apps : [];\n"
+        "        renderApps();\n"
+        "      })\n"
+        "      .catch(function () {\n"
+        "        if (seq !== appsReqSeq) return;\n"
+        "        appsLoading = false;\n"
+        "        appsFailed = true;\n"
+        "        renderApps();\n"
+        "      });\n"
+        "  }\n"
+        "  if (appsRefresh) {\n"
+        '    appsRefresh.addEventListener("click", function () { loadApps(true); });\n'
+        "  }\n"
+        '  if (typeof window.addEventListener === "function") {\n'
+        '    window.addEventListener("focus", function () {\n'
+        "      if (!appsLoading) loadApps(false);\n"
+        "    });\n"
+        "  }\n"
+        '  if (typeof document.addEventListener === "function") {\n'
+        '    document.addEventListener("visibilitychange", function () {\n'
+        "      if (!document.hidden && !appsLoading) loadApps(false);\n"
+        "    });\n"
+        "  }\n"
+        '  if (window.HolyGravityI18n && typeof window.HolyGravityI18n.subscribe === "function") {\n'
+        "    window.HolyGravityI18n.subscribe(function () {\n"
+        "      if (appsFailed || appsData !== null) renderApps();\n"
+        "      else renderAppsHeader();\n"
+        "    });\n"
+        "  }\n"
+        "  loadApps(false);\n"
+        "})();\n"
         "</script>"
     )
 
@@ -1348,13 +1665,17 @@ def render_dashboard_html(lang: str = DEFAULT_LANG) -> str:
         '    <section id="hg-apps-slot" class="hg-card" data-hg-slot="running-apps" aria-labelledby="hg-apps-heading">\n'
         '      <div class="hg-card-head">\n'
         f'        <h2 id="hg-apps-heading" class="hg-card-title"><span aria-hidden="true">🚀</span> <span data-i18n="apps.title">{t("apps.title")}</span></h2>\n'
-        f'        <span class="hg-badge" data-hg-slot="apps-count" data-i18n="apps.badgeReady">{t("apps.badgeReady")}</span>\n'
+        '        <div class="hg-card-head-right">\n'
+        f'          <span class="hg-badge" id="hg-apps-count" data-hg-slot="apps-count" data-i18n="apps.badgeReady">{t("apps.badgeReady")}</span>\n'
+        f'          <button type="button" class="hg-btn sm" id="hg-apps-refresh" data-hg-action="refresh-apps" data-i18n="apps.refresh">{t("apps.refresh")}</button>\n'
+        "        </div>\n"
         "      </div>\n"
-        '      <div class="hg-slot-body" data-hg-slot="running-apps-list">\n'
+        '      <div id="hg-apps-list" class="hg-slot-body" data-hg-slot="running-apps-list">\n'
         '        <div class="hg-empty">\n'
         f'          <div class="hg-empty-title" data-i18n="apps.emptyTitle">{t("apps.emptyTitle")}</div>\n'
         f'          <div class="hg-empty-body" data-i18n="apps.emptyBody">{t("apps.emptyBody")}</div>\n'
         '          <div class="hg-empty-actions">\n'
+        f'            <a class="hg-btn primary sm" href="/agy"><span aria-hidden="true">🤖</span> <span data-i18n="apps.startAgy">{t("apps.startAgy")}</span></a>\n'
         f'            <a class="hg-btn sm" href="/studio"><span aria-hidden="true">◫</span> <span data-i18n="apps.emptyAction">{t("apps.emptyAction")}</span></a>\n'
         "          </div>\n"
         "        </div>\n"

@@ -119,7 +119,9 @@ Every application you create in this container must follow these conventions.
 
 - Package and deploy every app with Docker Compose. The app root must contain a `docker-compose.yml`.
 - Do not present bare `npm run dev`, `python app.py`, or ad-hoc background processes as the deployment path.
-- Bind the app to `0.0.0.0` inside the container and use one of the published ports from the HolyGravity ports rule so it is reachable from the host.
+- Bind the app to `0.0.0.0` inside its container so Docker can forward traffic from the host mapping.
+- **In-container dev servers vs. sibling Docker Compose apps:** The published ports listed in `holygravity-ports.md` (configured via `HOLYGRAVITY_PUBLISHED_PORTS`, such as `3000`, `5173`–`5175`, `4321`–`4323`, `4173`–`4175`, `8000`–`8002`, and `8080`, plus `7681` and `2222`) are **already bound on the Docker host by the `holygravity` container** and are reserved for **in-container dev servers** running directly inside HolyGravity.
+- For **sibling Docker Compose apps** launched via `docker compose up`, you must choose a **free host port outside HolyGravity's published port set** (for example `127.0.0.1:9000:<container-port>`, `9001`, `9080`, etc., after verifying with `docker ps`) so sibling containers never fail with `port is already allocated`.
 
 ## Ship run.sh and run.ps1
 

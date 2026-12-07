@@ -9,6 +9,7 @@
 #     /                   -> Variant A Dashboard HTML (after authentication)
 #     /files              -> Lightweight workspace file browser & .env editor
 #     /api/files/*        -> Workspace-contained file & .env API endpoints
+#     /api/apps           -> Active in-container & sibling Docker web apps
 #     /api/projects       -> Workspace project status & checkpoint metadata
 #     /api/checkpoints/*  -> Git-backed Time Machine checkpoint endpoints
 #     /shell[/...]        -> 127.0.0.1:7682  ttyd -b /shell bash -l
@@ -36,6 +37,7 @@ if _SCRIPT_DIR not in sys.path:
 from aiohttp import ClientSession, ClientTimeout, web
 from multidict import CIMultiDict
 
+from holygravity_router.apps import AppsService
 from holygravity_router.config import (
     PGADMIN_PREFIX,
     WWW_AUTHENTICATE,
@@ -67,6 +69,7 @@ from holygravity_router.projects import (
     handle_projects_api_request,
 )
 from holygravity_router.routing import (
+    is_apps_api_path,
     is_checkpoints_api_path,
     is_dashboard_path,
     is_files_api_path,
@@ -228,6 +231,40 @@ async def handle(request: web.Request) -> web.StreamResponse:
             refresh_raw = (request.query.get("refresh") or "").strip().lower()
             refresh = refresh_raw in ("1", "true", "yes")
             payload = await status_service.get_status(refresh=refresh)
+            return web.json_response(
+                payload,
+                headers={"Cache-Control": "no-store"},
+            )
+        if method == "HEAD":
+            return web.Response(
+                status=200,
+                body=b"",
+                content_type="application/json",
+                charset="utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
+        return web.Response(
+            status=405,
+            headers={"Allow": "GET, HEAD"},
+            text="Method Not Allowed\n",
+        )
+
+    if is_apps_api_path(request.raw_path):
+        method = request.method.upper()
+        if method == "GET":
+            apps_service = (
+                app.get("apps_service") if hasattr(app, "get") else None
+            )
+            if apps_service is None:
+                cfg = app.get("config") if hasattr(app, "get") else None
+                effective_cfg = cfg if cfg is not None else CONFIG
+                apps_service = AppsService(
+                    workspace_root=effective_cfg.workspace_root,
+                    router_port=effective_cfg.listen_port,
+                )
+            refresh_raw = (request.query.get("refresh") or "").strip().lower()
+            refresh = refresh_raw in ("1", "true", "yes")
+            payload = await apps_service.get_apps(refresh=refresh)
             return web.json_response(
                 payload,
                 headers={"Cache-Control": "no-store"},
@@ -408,6 +445,7 @@ def create_app(
     config: RouterConfig | None = None,
     *,
     status_service: StatusService | None = None,
+    apps_service: AppsService | None = None,
 ) -> web.Application:
     effective_config = config or CONFIG
     app = web.Application(client_max_size=16 * 1024 * 1024)
@@ -416,6 +454,10 @@ def create_app(
         effective_config.password
     )
     app["status_service"] = status_service or StatusService()
+    app["apps_service"] = apps_service or AppsService(
+        workspace_root=effective_config.workspace_root,
+        router_port=effective_config.listen_port,
+    )
     app["project_locks"] = {}
     app.router.add_route("*", "/{tail:.*}", handle)
     app.on_startup.append(session_startup)

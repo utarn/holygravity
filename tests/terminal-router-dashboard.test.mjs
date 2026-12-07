@@ -1097,3 +1097,182 @@ test('Dashboard Time Machine wires Save Checkpoint, Undo, conditional Redo, expa
   const shopAfterRedo = list.querySelector('[data-hg-project="shop-app"]');
   assert.equal(shopAfterRedo.querySelector('[data-hg-action="redo-checkpoint"]'), null);
 });
+
+test('Dashboard Running Apps panel renders live in-container & sibling Docker cards, XSS-safe labels, empty/error states, Refresh, and EN/TH switching', async () => {
+  const dashboardHtml = getDashboardHtml();
+  const storage = createStorage();
+  const fetchUrls = [];
+  let appsMode = 'empty';
+
+  const sampleApps = [
+    {
+      port: 5173,
+      source: 'container',
+      label: '<img src=x>todo-web (vite)',
+      project: 'todo-web',
+      process: 'vite',
+      bind: '::1',
+      family: 'ipv6',
+      ipv6_only: true,
+      preview_url: '/preview/5173/',
+      studio_url: '/studio?port=5173',
+      direct_url: 'http://127.0.0.1:5173',
+    },
+    {
+      port: 9000,
+      source: 'docker',
+      label: 'shop (web)',
+      project: 'shop',
+      service: 'web',
+      container_name: 'shop-web-1',
+      private_port: 3000,
+      public_port: 9000,
+      host_ip: '127.0.0.1',
+      family: 'dual',
+      preview_url: '/preview/9000/',
+      studio_url: '/studio?port=9000',
+      direct_url: 'http://127.0.0.1:9000',
+    },
+  ];
+
+  const jsonResponse = (body, ok = true, status = 200) =>
+    Promise.resolve({ ok, status, json: () => Promise.resolve(body) });
+
+  const appsResponse = () => {
+    if (appsMode === 'error') {
+      return jsonResponse({ ok: false }, false, 500);
+    }
+    return jsonResponse({
+      ok: true,
+      checked_at: '2026-12-07T07:45:00Z',
+      docker: { available: true, status: 'ok' },
+      apps: appsMode === 'populated' ? sampleApps : [],
+    });
+  };
+
+  const fetchImpl = (url) => {
+    fetchUrls.push(url);
+    if (url.startsWith('/api/status')) return jsonResponse({ required_ready: true, checks: {} });
+    if (url.startsWith('/api/projects')) return jsonResponse({ ok: true, projects: [] });
+    if (url.startsWith('/api/apps')) return appsResponse();
+    return jsonResponse({ ok: false }, false, 404);
+  };
+
+  const page = mountPage(dashboardHtml, { pathname: '/', storage, fetchImpl });
+  await flushMicrotasks();
+
+  const appsList = page.document.getElementById('hg-apps-list');
+  const appsCount = page.document.getElementById('hg-apps-count');
+  const appsRefresh = page.document.getElementById('hg-apps-refresh');
+
+  // 1. Initial load calls /api/apps and renders EN empty state
+  assert.deepEqual(
+    fetchUrls.filter((u) => u.startsWith('/api/apps')),
+    ['/api/apps'],
+  );
+  assert.equal(appsList.querySelectorAll('.hg-app-card').length, 0);
+  assert.equal(
+    appsList.querySelector('[data-i18n="apps.emptyTitle"]').textContent,
+    'No running web apps detected yet',
+  );
+  assert.equal(appsCount.textContent, 'Preview ready');
+
+  // Switch EN -> TH while empty -> Thai empty state
+  page.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  assert.equal(
+    appsList.querySelector('[data-i18n="apps.emptyTitle"]').textContent,
+    'ยังไม่พบเว็บแอปที่กำลังรันอยู่',
+  );
+  assert.equal(appsCount.textContent, 'พร้อมดูตัวอย่าง');
+
+  // Switch back to EN and click Refresh with populated apps -> calls /api/apps?refresh=1
+  page.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  appsMode = 'populated';
+  appsRefresh.dispatch('click');
+  await flushMicrotasks();
+
+  assert.deepEqual(
+    fetchUrls.filter((u) => u.startsWith('/api/apps')),
+    ['/api/apps', '/api/apps?refresh=1'],
+  );
+  assert.equal(appsCount.textContent, '2 running');
+  const cards = appsList.querySelectorAll('.hg-app-card');
+  assert.equal(cards.length, 2);
+
+  // XSS-safe rendering: no injected <img> elements
+  assert.equal(appsList.querySelector('img'), null);
+  assert.ok(cards[0].textContent.includes('<img src=x>todo-web (vite)'));
+
+  // Card 0: in-container app
+  assert.equal(cards[0].getAttribute('data-hg-app-port'), '5173');
+  assert.equal(cards[0].getAttribute('data-hg-app-source'), 'container');
+  assert.equal(cards[0].querySelector('[data-hg-app-badge="port"]').textContent, ':5173');
+  assert.equal(cards[0].querySelector('[data-hg-app-badge="source"]').textContent, 'In-container');
+  assert.equal(
+    cards[0].querySelector('[data-hg-action="open-app-studio"]').getAttribute('href'),
+    '/studio?port=5173',
+  );
+  assert.equal(
+    cards[0].querySelector('[data-hg-action="open-app-preview"]').getAttribute('href'),
+    '/preview/5173/',
+  );
+  const direct0 = cards[0].querySelector('[data-hg-action="open-app-direct"]');
+  assert.equal(direct0.getAttribute('href'), 'http://127.0.0.1:5173');
+  assert.equal(direct0.getAttribute('target'), '_blank');
+  assert.equal(direct0.getAttribute('rel'), 'noopener noreferrer');
+
+  // Card 1: Docker sibling app
+  assert.equal(cards[1].getAttribute('data-hg-app-port'), '9000');
+  assert.equal(cards[1].getAttribute('data-hg-app-source'), 'docker');
+  assert.equal(cards[1].querySelector('[data-hg-app-badge="port"]').textContent, ':9000');
+  assert.equal(cards[1].querySelector('[data-hg-app-badge="source"]').textContent, 'Docker sibling');
+  assert.equal(
+    cards[1].querySelector('[data-hg-action="open-app-studio"]').getAttribute('href'),
+    '/studio?port=9000',
+  );
+  assert.equal(
+    cards[1].querySelector('[data-hg-action="open-app-preview"]').getAttribute('href'),
+    '/preview/9000/',
+  );
+  assert.equal(
+    cards[1].querySelector('[data-hg-action="open-app-direct"]').getAttribute('href'),
+    'http://127.0.0.1:9000',
+  );
+
+  // Switch EN -> TH updates count badge, source badges, and action labels
+  page.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  assert.equal(appsCount.textContent, 'กำลังรัน 2 แอป');
+  const thCards = appsList.querySelectorAll('.hg-app-card');
+  assert.equal(
+    thCards[0].querySelector('[data-hg-app-badge="source"]').textContent,
+    'ในคอนเทนเนอร์',
+  );
+  assert.equal(
+    thCards[1].querySelector('[data-hg-app-badge="source"]').textContent,
+    'Docker แยกคอนเทนเนอร์',
+  );
+  assert.equal(
+    thCards[0].querySelector('[data-i18n="apps.studio"]').textContent,
+    'สตูดิโอ',
+  );
+  assert.equal(
+    thCards[0].querySelector('[data-i18n="apps.preview"]').textContent,
+    'ดูตัวอย่าง',
+  );
+  assert.equal(
+    thCards[0].querySelector('[data-i18n="apps.open"]').textContent,
+    'เปิดตรง',
+  );
+
+  // Error + Retry flow
+  appsMode = 'error';
+  appsRefresh.dispatch('click');
+  await flushMicrotasks();
+  const retryBtn = appsList.querySelector('[data-hg-action="retry-apps"]');
+  assert.ok(retryBtn, 'expected Retry button on /api/apps error');
+
+  appsMode = 'populated';
+  retryBtn.dispatch('click');
+  await flushMicrotasks();
+  assert.equal(appsList.querySelectorAll('.hg-app-card').length, 2);
+});

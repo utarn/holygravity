@@ -308,8 +308,8 @@ for key, value in required_env.items():
 # --- Identity / lifecycle / networking (holygravity) -------------------------
 if hg.get("restart") != "unless-stopped":
     error(f"holygravity: restart is {hg.get('restart')!r}, expected 'unless-stopped'")
-if norm_networks(hg) != ["holygravity"]:
-    error(f"holygravity: networks={norm_networks(hg)}, expected ['holygravity']")
+if norm_networks(hg) != ["holygravity", "holygravity-preview"]:
+    error(f"holygravity: networks={norm_networks(hg)}, expected ['holygravity', 'holygravity-preview']")
 dep_pg = (hg.get("depends_on") or {}).get("postgres") or {}
 if dep_pg.get("condition") != "service_healthy":
     error(f"holygravity: must depend on postgres with condition=service_healthy, got {dep_pg!r}")
@@ -404,10 +404,17 @@ pga_hc = " ".join((pga.get("healthcheck") or {}).get("test") or [])
 if "/database/misc/ping" not in pga_hc or "PING" not in pga_hc:
     error(f"pgadmin: healthcheck must probe /database/misc/ping, got {pga_hc!r}")
 
-# --- Top-level bridge network and named volumes ------------------------------
+# --- Top-level bridge networks and named volumes -----------------------------
 network = (doc.get("networks") or {}).get("holygravity") or {}
 if network.get("driver") != "bridge":
     error(f"top-level network holygravity driver is {network.get('driver')!r}, expected 'bridge'")
+preview_network = (doc.get("networks") or {}).get("holygravity-preview") or {}
+if preview_network.get("driver") != "bridge":
+    error(f"top-level network holygravity-preview driver is {preview_network.get('driver')!r}, expected 'bridge'")
+if "holygravity-preview" in norm_networks(pg):
+    error("postgres: must never attach to holygravity-preview (ADR-0002)")
+if "holygravity-preview" in norm_networks(pga):
+    error("pgadmin: must never attach to holygravity-preview (ADR-0002)")
 for name in ("gemini", "postgres_data", "pgadmin_data"):
     if name not in (doc.get("volumes") or {}):
         error(f"top-level named volume {name} is missing")
@@ -530,6 +537,7 @@ check_annotations() {
         'GOOGLE_APPLICATION_CREDENTIALS'
         'host.docker.internal'
         'host-gateway'
+        'holygravity-preview'
         'shm_size'
         'network_mode'
         'SYS_ADMIN'

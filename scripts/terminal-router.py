@@ -15,6 +15,7 @@
 #     /shell[/...]        -> 127.0.0.1:7682  ttyd -b /shell bash -l
 #     /agy[/...]          -> 127.0.0.1:7683  ttyd -b /agy  tmux new -A -s agy agy
 #     /database[/...]     -> pgadmin:80       pgAdmin 4 (server mode, SCRIPT_NAME)
+#     /preview/<port>/... -> Streaming HTTP/WS preview proxy (in-container & sibling)
 #
 # Every request is authenticated here with HTTP Basic auth (username empty,
 # password TTYD_PASSWORD) before it is proxied. Each ttyd keeps its own
@@ -64,6 +65,12 @@ from holygravity_router.files import (
     handle_files_api_request,
 )
 from holygravity_router.files_ui import render_files_html
+from holygravity_router.preview import (
+    PreviewService,
+    handle_preview_fallback_request,
+    handle_preview_request,
+    is_root_hmr_websocket,
+)
 from holygravity_router.projects import (
     handle_checkpoints_api_request,
     handle_projects_api_request,
@@ -74,7 +81,9 @@ from holygravity_router.routing import (
     is_dashboard_path,
     is_files_api_path,
     is_files_page_path,
+    is_preview_path,
     is_projects_api_path,
+    is_router_owned_path,
     is_status_api_path,
     is_upload_path,
     resolve_proxy_route,
@@ -198,6 +207,24 @@ async def proxy_websocket(
 ) -> web.StreamResponse:
     return await _proxy_websocket(
         session, request, backend, target, logger=LOGGER
+    )
+
+
+def _get_preview_service(app: object) -> PreviewService:
+    service = app.get("preview_service") if hasattr(app, "get") else None
+    if service is not None:
+        return service
+    cfg = app.get("config") if hasattr(app, "get") else None
+    effective_cfg = cfg if cfg is not None else CONFIG
+    apps_service = app.get("apps_service") if hasattr(app, "get") else None
+    if apps_service is None:
+        apps_service = AppsService(
+            workspace_root=effective_cfg.workspace_root,
+            router_port=effective_cfg.listen_port,
+        )
+    return PreviewService(
+        apps_service,
+        router_port=effective_cfg.listen_port,
     )
 
 
@@ -386,6 +413,34 @@ async def handle(request: web.Request) -> web.StreamResponse:
             text="Method Not Allowed\n",
         )
 
+    effective_expected_creds = (
+        expected_credentials
+        if expected_credentials is not None
+        else EXPECTED_CREDENTIALS
+    )
+
+    if is_preview_path(request.raw_path):
+        session = app.get("session") if hasattr(app, "get") else None
+        return await handle_preview_request(
+            session,
+            request,
+            preview_service=_get_preview_service(app),
+            expected_credentials=effective_expected_creds,
+            logger=LOGGER,
+        )
+
+    if is_root_hmr_websocket(request):
+        session = app.get("session") if hasattr(app, "get") else None
+        hmr_response = await handle_preview_fallback_request(
+            session,
+            request,
+            preview_service=_get_preview_service(app),
+            expected_credentials=effective_expected_creds,
+            logger=LOGGER,
+        )
+        if hmr_response is not None:
+            return hmr_response
+
     if is_dashboard_path(request.raw_path):
         method = request.method.upper()
         if method == "GET":
@@ -421,10 +476,22 @@ async def handle(request: web.Request) -> web.StreamResponse:
     else:
         destination = route(request.raw_path)
     if destination is None:
+        if not is_router_owned_path(request.raw_path):
+            session = request.app.get("session") if hasattr(request.app, "get") else None
+            if session is not None:
+                fallback_response = await handle_preview_fallback_request(
+                    session,
+                    request,
+                    preview_service=_get_preview_service(app),
+                    expected_credentials=effective_expected_creds,
+                    logger=LOGGER,
+                )
+                if fallback_response is not None:
+                    return fallback_response
         return web.Response(status=404, text="Not Found\n")
 
     backend, target = destination
-    session: ClientSession = request.app["session"]
+    session = request.app["session"]
     if is_websocket_upgrade(request):
         return await proxy_websocket(session, request, backend, target)
     return await proxy_http(session, request, backend, target)
@@ -446,6 +513,7 @@ def create_app(
     *,
     status_service: StatusService | None = None,
     apps_service: AppsService | None = None,
+    preview_service: PreviewService | None = None,
 ) -> web.Application:
     effective_config = config or CONFIG
     app = web.Application(client_max_size=16 * 1024 * 1024)
@@ -454,8 +522,13 @@ def create_app(
         effective_config.password
     )
     app["status_service"] = status_service or StatusService()
-    app["apps_service"] = apps_service or AppsService(
+    resolved_apps_service = apps_service or AppsService(
         workspace_root=effective_config.workspace_root,
+        router_port=effective_config.listen_port,
+    )
+    app["apps_service"] = resolved_apps_service
+    app["preview_service"] = preview_service or PreviewService(
+        resolved_apps_service,
         router_port=effective_config.listen_port,
     )
     app["project_locks"] = {}

@@ -421,7 +421,7 @@ RUN chmod 0755 /etc/s6-overlay/s6-rc.d/terminal-shell/run \
       /usr/local/bin/terminal_router_html.py \
     && find /usr/local/bin/holygravity_router -type d -exec chmod 0755 {} + \
     && find /usr/local/bin/holygravity_router -type f -exec chmod 0644 {} + \
-    && runuser -u dev -- env HOME=/home/dev python3 -B -c 'import sys; sys.path.insert(0, "/usr/local/bin"); import holygravity_router, holygravity_router.security, holygravity_router.checkpoints, holygravity_router.apps' \
+    && runuser -u dev -- env HOME=/home/dev python3 -B -c 'import sys; sys.path.insert(0, "/usr/local/bin"); import holygravity_router, holygravity_router.security, holygravity_router.checkpoints, holygravity_router.apps, holygravity_router.preview' \
     && runuser -u dev -- env HOME=/home/dev /usr/local/bin/hg-checkpoint --help >/dev/null \
     && touch /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-shell \
              /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-agy \

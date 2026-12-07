@@ -6,10 +6,12 @@
 #   docker compose up -d --build
 #
 # Open http://127.0.0.1:7681 and log in with TTYD_PASSWORD (empty username).
-# The authenticated router on 7681 serves the shell (`/shell`), the agent
-# (`/agy`), and pgAdmin 4 (`/database`). Inside the container, PostgreSQL 19 is
-# reachable at `postgres:5432` via `DATABASE_URL` and standard `PG*` environment
-# variables (`psql` connects with no extra flags).
+# The authenticated terminal router on 7681 serves the Dashboard (`/`), Studio
+# (`/studio`), Files route (`/files`), shell (`/shell`), agent (`/agy`),
+# Preview route (`/preview/<port>/`), and pgAdmin 4 Database route (`/database`).
+# Inside the container, PostgreSQL 19 is reachable at `postgres:5432` via
+# `DATABASE_URL` and standard `PG*` environment variables (`psql` connects with
+# no extra flags).
 #
 # This is the single Compose file. It documents every option inline and mounts
 # the host Docker socket (/var/run/docker.sock) so `docker`, `docker compose`,
@@ -87,8 +89,10 @@ services:
     # tunnel (SSH, Tailscale, Cloudflare Tunnel) over binding 0.0.0.0.
     # --------------------------------------------------------------------------
     ports:
-      # Browser terminal (ttyd + basic-auth router) on port 7681. The router
-      # also serves /database (pgAdmin 4). Override the host side with
+      # Authenticated terminal router on port 7681. Serves the Dashboard (`/`),
+      # Studio (`/studio`), Files route (`/files`), shell (`/shell`), agent
+      # (`/agy`), Preview route (`/preview/<port>/`), and Database route
+      # (`/database`, pgAdmin 4). Override the host side with
       # HOLYGRAVITY_TERMINAL_PORT; the container side is fixed.
       - "127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681"
 
@@ -199,6 +203,10 @@ services:
       # preferred ports. Change it only if you alter the mappings (for example
       # `13000:3000`). Clearing this variable removes the managed rule.
       - HOLYGRAVITY_PUBLISHED_PORTS=${HOLYGRAVITY_PUBLISHED_PORTS-3000,5173,5174,5175,4321,4322,4323,4173,4174,4175,8000,8001,8002}
+
+      # Days to retain browser-uploaded files in /workspace/.uploads/ before
+      # lazy pruning by the terminal router. Set to 0 to disable pruning.
+      - HOLYGRAVITY_UPLOAD_TTL_DAYS=${HOLYGRAVITY_UPLOAD_TTL_DAYS:-7}
 
       # Companion PostgreSQL connection variables. Because both services share
       # the `holygravity` bridge network, `postgres` resolves directly to the

@@ -25,9 +25,10 @@ relative to it.
 
 | Variable | Default | Meaning / override |
 | --- | --- | --- |
-| `HOLYGRAVITY_TERMINAL_PORT` | `7681` | Host port for the browser terminal. The container side is fixed at `7681`. Published on `127.0.0.1` only. |
-| `HOLYGRAVITY_WEB_PORT` | `8080` | Host and container port used by the active `HOLYGRAVITY_WEB_PORT` mapping. The app inside the container must listen on the same port. Loopback-bound like every other port. |
+| `HOLYGRAVITY_TERMINAL_PORT` | `7681` | Host published port for the **terminal router** (`/` **Dashboard**, `/studio` **Studio**, `/files` **Files route**, `/agy`, `/shell`, `/preview/<port>/` **Preview route**, and `/database` **Database route**). The container side is fixed at `7681`. Published on `127.0.0.1` only. |
+| `HOLYGRAVITY_WEB_PORT` | `8080` | Host and container port used by the active `HOLYGRAVITY_WEB_PORT` mapping. The app inside the container must listen on the same port. Loopback-bound like every other published port. |
 | `HOLYGRAVITY_PUBLISHED_PORTS` | `3000,5173,5174,5175,4321,4322,4323,4173,4174,4175,8000,8001,8002` | Comma- or whitespace-separated list of published application ports. The thirteen dev-server ports are published by default, and an unset value (or one absent from `.env`) resolves to the same list. Change it only when you alter the Compose mappings (for example `13000:3000`) so the entrypoint writes `~/.gemini/config/rules/holygravity-ports.md` with the matching preference order. Set it to an explicitly empty value (`HOLYGRAVITY_PUBLISHED_PORTS=`) to write no rule and remove a HolyGravity-managed one. |
+| `HOLYGRAVITY_UPLOAD_TTL_DAYS` | `7` | Retention period (in days) for browser-uploaded files stored in `/workspace/.uploads/` via `/agy`, `/shell`, or the **Files route** (`/files`). Expired files are lazily pruned on upload requests. Set to `0` to disable automatic pruning. |
 | `HOLYGRAVITY_IMAGE` | `holygravity:local` | Image tag Compose runs. Override to pin a published tag or an image built elsewhere. The setup scripts write `registry2.zarimpun.com/ddmt/holygravity:latest` for a new `.env` and update an existing `.env` to that tag when it differs. |
 | `HOLYGRAVITY_CONTAINER_NAME` | `holygravity` | Container name. Override when running a second instance beside the normal stack. |
 
@@ -71,15 +72,15 @@ immediately without extra setup.
 | `POSTGRES_DB` | `holygravity` | Default database created on first `initdb` and exported via `PGDATABASE` and `DATABASE_URL`. |
 | `HOLYGRAVITY_POSTGRES_PORT` | `5432` | Host port for the active loopback-only Postgres mapping (`127.0.0.1:${HOLYGRAVITY_POSTGRES_PORT:-5432}:5432`) used by host GUI tools. Inside `holygravity`, always connect to `postgres:5432` or use `DATABASE_URL`. |
 
-### pgAdmin 4 (`/database`)
+### pgAdmin 4 (Database route `/database`)
 
 The `pgadmin` service runs the official pgAdmin 4 container on the shared
 `holygravity` bridge network. It publishes **no host port**: the only entry
-point is `http://127.0.0.1:7681/database` on the terminal router, behind the
-same `TTYD_PASSWORD` Basic auth as the terminal. The router forwards the
-`/database` prefix unchanged and sets `X-Script-Name: /database`; pgAdmin runs
-with `SCRIPT_NAME=/database`, so its URLs and session cookie stay under the
-subpath.
+point is `http://127.0.0.1:7681/database` (the **Database route**) on the
+**terminal router**, behind the same `TTYD_PASSWORD` Basic auth as the terminal.
+The router forwards the `/database` prefix unchanged and sets
+`X-Script-Name: /database`; pgAdmin runs with `SCRIPT_NAME=/database`, so its
+URLs and session cookie stay under the subpath.
 
 | Variable | Default | Meaning / override |
 | --- | --- | --- |
@@ -142,6 +143,26 @@ content changes (idempotent), and preserves a user-authored file without the
 marker, as well as a symlink or directory at that path. When the destination is
 unusable the entrypoint logs a warning and startup continues.
 
+### Generated Antigravity checkpoint rule
+
+At every startup HolyGravity writes
+`~/.gemini/config/rules/holygravity-checkpoints.md` (inside the agent-state
+mount, `HOLYGRAVITY_AGENT_DIR`) via `scripts/seed-agy-checkpoint-rule.sh`. The
+rule is static and takes no environment input. It instructs `agy` to initialize
+new **projects** (`/workspace/<project>`) on branch `main` with safe `.gitignore`
+defaults, save named **checkpoints** via `hg-checkpoint save` before risky
+multi-file edits and after working milestones, and prefer non-destructive
+`hg-checkpoint undo` / `hg-checkpoint redo` (which snapshot dirty work onto
+`refs/holygravity/undo-backups/*` and append restore commits instead of running
+`git reset --hard`). Login shells (`/shell`) also define `checkpoint`
+(`hg-checkpoint save`) and `undo` (`hg-checkpoint undo`) aliases via
+`/etc/profile.d/holygravity-aliases.sh`.
+
+The file is marked `<!-- managed-by: holygravity -->`, rewritten only when its
+content changes (idempotent), and preserves a user-authored file without the
+marker, as well as a symlink or directory at that path. When the destination is
+unusable the entrypoint logs a warning and startup continues.
+
 ### Optional automation authentication
 
 Browser OAuth through `/agy` is the default and needs none of these. Uncomment
@@ -162,7 +183,7 @@ only behind TLS and authentication.
 
 | Mapping | Purpose |
 | --- | --- |
-| `127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681` | Authenticated terminal router. `/shell`, `/agy`, and `/database` share this port; `/` redirects to the shell after login. |
+| `127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681` | Authenticated **terminal router**. Serves the **Dashboard** (`/`), **Studio** (`/studio`), **Files route** (`/files`), `/agy`, `/shell`, **Preview route** (`/preview/<port>/`), and **Database route** (`/database`). |
 | `127.0.0.1:3000:3000` | Active default: Next.js, Express, or a generic Node dev server. |
 | `127.0.0.1:5173:5173` | Active default: Vite dev server. |
 | `127.0.0.1:5174:5174` | Active default: Vite dev server (second instance). |
@@ -187,12 +208,30 @@ immediately reachable from the host on the same port.
 needs changing if you alter the mappings.
 
 The two inner ttyd-mobile instances listen on container-loopback `7682` (shell)
-and `7683` (`agy`). They are never published to the host; only the router on
-`7681` is. The mobile-friendly frontend is served on the same URLs, so a phone
-can use `/shell` and `/agy` with the on-screen keyboard and touch selection. On
-mouse-driven screens the keyboard starts hidden; the floating ⌨ button toggles
-it, each browser remembers its choice, and the `ไทย` / `EN` button switches the
-keyboard between the English and Thai Kedmanee layouts.
+and `7683` (`agy`). They are never published to the host; only the **terminal
+router** on `7681` is. The mobile-friendly frontend is served on `/shell` and
+`/agy`, so a phone can use them with the on-screen keyboard and touch selection.
+A `40px` Mission Control Strip spans `/`, `/agy`, `/studio`, `/files`, and
+`/shell` (with `Database` opening `/database` in a new tab) and carries a shared
+persisted `EN / ไทย` toggle. On `/agy` and `/shell`, `📎 Upload`, `⌨`, and
+`ไทย/EN` live inside that top bar: on mouse-driven screens the keyboard starts
+hidden, `⌨` toggles it, each browser remembers its choice, and `ไทย/EN` switches
+both the UI chrome and the on-screen keyboard between English and Thai Kedmanee.
+
+### Terminal router routes
+
+All routes below are served on `127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}`
+behind the same HTTP Basic authentication (`TTYD_PASSWORD`, empty username):
+
+| Route | Role |
+| --- | --- |
+| `/` | **Dashboard** — bilingual first-run setup checklist (`GET /api/status`, 5 s TTL cache, `?refresh=1`), live Running Apps detector (`GET /api/apps`, 2 s TTL cache), and Workspace **Projects** (`GET /api/projects`) with one-click **Checkpoint** Save/Undo/Redo/Timeline controls and Smart ZIP export. |
+| `/agy` | Persistent tmux Antigravity CLI session (`ttyd-mobile` on `127.0.0.1:7683`) with `POST /agy/upload` drag-and-drop, clipboard paste, and mobile upload to `/workspace/.uploads/`. |
+| `/studio` | **Studio** — resizable desktop split-screen (`>= 900px`) pairing `/agy` beside a live **Preview route** viewport (`?port=` deep-link, path bar, Desktop/Mobile `390×844` toggle, Open Preview, Open Direct); two-tab switcher on narrow screens (`< 900px`). |
+| `/files` | **Files route** — workspace-contained (`/workspace`) file browser, plain-text editor (<= 1 MiB) with masked `.env` editing (`0600` creation, `.gitignore` check/fix), upload/download, and streamed Smart Project ZIP export (<= 250 MiB, `.env*` excluded by default, opt-in `?include_env=1`). |
+| `/shell` | Login shell (`ttyd-mobile` on `127.0.0.1:7682`) with `agyy`, `checkpoint`, and `undo` aliases and `POST /shell/upload`. |
+| `/preview/<port>/` | **Preview route** — streaming HTTP and WebSocket proxy for detected in-container dev servers and sibling Compose web containers (strips router Basic Auth while preserving app `Bearer`/custom headers, negotiates WS subprotocols like `vite-hmr`, bounded `Referer` + `hg_preview_port` cookie fallback, plus direct `http://127.0.0.1:<port>` escape hatch). |
+| `/database` | **Database route** — proxies pgAdmin 4 on `pgadmin:80` with `SCRIPT_NAME=/database` and `X-Script-Name: /database` (pgAdmin HTML left unmodified per ADR-0001). |
 
 ### SSH server
 
@@ -239,11 +278,11 @@ These are part of the shipped contract and are not environment-tunable through
 | --- | --- | --- |
 | `shm_size` (`holygravity`) | `2g` | Keeps headless Chromium from crashing without `SYS_ADMIN` or a writable `/dev/shm` bind mount. |
 | `shm_size` (`postgres`) | `256m` | Recommended by the official PostgreSQL Docker image docs to prevent shared-memory exhaustion during parallel queries. |
-| `networks` | `holygravity` (`driver: bridge`) | User-defined bridge network providing internal DNS (`postgres:5432`) while preserving network isolation and loopback-only publishing. Never use `network_mode: host`. |
+| `networks` | `holygravity` and `holygravity-preview` (`driver: bridge`) | `holygravity` is shared by the **core stack** (`holygravity`, `postgres`, `pgadmin`) for internal DNS (`postgres:5432`) while preserving network isolation and loopback-only publishing. `holygravity-preview` is attached exclusively to `holygravity` (never `postgres` or `pgadmin`, per ADR-0002) so the **Preview route** can lazily connect native-Linux loopback sibling Compose web containers without DNS collisions. Never use `network_mode: host`. |
 | `depends_on` | `postgres` (`condition: service_healthy`) | Waits for `pg_isready -h 127.0.0.1` so `holygravity` and `pgadmin` start after PostgreSQL finishes `initdb`. |
 | `restart` | `unless-stopped` | Recovers after reboots and crashes while respecting an explicit stop. |
 | `extra_hosts` | `host.docker.internal:host-gateway` | Lets the container reach host services on Linux; harmless elsewhere. |
-| Container terminal port | `7681` | Fixed; only the host side is overridable. `/database` is served on this port by the router. |
+| Container terminal port | `7681` | Fixed; only the host side is overridable. Serves `/`, `/studio`, `/files`, `/agy`, `/shell`, `/preview/<port>/`, and `/database` on the **terminal router**. |
 | Inner ttyd-mobile ports | `7682`, `7683` | Loopback-only backends for `/shell` and `/agy`. |
 | pgAdmin ports | none | Reachable only through the authenticated `/database` route; nothing is published to the host. |
 | `SCRIPT_NAME` (`pgadmin`) | `/database` | pgAdmin generates URLs and its session cookie under the subpath; the router sets the matching `X-Script-Name` header and forwards the prefix unchanged. |

@@ -89,6 +89,7 @@ reach_compose() {
         HOLYGRAVITY_GH_CONFIG_DIR="$REACH_DIR/gh" \
         HOLYGRAVITY_GLAB_CONFIG_DIR="$REACH_DIR/glab" \
         HOLYGRAVITY_BDATA_CONFIG_DIR="$REACH_DIR/bdata" \
+        HOLYGRAVITY_GIT_CONFIG_DIR="$REACH_DIR/git" \
         HOLYGRAVITY_PGADMIN_ENTRYPOINT="$REPO_ROOT/scripts/pgadmin-entrypoint.sh" \
         docker compose --project-directory "$REACH_DIR" \
         -p "$REACH_PROJECT" -f "$REACH_FILE" "$@"
@@ -135,6 +136,7 @@ compose_config() {
         -u HOLYGRAVITY_TERMINAL_PORT \
         -u HOLYGRAVITY_WEB_PORT \
         -u HOLYGRAVITY_PUBLISHED_PORTS \
+        -u HOLYGRAVITY_UPLOAD_TTL_DAYS \
         -u HOLYGRAVITY_IMAGE \
         -u HOLYGRAVITY_CONTAINER_NAME \
         -u HOLYGRAVITY_POSTGRES_IMAGE \
@@ -293,6 +295,7 @@ required_env = {
     "NODE_OPTIONS": "",
     "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
     "HOLYGRAVITY_PUBLISHED_PORTS": "3000,5173,5174,5175,4321,4322,4323,4173,4174,4175,8000,8001,8002",
+    "HOLYGRAVITY_UPLOAD_TTL_DAYS": "7",
     "PGHOST": "postgres",
     "PGPORT": "5432",
     "PGUSER": "holygravity",
@@ -457,7 +460,8 @@ print(
     "terminal=127.0.0.1:7681->7681 web=127.0.0.1:8080->8080 "
     "postgres=127.0.0.1:5432->5432 /database->pgadmin:80 "
     "mounts=7(holygravity)+gemini(named)+pgadmin_data(named) "
-    "env=13 keys postgres=19.0-trixie pgadmin=9.19.0"
+    "networks=holygravity+holygravity-preview "
+    "env=14 keys postgres=19.0-trixie pgadmin=9.19.0"
 )
 print(
     "[compose-contract] security: loopback-only ports, pgAdmin internal-only, "
@@ -502,6 +506,7 @@ check_annotations() {
         'HOLYGRAVITY_TERMINAL_PORT'
         'HOLYGRAVITY_WEB_PORT'
         'HOLYGRAVITY_PUBLISHED_PORTS'
+        'HOLYGRAVITY_UPLOAD_TTL_DAYS'
         'HOLYGRAVITY_WORKSPACE'
         'HOLYGRAVITY_AGENT_DIR'
         'HOLYGRAVITY_TERMINAL_STATE'
@@ -682,10 +687,10 @@ check_reachability() {
     while :; do
         running="$(docker inspect -f '{{.State.Running}}' "$REACH_CONTAINER_ID" 2>/dev/null || echo false)"
         [ "$running" = "true" ] || fail "reachability container exited before it was ready"
-        if docker exec "$REACH_CONTAINER_ID" true >/dev/null 2>&1; then
+        if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${REACH_PORT}/" || true)" = "401" ]; then
             break
         fi
-        [ "$SECONDS" -lt "$deadline" ] || fail "reachability container did not accept exec within ${TIMEOUT}s"
+        [ "$SECONDS" -lt "$deadline" ] || fail "reachability container did not become ready within ${TIMEOUT}s"
         sleep 1
     done
 

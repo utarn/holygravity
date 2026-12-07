@@ -53,15 +53,17 @@ services:
     # requiring SYS_ADMIN or a writable host shm mount.
     shm_size: 2g
 
-    # Attach to the user-defined `holygravity` bridge network (driver: bridge).
-    # Unlike Docker's legacy default bridge, a user-defined bridge provides
-    # embedded DNS so `holygravity` resolves the companion `postgres` and
-    # `pgadmin` services by hostname (`postgres:5432`, `pgadmin:80`) without
-    # publishing them to the host.
+    # Attach to the user-defined `holygravity` bridge network (driver: bridge)
+    # for companion `postgres` and `pgadmin` DNS, and to the dedicated
+    # `holygravity-preview` bridge network (attached exclusively to
+    # `holygravity`, never `postgres` or `pgadmin` per ADR-0002) so the
+    # terminal router can lazily connect sibling Compose web containers on
+    # native Linux without joining `<app>_default`.
     # Do NOT switch to `network_mode: host`: host networking bypasses
     # loopback-only port publishing and the container's network isolation.
     networks:
       - holygravity
+      - holygravity-preview
 
     # Reach services on the Docker host (e.g. an Ollama or dev server) at
     # host.docker.internal. Docker Desktop provides this on macOS/Windows;
@@ -389,6 +391,12 @@ services:
 
 networks:
   holygravity:
+    driver: bridge
+  # Dedicated preview bridge network (ADR-0002): attached exclusively to
+  # `holygravity` (never `postgres` or `pgadmin`) so `/preview/<port>/` can
+  # lazily connect sibling Compose web containers on native Linux without
+  # causing `postgres` DNS collisions or breaking sibling `docker compose down`.
+  holygravity-preview:
     driver: bridge
 
 volumes:

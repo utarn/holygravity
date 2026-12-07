@@ -15,10 +15,48 @@ UPLOAD_PATHS: dict[str, str] = {
     "/shell/upload": "shell",
 }
 
+PREVIEW_PREFIX = "/preview"
+
+# All path prefixes owned by HolyGravity itself; SPA/HMR fallback must never
+# hijack these routes.
+ROUTER_OWNED_PREFIXES: tuple[str, ...] = (
+    "/shell",
+    "/agy",
+    "/database",
+    "/files",
+    "/studio",
+    "/preview",
+    "/api",
+    "/healthz",
+)
+
 
 def is_dashboard_path(raw_path: str) -> bool:
     """Return True when *raw_path* targets the router-owned Dashboard at ``/``."""
     return raw_path.partition("?")[0] == "/"
+
+
+def is_preview_path(raw_path: str) -> bool:
+    """Return True when *raw_path* targets ``/preview`` or ``/preview/...``."""
+    path = raw_path.partition("?")[0]
+    return path == PREVIEW_PREFIX or path.startswith(PREVIEW_PREFIX + "/")
+
+
+def is_studio_path(raw_path: str) -> bool:
+    """Return True when *raw_path* targets ``/studio`` or ``/studio/...``."""
+    path = raw_path.partition("?")[0]
+    return path == "/studio" or path.startswith("/studio/")
+
+
+def is_router_owned_path(raw_path: str) -> bool:
+    """Return True when *raw_path* is owned by HolyGravity and must not fall back."""
+    path = raw_path.partition("?")[0]
+    if path == "/":
+        return True
+    for prefix in ROUTER_OWNED_PREFIXES:
+        if path == prefix or path.startswith(prefix + "/"):
+            return True
+    return False
 
 
 def is_status_api_path(raw_path: str) -> bool:

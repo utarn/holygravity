@@ -7,6 +7,8 @@
 #
 #   0.0.0.0:7681 (this router)
 #     /               -> Variant A Dashboard HTML (after authentication)
+#     /files          -> Lightweight workspace file browser & .env editor
+#     /api/files/*    -> Workspace-contained file & .env API endpoints
 #     /shell[/...]    -> 127.0.0.1:7682  ttyd -b /shell bash -l
 #     /agy[/...]      -> 127.0.0.1:7683  ttyd -b /agy  tmux new -A -s agy agy
 #     /database[/...] -> pgadmin:80       pgAdmin 4 (server mode, SCRIPT_NAME)
@@ -52,8 +54,15 @@ from holygravity_router.proxy import (
     websocket_protocols,
 )
 from holygravity_router.dashboard import render_dashboard_html
+from holygravity_router.files import (
+    MAX_TEXT_FILE_BYTES,
+    handle_files_api_request,
+)
+from holygravity_router.files_ui import render_files_html
 from holygravity_router.routing import (
     is_dashboard_path,
+    is_files_api_path,
+    is_files_page_path,
     is_status_api_path,
     is_upload_path,
     resolve_proxy_route,
@@ -249,6 +258,56 @@ async def handle(request: web.Request) -> web.StreamResponse:
             ttl_days=effective_cfg.upload_ttl_days,
             max_file_bytes=max_file_bytes,
             max_request_bytes=max_request_bytes,
+        )
+
+    if is_files_api_path(request.raw_path):
+        cfg = app.get("config") if hasattr(app, "get") else None
+        effective_cfg = cfg if cfg is not None else CONFIG
+        max_file_bytes = (
+            app.get("max_upload_file_bytes", MAX_UPLOAD_FILE_BYTES)
+            if hasattr(app, "get")
+            else MAX_UPLOAD_FILE_BYTES
+        )
+        max_request_bytes = (
+            app.get("max_upload_request_bytes", MAX_UPLOAD_REQUEST_BYTES)
+            if hasattr(app, "get")
+            else MAX_UPLOAD_REQUEST_BYTES
+        )
+        max_text_bytes = (
+            app.get("max_text_file_bytes", MAX_TEXT_FILE_BYTES)
+            if hasattr(app, "get")
+            else MAX_TEXT_FILE_BYTES
+        )
+        return await handle_files_api_request(
+            request,
+            workspace_root=effective_cfg.workspace_root,
+            max_file_bytes=max_file_bytes,
+            max_request_bytes=max_request_bytes,
+            max_text_bytes=max_text_bytes,
+        )
+
+    if is_files_page_path(request.raw_path):
+        method = request.method.upper()
+        if method == "GET":
+            return web.Response(
+                status=200,
+                text=render_files_html(),
+                content_type="text/html",
+                charset="utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
+        if method == "HEAD":
+            return web.Response(
+                status=200,
+                body=b"",
+                content_type="text/html",
+                charset="utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
+        return web.Response(
+            status=405,
+            headers={"Allow": "GET, HEAD"},
+            text="Method Not Allowed\n",
         )
 
     if is_dashboard_path(request.raw_path):

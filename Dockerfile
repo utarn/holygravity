@@ -441,7 +441,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # s6-overlay runs as PID 1; the entrypoint prepares the filesystem first.
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
-ARG HOLYGRAVITY_VERSION=1.2.0
+ARG HOLYGRAVITY_VERSION=1.3.0
 COPY VERSION /usr/local/share/holygravity/VERSION
 ENV HOLYGRAVITY_VERSION=${HOLYGRAVITY_VERSION}
 LABEL org.opencontainers.image.title="HolyGravity" \

@@ -55,6 +55,7 @@ def _dashboard_css() -> str:
         ".hg-btn.primary{background:var(--accent-2);border-color:var(--accent);color:#fff;font-weight:600}"
         ".hg-btn.primary:hover{background:#5d7bf9}"
         ".hg-btn.sm{padding:5px 10px;font-size:12px}"
+        ".hg-btn.xs{padding:4px 8px;font-size:11.5px;border-radius:6px}"
         ".hg-muted{color:var(--muted)}"
         ".hg-mono{font-family:var(--mono)}"
         ".hg-checklist{border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.06);transition:border-color .15s,background .15s}"
@@ -90,6 +91,19 @@ def _dashboard_css() -> str:
         ".hg-empty-title{font-size:13px;font-weight:600}"
         ".hg-empty-body{font-size:12px;line-height:1.5;color:var(--muted)}"
         ".hg-empty-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}"
+        ".hg-project-list{display:flex;flex-direction:column;gap:10px}"
+        ".hg-project-card{background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:9px}"
+        ".hg-project-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}"
+        ".hg-project-name{font-family:var(--mono);font-size:13.5px;font-weight:600;color:#dbeafe;text-decoration:none;display:inline-flex;align-items:center;gap:6px;min-width:0;word-break:break-word}"
+        ".hg-project-name:hover{color:#fff;text-decoration:underline}"
+        ".hg-project-meta-slot{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}"
+        ".hg-project-meta-slot:empty{display:none}"
+        ".hg-project-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}"
+        ".hg-project-slot-actions{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}"
+        ".hg-project-slot-actions:empty{display:none}"
+        ".hg-zip-env-toggle{display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:6px;border:1px solid var(--border);background:rgba(0,0,0,.22);color:var(--muted);font-size:11.5px;cursor:pointer;user-select:none;white-space:nowrap}"
+        ".hg-zip-env-toggle:hover{border-color:var(--accent);color:var(--text)}"
+        ".hg-zip-env-toggle input{margin:0;accent-color:var(--accent);cursor:pointer}"
         "@media (max-width:760px){"
         ".hg-dash-main{padding:12px 10px 28px;gap:12px}"
         ".hg-grid{grid-template-columns:1fr}"
@@ -547,6 +561,234 @@ def _dashboard_script() -> str:
         "  renderCollapse();\n"
         "  loadStatus(false);\n"
         "})();\n"
+        "(function () {\n"
+        '  var projectsSection = document.getElementById("hg-projects-slot");\n'
+        '  var projectsListEl = document.getElementById("hg-projects-list");\n'
+        '  var projectsBadge = projectsSection ? projectsSection.querySelector("[data-hg-slot=\\"projects-badge\\"]") : null;\n'
+        '  var projectsRefresh = document.getElementById("hg-projects-refresh");\n'
+        "  if (!projectsSection || !projectsListEl) return;\n"
+        "  var projectsData = null;\n"
+        "  var projectsFailed = false;\n"
+        "  var projectsLoading = false;\n"
+        "  var includeEnvByPath = {};\n"
+        "  function t(key) {\n"
+        '    if (window.HolyGravityI18n && typeof window.HolyGravityI18n.t === "function") {\n'
+        "      return window.HolyGravityI18n.t(key);\n"
+        "    }\n"
+        "    return key;\n"
+        "  }\n"
+        "  function zipUrlFor(projectPath, includeEnv) {\n"
+        '    return "/api/files/zip?path=" + encodeURIComponent(projectPath || "") + "&include_env=" + (includeEnv ? "1" : "0");\n'
+        "  }\n"
+        "  function filesUrlFor(projectPath) {\n"
+        '    return "/files?path=" + encodeURIComponent(projectPath || "");\n'
+        "  }\n"
+        "  function filterProjects(payload) {\n"
+        "    if (!payload || !Array.isArray(payload.entries)) return [];\n"
+        "    var out = [];\n"
+        "    for (var i = 0; i < payload.entries.length; i++) {\n"
+        "      var entry = payload.entries[i];\n"
+        '      if (!entry || entry.type !== "dir") continue;\n'
+        '      if (entry.is_hidden || typeof entry.name !== "string" || !entry.name || entry.name.charAt(0) === ".") continue;\n'
+        "      out.push(entry);\n"
+        "    }\n"
+        "    return out;\n"
+        "  }\n"
+        "  function renderProjectsBadge() {\n"
+        "    if (!projectsBadge) return;\n"
+        "    if (projectsData && projectsData.length > 0) {\n"
+        '      projectsBadge.removeAttribute("data-i18n");\n'
+        '      projectsBadge.textContent = "/workspace (" + projectsData.length + ")";\n'
+        "    } else {\n"
+        '      projectsBadge.setAttribute("data-i18n", "projects.badgeReady");\n'
+        '      projectsBadge.textContent = t("projects.badgeReady");\n'
+        "    }\n"
+        "  }\n"
+        "  function renderProjects() {\n"
+        "    renderProjectsBadge();\n"
+        '    projectsListEl.textContent = "";\n'
+        "    if (projectsFailed) {\n"
+        '      var errBox = document.createElement("div");\n'
+        '      errBox.className = "hg-empty";\n'
+        '      var errTitle = document.createElement("div");\n'
+        '      errTitle.className = "hg-empty-title";\n'
+        '      errTitle.textContent = t("projects.loadError");\n'
+        '      var errActions = document.createElement("div");\n'
+        '      errActions.className = "hg-empty-actions";\n'
+        '      var retryBtn = document.createElement("button");\n'
+        '      retryBtn.setAttribute("type", "button");\n'
+        '      retryBtn.className = "hg-btn sm";\n'
+        '      retryBtn.setAttribute("data-hg-action", "retry-projects");\n'
+        '      retryBtn.textContent = t("projects.retry");\n'
+        '      retryBtn.addEventListener("click", loadProjects);\n'
+        "      errActions.appendChild(retryBtn);\n"
+        "      errBox.appendChild(errTitle);\n"
+        "      errBox.appendChild(errActions);\n"
+        "      projectsListEl.appendChild(errBox);\n"
+        "      return;\n"
+        "    }\n"
+        "    if (!projectsData || projectsData.length === 0) {\n"
+        '      var emptyBox = document.createElement("div");\n'
+        '      emptyBox.className = "hg-empty";\n'
+        '      var emptyTitle = document.createElement("div");\n'
+        '      emptyTitle.className = "hg-empty-title";\n'
+        '      emptyTitle.setAttribute("data-i18n", "projects.emptyTitle");\n'
+        '      emptyTitle.textContent = t("projects.emptyTitle");\n'
+        '      var emptyBody = document.createElement("div");\n'
+        '      emptyBody.className = "hg-empty-body";\n'
+        '      emptyBody.setAttribute("data-i18n", "projects.emptyBody");\n'
+        '      emptyBody.textContent = t("projects.emptyBody");\n'
+        '      var emptyActions = document.createElement("div");\n'
+        '      emptyActions.className = "hg-empty-actions";\n'
+        '      var browseLink = document.createElement("a");\n'
+        '      browseLink.className = "hg-btn sm";\n'
+        '      browseLink.setAttribute("href", "/files");\n'
+        '      var browseIcon = document.createElement("span");\n'
+        '      browseIcon.setAttribute("aria-hidden", "true");\n'
+        '      browseIcon.textContent = "📁 ";\n'
+        '      var browseSpan = document.createElement("span");\n'
+        '      browseSpan.setAttribute("data-i18n", "projects.browseFiles");\n'
+        '      browseSpan.textContent = t("projects.browseFiles");\n'
+        "      browseLink.appendChild(browseIcon);\n"
+        "      browseLink.appendChild(browseSpan);\n"
+        "      emptyActions.appendChild(browseLink);\n"
+        "      emptyBox.appendChild(emptyTitle);\n"
+        "      emptyBox.appendChild(emptyBody);\n"
+        "      emptyBox.appendChild(emptyActions);\n"
+        "      projectsListEl.appendChild(emptyBox);\n"
+        "      return;\n"
+        "    }\n"
+        '    var listWrap = document.createElement("div");\n'
+        '    listWrap.className = "hg-project-list";\n'
+        "    for (var i = 0; i < projectsData.length; i++) {\n"
+        "      (function (project) {\n"
+        "        var projectPath = project.path || project.name;\n"
+        "        var includeEnv = Boolean(includeEnvByPath[projectPath]);\n"
+        '        var card = document.createElement("article");\n'
+        '        card.className = "hg-project-card";\n'
+        '        card.setAttribute("data-hg-project", project.name);\n'
+        '        card.setAttribute("data-hg-project-path", projectPath);\n'
+        "\n"
+        '        var head = document.createElement("div");\n'
+        '        head.className = "hg-project-head";\n'
+        '        var nameLink = document.createElement("a");\n'
+        '        nameLink.className = "hg-project-name";\n'
+        '        nameLink.setAttribute("href", filesUrlFor(projectPath));\n'
+        '        var folderIcon = document.createElement("span");\n'
+        '        folderIcon.setAttribute("aria-hidden", "true");\n'
+        '        folderIcon.textContent = "📁";\n'
+        '        var nameText = document.createElement("span");\n'
+        "        nameText.textContent = project.name;\n"
+        "        nameLink.appendChild(folderIcon);\n"
+        "        nameLink.appendChild(nameText);\n"
+        '        var metaSlot = document.createElement("span");\n'
+        '        metaSlot.className = "hg-project-meta-slot";\n'
+        '        metaSlot.setAttribute("data-hg-slot", "project-checkpoint-status");\n'
+        "        head.appendChild(nameLink);\n"
+        "        head.appendChild(metaSlot);\n"
+        "\n"
+        '        var actions = document.createElement("div");\n'
+        '        actions.className = "hg-project-actions";\n'
+        '        var checkpointSlot = document.createElement("span");\n'
+        '        checkpointSlot.className = "hg-project-slot-actions";\n'
+        '        checkpointSlot.setAttribute("data-hg-slot", "project-checkpoint-actions");\n'
+        "        actions.appendChild(checkpointSlot);\n"
+        "\n"
+        '        var filesLink = document.createElement("a");\n'
+        '        filesLink.className = "hg-btn xs";\n'
+        '        filesLink.setAttribute("href", filesUrlFor(projectPath));\n'
+        '        filesLink.setAttribute("data-hg-action", "open-project-files");\n'
+        '        var filesIcon = document.createElement("span");\n'
+        '        filesIcon.setAttribute("aria-hidden", "true");\n'
+        '        filesIcon.textContent = "📁 ";\n'
+        '        var filesLabel = document.createElement("span");\n'
+        '        filesLabel.setAttribute("data-i18n", "projects.openFiles");\n'
+        '        filesLabel.textContent = t("projects.openFiles");\n'
+        "        filesLink.appendChild(filesIcon);\n"
+        "        filesLink.appendChild(filesLabel);\n"
+        "        actions.appendChild(filesLink);\n"
+        "\n"
+        '        var zipLink = document.createElement("a");\n'
+        '        zipLink.className = "hg-btn primary xs";\n'
+        '        zipLink.setAttribute("href", zipUrlFor(projectPath, includeEnv));\n'
+        '        zipLink.setAttribute("data-hg-action", "download-zip");\n'
+        '        zipLink.setAttribute("data-hg-zip-path", projectPath);\n'
+        '        zipLink.setAttribute("title", t("projects.downloadZipTitle"));\n'
+        '        var zipIcon = document.createElement("span");\n'
+        '        zipIcon.setAttribute("aria-hidden", "true");\n'
+        '        zipIcon.textContent = "📦 ";\n'
+        '        var zipLabel = document.createElement("span");\n'
+        '        zipLabel.setAttribute("data-i18n", "projects.downloadZip");\n'
+        '        zipLabel.textContent = t("projects.downloadZip");\n'
+        "        zipLink.appendChild(zipIcon);\n"
+        "        zipLink.appendChild(zipLabel);\n"
+        "        actions.appendChild(zipLink);\n"
+        "\n"
+        '        var envToggle = document.createElement("label");\n'
+        '        envToggle.className = "hg-zip-env-toggle";\n'
+        '        envToggle.setAttribute("title", t("projects.includeEnvTitle"));\n'
+        '        var envCheck = document.createElement("input");\n'
+        '        envCheck.setAttribute("type", "checkbox");\n'
+        '        envCheck.className = "hg-zip-env-checkbox";\n'
+        '        envCheck.setAttribute("data-hg-action", "toggle-zip-include-env");\n'
+        '        envCheck.setAttribute("data-hg-project", project.name);\n'
+        "        envCheck.checked = includeEnv;\n"
+        '        envCheck.addEventListener("change", function () {\n'
+        "          includeEnvByPath[projectPath] = Boolean(envCheck.checked);\n"
+        '          zipLink.setAttribute("href", zipUrlFor(projectPath, includeEnvByPath[projectPath]));\n'
+        "        });\n"
+        '        var envText = document.createElement("span");\n'
+        '        envText.setAttribute("data-i18n", "projects.includeEnv");\n'
+        '        envText.textContent = t("projects.includeEnv");\n'
+        "        envToggle.appendChild(envCheck);\n"
+        "        envToggle.appendChild(envText);\n"
+        "        actions.appendChild(envToggle);\n"
+        "\n"
+        "        card.appendChild(head);\n"
+        "        card.appendChild(actions);\n"
+        "        listWrap.appendChild(card);\n"
+        "      })(projectsData[i]);\n"
+        "    }\n"
+        "    projectsListEl.appendChild(listWrap);\n"
+        "  }\n"
+        "  function loadProjects() {\n"
+        '    if (typeof window.fetch !== "function" || projectsLoading) return;\n'
+        "    projectsLoading = true;\n"
+        "    if (projectsRefresh) projectsRefresh.disabled = true;\n"
+        '    window.fetch("/api/files/list?path=", { credentials: "same-origin", cache: "no-store" })\n'
+        "      .then(function (resp) {\n"
+        '        if (!resp || !resp.ok) throw new Error("projects_http_error");\n'
+        "        return resp.json();\n"
+        "      })\n"
+        "      .then(function (payload) {\n"
+        "        projectsLoading = false;\n"
+        "        if (projectsRefresh) projectsRefresh.disabled = false;\n"
+        "        if (payload && payload.ok === false) {\n"
+        "          projectsFailed = true;\n"
+        "          renderProjects();\n"
+        "          return;\n"
+        "        }\n"
+        "        projectsFailed = false;\n"
+        "        projectsData = filterProjects(payload);\n"
+        "        renderProjects();\n"
+        "      })\n"
+        "      .catch(function () {\n"
+        "        projectsLoading = false;\n"
+        "        if (projectsRefresh) projectsRefresh.disabled = false;\n"
+        "        projectsFailed = true;\n"
+        "        renderProjects();\n"
+        "      });\n"
+        "  }\n"
+        "  if (projectsRefresh) {\n"
+        '    projectsRefresh.addEventListener("click", loadProjects);\n'
+        "  }\n"
+        '  if (window.HolyGravityI18n && typeof window.HolyGravityI18n.subscribe === "function") {\n'
+        "    window.HolyGravityI18n.subscribe(function () {\n"
+        "      if (projectsFailed || projectsData !== null) renderProjects();\n"
+        "    });\n"
+        "  }\n"
+        "  loadProjects();\n"
+        "})();\n"
         "</script>"
     )
 
@@ -637,9 +879,12 @@ def render_dashboard_html(lang: str = DEFAULT_LANG) -> str:
         '    <section id="hg-projects-slot" class="hg-card" data-hg-slot="workspace-projects" aria-labelledby="hg-projects-heading">\n'
         '      <div class="hg-card-head">\n'
         f'        <h2 id="hg-projects-heading" class="hg-card-title"><span aria-hidden="true">⏱</span> <span data-i18n="projects.title">{t("projects.title")}</span></h2>\n'
-        f'        <span class="hg-badge hg-mono" data-hg-slot="projects-badge" data-i18n="projects.badgeReady">{t("projects.badgeReady")}</span>\n'
+        '        <div class="hg-card-head-right">\n'
+        f'          <span class="hg-badge hg-mono" data-hg-slot="projects-badge" data-i18n="projects.badgeReady">{t("projects.badgeReady")}</span>\n'
+        f'          <button type="button" class="hg-btn sm" id="hg-projects-refresh" data-hg-action="refresh-projects" data-i18n="projects.refresh">{t("projects.refresh")}</button>\n'
+        "        </div>\n"
         "      </div>\n"
-        '      <div class="hg-slot-body" data-hg-slot="workspace-projects-list">\n'
+        '      <div id="hg-projects-list" class="hg-slot-body" data-hg-slot="workspace-projects-list">\n'
         '        <div class="hg-empty">\n'
         f'          <div class="hg-empty-title" data-i18n="projects.emptyTitle">{t("projects.emptyTitle")}</div>\n'
         f'          <div class="hg-empty-body" data-i18n="projects.emptyBody">{t("projects.emptyBody")}</div>\n'

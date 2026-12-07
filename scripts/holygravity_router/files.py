@@ -20,8 +20,10 @@ import re
 import shutil
 import stat
 import tempfile
+import threading
 from typing import Any
 from urllib.parse import quote
+import zipfile
 
 from .config import DEFAULT_WORKSPACE_ROOT
 from .security import (
@@ -49,10 +51,37 @@ except ImportError:  # pragma: no cover - aiohttp is pinned in runtime image
 MAX_TEXT_FILE_BYTES = 1 * 1024 * 1024  # 1 MiB
 MAX_JSON_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB (accommodates 1 MiB UTF-8 + JSON escaping)
 DOWNLOAD_CHUNK_SIZE = 65536  # 64 KiB
+MAX_ZIP_BYTES = 250 * 1024 * 1024  # 250 MiB
+ZIP_CHUNK_SIZE = 65536  # 64 KiB
 ENV_FILE_MODE = 0o600
 DEFAULT_FILE_MODE = 0o644
 GIT_TIMEOUT_SECONDS = 5.0
 _MAX_NON_FILE_FIELD_BYTES = 64 * 1024
+
+ZIP_EXCLUDED_NAMES: frozenset[str] = frozenset(
+    {
+        "node_modules",
+        ".git",
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".next",
+        ".nuxt",
+        ".astro",
+        ".svelte-kit",
+        ".cache",
+        ".turbo",
+        "target",
+        "dist",
+        "build",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".DS_Store",
+        ".uploads",
+    }
+)
+ZIP_EXCLUDED_SUFFIXES: tuple[str, ...] = (".pyc",)
 
 _ENV_EXAMPLE_NAMES = frozenset(
     {
@@ -121,6 +150,42 @@ def is_env_example_file(name: str) -> bool:
     if lower in _ENV_EXAMPLE_NAMES:
         return True
     return lower.endswith(_ENV_EXAMPLE_SUFFIXES)
+
+
+def is_secret_env_file(name: str) -> bool:
+    """Return True when *name* is a secret ``.env*`` file (excluding example/sample templates)."""
+    return is_env_file(name) and not is_env_example_file(name)
+
+
+def should_exclude_from_zip(
+    name: str,
+    *,
+    is_dir: bool = False,
+    include_env: bool = False,
+) -> bool:
+    """Return True when a directory or file entry should be omitted from Smart ZIP exports."""
+    if not name:
+        return True
+    if name in ZIP_EXCLUDED_NAMES:
+        return True
+    if not is_dir:
+        if name.lower().endswith(ZIP_EXCLUDED_SUFFIXES):
+            return True
+        if not include_env and is_secret_env_file(name):
+            return True
+    return False
+
+
+def build_zip_download_name(norm_rel: str) -> str:
+    """Return a clean ``<name>.zip`` filename for a workspace directory."""
+    raw = Path(norm_rel).name if norm_rel else "workspace"
+    cleaned = _CONTROL_CHARS_RE.sub("", raw).strip()
+    cleaned = re.split(r"[/\\]+", cleaned)[-1].strip()
+    if cleaned in ("", ".", ".."):
+        cleaned = "workspace"
+    if cleaned.lower().endswith(".zip"):
+        return cleaned
+    return f"{cleaned}.zip"
 
 
 def _canonical_root(workspace_root: str | os.PathLike[str]) -> Path:
@@ -836,13 +901,256 @@ def build_content_disposition_attachment(filename: str) -> str:
         .replace('"', "_")
         .strip()
     )
-    if not ascii_fallback:
-        ascii_fallback = "download"
+    if not ascii_fallback or (
+        ascii_fallback.startswith(".") and not cleaned.startswith(".")
+    ):
+        ascii_fallback = (
+            f"download{ascii_fallback}"
+            if ascii_fallback.startswith(".") and len(ascii_fallback) > 1
+            else "download"
+        )
     utf8_encoded = quote(cleaned, safe="")
     return (
         f'attachment; filename="{ascii_fallback}"; '
         f"filename*=UTF-8''{utf8_encoded}"
     )
+
+
+def _zip_date_time(mtime: float) -> tuple[int, int, int, int, int, int]:
+    """Convert a POSIX timestamp to a valid ZIP date_time tuple (>= 1980-01-01)."""
+    try:
+        dt = datetime.fromtimestamp(mtime, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return (1980, 1, 1, 0, 0, 0)
+    if dt.year < 1980:
+        return (1980, 1, 1, 0, 0, 0)
+    if dt.year > 2107:
+        return (2107, 12, 31, 23, 59, 58)
+    return (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
+
+
+def build_project_zip(
+    relative_path: str = "",
+    workspace_root: str | os.PathLike[str] = DEFAULT_WORKSPACE_ROOT,
+    *,
+    include_env: bool = False,
+    max_bytes: int = MAX_ZIP_BYTES,
+    temp_dir: str | os.PathLike[str] | None = None,
+    chunk_size: int = ZIP_CHUNK_SIZE,
+    cancel_event: threading.Event | None = None,
+) -> tuple[Path, int, str]:
+    """Build a Smart Project ZIP archive in a temporary file.
+
+    Returns ``(tmp_path, zip_size_bytes, download_filename)``. The caller is
+    responsible for unlinking ``tmp_path`` in a ``finally`` block. If any error
+    occurs during archive creation (including exceeding ``max_bytes`` or
+    cancellation), the temporary file is unlinked before raising.
+    """
+    if max_bytes <= 0:
+        raise ValueError("max_bytes must be positive")
+
+    canonical_root = _canonical_root(workspace_root)
+    target_dir = resolve_workspace_path(
+        relative_path, workspace_root, allow_root=True
+    )
+    if not target_dir.exists():
+        raise FilesNotFoundError("Directory not found")
+    if not target_dir.is_dir():
+        raise FilesError("Path is not a directory")
+
+    norm_rel = _relative_posix(target_dir, canonical_root)
+    download_filename = build_zip_download_name(norm_rel)
+    root_prefix = Path(norm_rel).name if norm_rel else "workspace"
+    root_prefix = _CONTROL_CHARS_RE.sub("", root_prefix).strip()
+    if root_prefix in ("", ".", "..") or "/" in root_prefix or "\\" in root_prefix:
+        root_prefix = "workspace"
+
+    target_stat = target_dir.stat()
+    visited_dirs: set[tuple[int, int]] = {(target_stat.st_dev, target_stat.st_ino)}
+
+    fd, tmp_name = tempfile.mkstemp(
+        prefix="hg-zip-",
+        suffix=".zip",
+        dir=os.fspath(temp_dir) if temp_dir is not None else None,
+    )
+    tmp_path = Path(tmp_name)
+    tmp_fh: Any = None
+    zf: zipfile.ZipFile | None = None
+    total_uncompressed = 0
+    files_added = 0
+
+    def _check_cancelled() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise asyncio.CancelledError("ZIP export cancelled")
+
+    def _check_limits(current_uncompressed: int) -> None:
+        _check_cancelled()
+        if current_uncompressed > max_bytes:
+            raise FilesTooLargeError(
+                f"ZIP archive exceeds maximum size of {_format_limit_mib(max_bytes)}",
+                code="zip_too_large",
+                extra={"limit_bytes": max_bytes},
+            )
+        if tmp_fh is not None and tmp_fh.tell() > max_bytes:
+            raise FilesTooLargeError(
+                f"ZIP archive exceeds maximum size of {_format_limit_mib(max_bytes)}",
+                code="zip_too_large",
+                extra={"limit_bytes": max_bytes},
+            )
+
+    def _walk_dir(current_dir: Path, rel_parts: tuple[str, ...]) -> None:
+        nonlocal total_uncompressed, files_added
+        assert zf is not None
+        _check_cancelled()
+        try:
+            with os.scandir(current_dir) as it:
+                entries = sorted(list(it), key=lambda e: e.name)
+        except OSError:
+            return
+
+        for entry in entries:
+            _check_cancelled()
+            name = entry.name
+            if not name or name in (".", ".."):
+                continue
+            if name in ZIP_EXCLUDED_NAMES:
+                continue
+
+            try:
+                is_symlink = entry.is_symlink()
+            except OSError:
+                continue
+
+            if is_symlink:
+                try:
+                    resolved_str = os.path.realpath(entry.path, strict=True)
+                except OSError:
+                    # Broken symlink, symlink loop (ELOOP), or unreadable target -> skip.
+                    continue
+                resolved = Path(resolved_str)
+                if (
+                    resolved == canonical_root
+                    or not resolved.is_relative_to(canonical_root)
+                ):
+                    # Symlink escapes /workspace (or points to /workspace root) -> skip.
+                    continue
+                try:
+                    st = resolved.stat()
+                except OSError:
+                    continue
+                actual_path = resolved
+            else:
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                actual_path = Path(entry.path)
+
+            if stat.S_ISDIR(st.st_mode):
+                if should_exclude_from_zip(
+                    name, is_dir=True, include_env=include_env
+                ):
+                    continue
+                if is_symlink and should_exclude_from_zip(
+                    actual_path.name, is_dir=True, include_env=include_env
+                ):
+                    continue
+                dir_key = (st.st_dev, st.st_ino)
+                if dir_key in visited_dirs:
+                    continue
+                visited_dirs.add(dir_key)
+                _walk_dir(actual_path, rel_parts + (name,))
+                continue
+
+            if not stat.S_ISREG(st.st_mode):
+                # Skip FIFOs, sockets, and devices so we never hang or leak special files.
+                continue
+
+            if should_exclude_from_zip(
+                name, is_dir=False, include_env=include_env
+            ):
+                continue
+            if is_symlink and should_exclude_from_zip(
+                actual_path.name, is_dir=False, include_env=include_env
+            ):
+                continue
+
+            _check_limits(total_uncompressed + int(st.st_size))
+
+            arcname = "/".join((root_prefix,) + rel_parts + (name,))
+            zinfo = zipfile.ZipInfo(
+                filename=arcname, date_time=_zip_date_time(st.st_mtime)
+            )
+            zinfo.compress_type = zipfile.ZIP_DEFLATED
+            zinfo.external_attr = (stat.S_IMODE(st.st_mode) & 0xFFFF) << 16
+
+            try:
+                src_fh = open(actual_path, "rb")
+            except FileNotFoundError:
+                continue
+
+            with src_fh, zf.open(zinfo, "w") as dst_fh:
+                while True:
+                    chunk = src_fh.read(chunk_size)
+                    if not chunk:
+                        break
+                    total_uncompressed += len(chunk)
+                    _check_limits(total_uncompressed)
+                    dst_fh.write(chunk)
+                    _check_limits(total_uncompressed)
+            files_added += 1
+
+    try:
+        try:
+            tmp_fh = os.fdopen(fd, "wb")
+        except Exception:
+            os.close(fd)
+            raise
+
+        zf = zipfile.ZipFile(
+            tmp_fh,
+            mode="w",
+            compression=zipfile.ZIP_DEFLATED,
+            allowZip64=True,
+        )
+        _walk_dir(target_dir, ())
+
+        if files_added == 0:
+            dir_info = zipfile.ZipInfo(
+                filename=f"{root_prefix}/",
+                date_time=_zip_date_time(target_stat.st_mtime),
+            )
+            dir_info.external_attr = (0o755 << 16) | 0x10
+            zf.writestr(dir_info, b"")
+
+        zf.close()
+        zf = None
+        tmp_fh.flush()
+        final_size = tmp_fh.tell()
+        tmp_fh.close()
+        tmp_fh = None
+
+        if final_size > max_bytes:
+            raise FilesTooLargeError(
+                f"ZIP archive exceeds maximum size of {_format_limit_mib(max_bytes)}",
+                code="zip_too_large",
+                extra={"limit_bytes": max_bytes},
+            )
+
+        return tmp_path, final_size, download_filename
+    except BaseException:
+        if zf is not None:
+            try:
+                zf.close()
+            except Exception:
+                pass
+        if tmp_fh is not None:
+            try:
+                tmp_fh.close()
+            except OSError:
+                pass
+        _unlink_quietly(tmp_path)
+        raise
 
 
 async def stream_files_upload(
@@ -1094,6 +1402,8 @@ async def handle_files_api_request(
     max_file_bytes: int = MAX_UPLOAD_FILE_BYTES,
     max_request_bytes: int = MAX_UPLOAD_REQUEST_BYTES,
     max_text_bytes: int = MAX_TEXT_FILE_BYTES,
+    max_zip_bytes: int = MAX_ZIP_BYTES,
+    zip_temp_dir: str | os.PathLike[str] | None = None,
 ) -> Any:
     """Dispatch authenticated ``/api/files/*`` requests and enforce CSRF on mutations."""
     from aiohttp import web
@@ -1136,6 +1446,7 @@ async def handle_files_api_request(
         "/api/files/rename": ("POST",),
         "/api/files/delete": ("POST", "DELETE"),
         "/api/files/download": ("GET", "HEAD"),
+        "/api/files/zip": ("GET", "HEAD"),
         "/api/files/env-gitignore": ("GET", "POST"),
     }
 
@@ -1295,6 +1606,83 @@ async def handle_files_api_request(
                     await resp.write(chunk)
             await resp.write_eof()
             return resp
+
+        if path == "/api/files/zip":
+            rel = request.query.get("path", "")
+            include_env = _parse_bool_flag(request.query.get("include_env"))
+            if method == "HEAD":
+                canonical_root = _canonical_root(workspace_root)
+                target_dir = resolve_workspace_path(
+                    rel, workspace_root, allow_root=True
+                )
+                if not target_dir.exists():
+                    raise FilesNotFoundError("Directory not found")
+                if not target_dir.is_dir():
+                    raise FilesError("Path is not a directory")
+                norm_rel = _relative_posix(target_dir, canonical_root)
+                download_name = build_zip_download_name(norm_rel)
+                headers = {
+                    "Content-Type": "application/zip",
+                    "Content-Disposition": build_content_disposition_attachment(
+                        download_name
+                    ),
+                    "X-Content-Type-Options": "nosniff",
+                    "Cache-Control": "no-store",
+                }
+                return web.Response(status=200, body=b"", headers=headers)
+
+            cancel_event = threading.Event()
+            build_task = asyncio.create_task(
+                asyncio.to_thread(
+                    build_project_zip,
+                    rel,
+                    workspace_root,
+                    include_env=include_env,
+                    max_bytes=max_zip_bytes,
+                    temp_dir=zip_temp_dir,
+                    cancel_event=cancel_event,
+                )
+            )
+            try:
+                tmp_path, zip_size, download_name = await build_task
+            except BaseException:
+                cancel_event.set()
+
+                def _cleanup_cancelled(done_task: asyncio.Task[Any]) -> None:
+                    if done_task.cancelled():
+                        return
+                    if done_task.exception() is None:
+                        orphan_path, _, _ = done_task.result()
+                        _unlink_quietly(orphan_path)
+
+                build_task.add_done_callback(_cleanup_cancelled)
+                raise
+
+            try:
+                headers = {
+                    "Content-Type": "application/zip",
+                    "Content-Disposition": build_content_disposition_attachment(
+                        download_name
+                    ),
+                    "X-Content-Type-Options": "nosniff",
+                    "Cache-Control": "no-store",
+                    "Content-Length": str(int(zip_size)),
+                }
+                resp = web.StreamResponse(status=200, headers=headers)
+                await resp.prepare(request)
+                try:
+                    with open(tmp_path, "rb") as fh:
+                        while True:
+                            chunk = fh.read(DOWNLOAD_CHUNK_SIZE)
+                            if not chunk:
+                                break
+                            await resp.write(chunk)
+                    await resp.write_eof()
+                except ConnectionError:
+                    return resp
+                return resp
+            finally:
+                _unlink_quietly(tmp_path)
 
         if path == "/api/files/env-gitignore":
             if method == "GET":

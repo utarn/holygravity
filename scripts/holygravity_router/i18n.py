@@ -218,10 +218,22 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "through the Files browser to start building."
         ),
         "projects.browseFiles": "Open Files",
+        "projects.openFiles": "Files",
         "projects.save": "Save",
         "projects.undo": "Undo",
         "projects.env": ".env",
         "projects.zip": "ZIP",
+        "projects.downloadZip": "Download ZIP",
+        "projects.downloadZipTitle": (
+            "Download clean project ZIP (excludes node_modules, .git, caches, .uploads, and .env by default)"
+        ),
+        "projects.includeEnv": "Include .env",
+        "projects.includeEnvTitle": (
+            "Opt in to include .env secret files in the ZIP archive"
+        ),
+        "projects.refresh": "Refresh",
+        "projects.loadError": "Could not load projects from /workspace.",
+        "projects.retry": "Retry",
         "files.title": "Workspace Files",
         "files.subtitle": "Browse /workspace, upload files, and edit configs or .env secrets safely.",
         "files.uploadsShortcut": ".uploads",
@@ -232,6 +244,16 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "files.newFile": "New File",
         "files.showHidden": "Show Hidden",
         "files.refresh": "Refresh",
+        "files.downloadZip": "Download ZIP",
+        "files.downloadZipTitle": (
+            "Download this folder as a clean ZIP (excludes node_modules, .git, caches, .uploads, and .env by default)"
+        ),
+        "files.includeEnv": "Include .env",
+        "files.includeEnvTitle": (
+            "Opt in to include .env secret files in the ZIP archive"
+        ),
+        "files.actionZip": "ZIP",
+        "files.actionZipTitle": "Download folder as ZIP",
         "files.upDir": "Up one folder",
         "files.editEnv": "Edit .env",
         "files.createEnvFromExample": "Create .env from .env.example",
@@ -521,10 +543,22 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "เริ่มสร้างโปรเจกต์ใน /workspace ด้วย agy หรือเทอร์มินัล หรืออัปโหลดไฟล์ผ่านหน้าจัดการไฟล์"
         ),
         "projects.browseFiles": "เปิดหน้าไฟล์",
+        "projects.openFiles": "ไฟล์",
         "projects.save": "บันทึกจุดเซฟ",
         "projects.undo": "ย้อนกลับ",
         "projects.env": "แก้ .env",
         "projects.zip": "โหลด ZIP",
+        "projects.downloadZip": "ดาวน์โหลด ZIP",
+        "projects.downloadZipTitle": (
+            "ดาวน์โหลดโปรเจกต์เป็น ZIP แบบสะอาด (ไม่รวม node_modules, .git, แคช, .uploads และ .env โดยค่าเริ่มต้น)"
+        ),
+        "projects.includeEnv": "รวมไฟล์ .env",
+        "projects.includeEnvTitle": (
+            "เลือกเพื่อรวมไฟล์ความลับ .env ไว้ในไฟล์ ZIP"
+        ),
+        "projects.refresh": "รีเฟรช",
+        "projects.loadError": "ไม่สามารถโหลดรายการโปรเจกต์จาก /workspace ได้",
+        "projects.retry": "ลองใหม่",
         "files.title": "ไฟล์ในเวิร์กสเปซ",
         "files.subtitle": "เปิดดู /workspace อัปโหลดไฟล์ และแก้ไขไฟล์ตั้งค่าหรือ .env อย่างปลอดภัย",
         "files.uploadsShortcut": ".uploads",
@@ -535,6 +569,16 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "files.newFile": "สร้างไฟล์",
         "files.showHidden": "แสดงไฟล์ซ่อน",
         "files.refresh": "รีเฟรช",
+        "files.downloadZip": "ดาวน์โหลด ZIP",
+        "files.downloadZipTitle": (
+            "ดาวน์โหลดโฟลเดอร์นี้เป็น ZIP แบบสะอาด (ไม่รวม node_modules, .git, แคช, .uploads และ .env โดยค่าเริ่มต้น)"
+        ),
+        "files.includeEnv": "รวมไฟล์ .env",
+        "files.includeEnvTitle": (
+            "เลือกเพื่อรวมไฟล์ความลับ .env ไว้ในไฟล์ ZIP"
+        ),
+        "files.actionZip": "ZIP",
+        "files.actionZipTitle": "ดาวน์โหลดโฟลเดอร์เป็น ZIP",
         "files.upDir": "ขึ้นโฟลเดอร์ก่อนหน้า",
         "files.editEnv": "แก้ไข .env",
         "files.createEnvFromExample": "สร้าง .env จาก .env.example",

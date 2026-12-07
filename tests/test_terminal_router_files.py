@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import importlib.util
+import io
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -22,6 +24,8 @@ from holygravity_router.config import RouterConfig  # noqa: E402
 from holygravity_router.files import (  # noqa: E402
     ENV_FILE_MODE,
     MAX_TEXT_FILE_BYTES,
+    MAX_ZIP_BYTES,
+    ZIP_EXCLUDED_NAMES,
     FilesBinaryError,
     FilesConflictError,
     FilesError,
@@ -29,14 +33,18 @@ from holygravity_router.files import (  # noqa: E402
     FilesTooLargeError,
     add_env_to_gitignore,
     build_content_disposition_attachment,
+    build_project_zip,
+    build_zip_download_name,
     check_env_gitignore,
     create_directory,
     delete_entry,
     is_env_example_file,
     is_env_file,
+    is_secret_env_file,
     list_directory,
     read_text_file,
     rename_entry,
+    should_exclude_from_zip,
     write_text_file,
 )
 from holygravity_router.files_ui import (  # noqa: E402
@@ -115,6 +123,7 @@ class TestFilesRoutingAndHtml(unittest.TestCase):
             "/api/files/rename",
             "/api/files/delete",
             "/api/files/download?path=a.txt",
+            "/api/files/zip?path=myapp&include_env=0",
             "/api/files/env-gitignore?path=app/.env",
         ):
             self.assertTrue(is_files_api_path(ep), ep)
@@ -132,8 +141,15 @@ class TestFilesRoutingAndHtml(unittest.TestCase):
             'class="hg-mc-tab active" href="/files" data-hg-nav="files" aria-current="page"',
             html,
         )
-        # Extensibility slot for Issue #46 ZIP button
+        # Extensibility slot for Issue #46 ZIP button + unchecked Include .env toggle
         self.assertIn('data-hg-slot="files-dir-actions"', html)
+        self.assertIn('id="hg-files-zip-btn"', html)
+        self.assertIn('id="hg-files-zip-include-env"', html)
+        self.assertIn('/api/files/zip?path=', html)
+        zip_input_match = re.search(r'<input[^>]*id="hg-files-zip-include-env"[^>]*>', html)
+        self.assertIsNotNone(zip_input_match)
+        assert zip_input_match is not None
+        self.assertNotIn("checked", zip_input_match.group(0))
         # Quick .uploads shortcut and masked .env editor controls
         self.assertIn('id="hg-files-uploads-btn"', html)
         self.assertIn('id="hg-files-hidden-toggle"', html)
@@ -483,6 +499,193 @@ class TestFilesCoreOperations(unittest.TestCase):
         self.assertNotIn("\n", h2)
         self.assertIn("filename*=UTF-8''", h2)
 
+        h3 = build_content_disposition_attachment("โปรเจกต์.zip")
+        self.assertIn('filename="download.zip"', h3)
+        self.assertIn("filename*=UTF-8''", h3)
+        self.assertEqual(build_zip_download_name("myapp"), "myapp.zip")
+        self.assertEqual(build_zip_download_name("myapp/sub"), "sub.zip")
+        self.assertEqual(build_zip_download_name(""), "workspace.zip")
+
+    def test_smart_zip_exclusions_include_env_symlink_safety_fifo_and_size_cap(
+        self,
+    ) -> None:
+        self.assertEqual(MAX_ZIP_BYTES, 250 * 1024 * 1024)
+        self.assertTrue(is_secret_env_file(".env"))
+        self.assertTrue(is_secret_env_file(".env.local"))
+        self.assertTrue(is_secret_env_file(".env.production.local"))
+        self.assertFalse(is_secret_env_file(".env.example"))
+        self.assertFalse(is_secret_env_file(".env.sample"))
+        self.assertTrue(should_exclude_from_zip("foo.pyc", is_dir=False))
+        self.assertTrue(should_exclude_from_zip("node_modules", is_dir=True))
+        self.assertTrue(should_exclude_from_zip(".env", is_dir=False, include_env=False))
+        self.assertFalse(should_exclude_from_zip(".env", is_dir=False, include_env=True))
+        self.assertFalse(should_exclude_from_zip(".env.example", is_dir=False, include_env=False))
+
+        proj = self.workspace / "smart_app"
+        proj.mkdir()
+        (proj / "src").mkdir()
+        (proj / "src" / "main.py").write_text("print('hi')\n", encoding="utf-8")
+        os.utime(proj / "src" / "main.py", (0, 0))  # Epoch-0 mtime must clamp cleanly
+        (proj / "README.md").write_text("# Smart App\n", encoding="utf-8")
+        (proj / "คู่มือ.txt").write_text("สวัสดี\n", encoding="utf-8")
+        (proj / ".env").write_text("SECRET_KEY=top-secret\n", encoding="utf-8")
+        (proj / ".env.local").write_text("LOCAL_SECRET=1\n", encoding="utf-8")
+        (proj / ".env.production.local").write_text("PROD_SECRET=2\n", encoding="utf-8")
+        (proj / ".env.example").write_text("SECRET_KEY=\n", encoding="utf-8")
+        (proj / ".env.sample").write_text("LOCAL_SECRET=\n", encoding="utf-8")
+
+        # Create every required excluded directory/file
+        for excl in ZIP_EXCLUDED_NAMES:
+            p = proj / excl
+            if excl == ".DS_Store":
+                p.write_bytes(b"mac-finder")
+            else:
+                p.mkdir(exist_ok=True)
+                (p / "junk.txt").write_text("bloat", encoding="utf-8")
+        (proj / "top.pyc").write_bytes(b"\x00pyc")
+        (proj / "src" / "nested.pyc").write_bytes(b"\x00pyc")
+
+        # Symlinks: escaping file, escaping dir, dangling, loop, internal cycle, internal valid, sneaky .env link
+        os.symlink(self.outside_secret, proj / "escape_file.txt")
+        os.symlink(self.outside, proj / "escape_dir")
+        os.symlink(self.outside / "missing.txt", proj / "dangling_out")
+        os.symlink(proj / "self_loop", proj / "self_loop")
+        os.symlink(proj, proj / "src" / "cycle_back")
+        os.symlink(self.workspace / "Alpha.md", proj / "internal_alpha.md")
+        os.symlink(proj / ".env", proj / "sneaky_env_alias.txt")
+
+        # FIFO special file must be skipped without blocking
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(proj / "named_pipe")
+
+        with tempfile.TemporaryDirectory() as zip_tmp:
+            # 1. Default export (include_env=False)
+            tmp_path, size, fname = build_project_zip(
+                "smart_app",
+                self.workspace,
+                include_env=False,
+                temp_dir=zip_tmp,
+            )
+            try:
+                self.assertEqual(fname, "smart_app.zip")
+                self.assertEqual(size, tmp_path.stat().st_size)
+                with zipfile.ZipFile(tmp_path, "r") as zf:
+                    names = set(zf.namelist())
+                    self.assertIn("smart_app/README.md", names)
+                    self.assertIn("smart_app/src/main.py", names)
+                    self.assertIn("smart_app/คู่มือ.txt", names)
+                    self.assertIn("smart_app/.env.example", names)
+                    self.assertIn("smart_app/.env.sample", names)
+                    self.assertIn("smart_app/internal_alpha.md", names)
+                    # Secret .env files and sneaky alias excluded
+                    for secret in (
+                        "smart_app/.env",
+                        "smart_app/.env.local",
+                        "smart_app/.env.production.local",
+                        "smart_app/sneaky_env_alias.txt",
+                    ):
+                        self.assertNotIn(secret, names, secret)
+                    # Every default exclusion omitted
+                    for excl in ZIP_EXCLUDED_NAMES:
+                        for n in names:
+                            self.assertNotIn(f"/{excl}/", f"/{n}/", f"{excl} leaked in {n}")
+                            self.assertFalse(n.endswith(f"/{excl}"), f"{excl} leaked in {n}")
+                    self.assertNotIn("smart_app/top.pyc", names)
+                    self.assertNotIn("smart_app/src/nested.pyc", names)
+                    # Escaping symlinks & FIFO never included
+                    for bad in (
+                        "smart_app/escape_file.txt",
+                        "smart_app/escape_dir/secret.txt",
+                        "smart_app/dangling_out",
+                        "smart_app/self_loop",
+                        "smart_app/named_pipe",
+                    ):
+                        self.assertNotIn(bad, names, bad)
+            finally:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            self.assertEqual(list(Path(zip_tmp).iterdir()), [])
+
+            # 2. Opt-in export (include_env=True)
+            tmp_env, _, _ = build_project_zip(
+                "smart_app",
+                self.workspace,
+                include_env=True,
+                temp_dir=zip_tmp,
+            )
+            try:
+                with zipfile.ZipFile(tmp_env, "r") as zf:
+                    names = set(zf.namelist())
+                    self.assertIn("smart_app/.env", names)
+                    self.assertIn("smart_app/.env.local", names)
+                    self.assertIn("smart_app/.env.production.local", names)
+                    self.assertIn("smart_app/.env.example", names)
+                    self.assertEqual(
+                        zf.read("smart_app/.env").decode("utf-8"),
+                        "SECRET_KEY=top-secret\n",
+                    )
+                    # Build artifacts, .git, .uploads, *.pyc, and escaping symlinks STILL excluded
+                    self.assertNotIn("smart_app/node_modules/junk.txt", names)
+                    self.assertNotIn("smart_app/.git/junk.txt", names)
+                    self.assertNotIn("smart_app/.uploads/junk.txt", names)
+                    self.assertNotIn("smart_app/top.pyc", names)
+                    self.assertNotIn("smart_app/escape_file.txt", names)
+            finally:
+                if tmp_env.exists():
+                    tmp_env.unlink()
+            self.assertEqual(list(Path(zip_tmp).iterdir()), [])
+
+            # 3. Empty directory yields valid ZIP with root folder entry
+            empty_proj = self.workspace / "empty_proj"
+            empty_proj.mkdir()
+            tmp_empty, _, fname_empty = build_project_zip(
+                "empty_proj", self.workspace, temp_dir=zip_tmp
+            )
+            try:
+                self.assertEqual(fname_empty, "empty_proj.zip")
+                with zipfile.ZipFile(tmp_empty, "r") as zf:
+                    self.assertEqual(zf.namelist(), ["empty_proj/"])
+            finally:
+                if tmp_empty.exists():
+                    tmp_empty.unlink()
+
+            # 4. Size cap enforced deterministically (both compressible and incompressible) with zero temp leftovers
+            capped_proj = self.workspace / "capped_proj"
+            capped_proj.mkdir()
+            (capped_proj / "zeros.txt").write_bytes(b"A" * 16384)
+            with self.assertRaises(FilesTooLargeError) as ctx_cap:
+                build_project_zip(
+                    "capped_proj",
+                    self.workspace,
+                    max_bytes=4096,
+                    temp_dir=zip_tmp,
+                )
+            self.assertEqual(ctx_cap.exception.status, 413)
+            self.assertEqual(ctx_cap.exception.code, "zip_too_large")
+            self.assertEqual(list(Path(zip_tmp).iterdir()), [])
+
+            (capped_proj / "zeros.txt").unlink()
+            (capped_proj / "rand.bin").write_bytes(os.urandom(16384))
+            with self.assertRaises(FilesTooLargeError) as ctx_rand:
+                build_project_zip(
+                    "capped_proj",
+                    self.workspace,
+                    max_bytes=4096,
+                    temp_dir=zip_tmp,
+                )
+            self.assertEqual(ctx_rand.exception.status, 413)
+            self.assertEqual(list(Path(zip_tmp).iterdir()), [])
+
+            # 5. Containment & non-directory rejections leave zero temp files
+            for bad in ("../outside", "/etc", "escape_dir", "escape_file", "loop"):
+                with self.assertRaises(WorkspacePathError):
+                    build_project_zip(bad, self.workspace, temp_dir=zip_tmp)
+            with self.assertRaises(FilesError):
+                build_project_zip("Alpha.md", self.workspace, temp_dir=zip_tmp)
+            with self.assertRaises(FilesNotFoundError):
+                build_project_zip("does_not_exist", self.workspace, temp_dir=zip_tmp)
+            self.assertEqual(list(Path(zip_tmp).iterdir()), [])
+
 
 @unittest.skipUnless(HAS_AIOHTTP, "aiohttp not installed in this Python interpreter")
 class TestFilesHttpIntegration(unittest.TestCase):
@@ -538,6 +741,9 @@ class TestFilesHttpIntegration(unittest.TestCase):
                         workspace_root=str(workspace),
                     )
                     router_app = router_mod.create_app(cfg)
+                    zip_tmp_dir = base / "zip_tmp"
+                    zip_tmp_dir.mkdir()
+                    router_app["zip_temp_dir"] = str(zip_tmp_dir)
                     router_url = await start_server(router_app)
 
                     auth = {"Authorization": _basic_header("files-pass")}
@@ -560,6 +766,7 @@ class TestFilesHttpIntegration(unittest.TestCase):
                             ("POST", "/api/files/rename"),
                             ("POST", "/api/files/delete"),
                             ("GET", "/api/files/download?path=demo/.env.example"),
+                            ("GET", "/api/files/zip?path=demo"),
                             ("GET", "/api/files/env-gitignore?path=demo/.env"),
                             ("POST", "/api/files/env-gitignore"),
                         ):
@@ -815,6 +1022,165 @@ class TestFilesHttpIntegration(unittest.TestCase):
                             self.assertEqual(resp.status, 413)
                             self.assertEqual((await resp.json())["scope"], "request")
 
+                        # 9. Smart Project ZIP export: streaming, exclusions, include_env=0|1, 413 cap, and temp cleanup
+                        (proj / "src").mkdir(exist_ok=True)
+                        (proj / "src" / "app.js").write_text("console.log('ok');\n", encoding="utf-8")
+                        (proj / ".env.local").write_text("LOCAL_TOKEN=abc\n", encoding="utf-8")
+                        (proj / ".env.production.local").write_text("PROD_TOKEN=xyz\n", encoding="utf-8")
+                        (proj / ".env.sample").write_text("LOCAL_TOKEN=\n", encoding="utf-8")
+                        (proj / "node_modules").mkdir()
+                        (proj / "node_modules" / "pkg.js").write_text("bloat", encoding="utf-8")
+                        (proj / "dist").mkdir()
+                        (proj / "dist" / "bundle.js").write_text("bloat", encoding="utf-8")
+                        (proj / ".uploads").mkdir()
+                        (proj / ".uploads" / "img.png").write_bytes(b"img")
+                        (proj / ".DS_Store").write_bytes(b"ds")
+                        (proj / "cache.pyc").write_bytes(b"pyc")
+                        os.symlink(outside / "host_secret.txt", proj / "host_escape.txt")
+
+                        # POST /api/files/zip -> 405 Method Not Allowed
+                        async with client.post(
+                            router_url + "/api/files/zip?path=demo", headers=csrf
+                        ) as resp:
+                            self.assertEqual(resp.status, 405)
+                            self.assertEqual(resp.headers.get("Allow"), "GET, HEAD")
+
+                        # HEAD /api/files/zip -> 200 with ZIP headers & empty body
+                        async with client.head(
+                            router_url + "/api/files/zip?path=demo", headers=auth
+                        ) as resp:
+                            self.assertEqual(resp.status, 200)
+                            self.assertEqual(
+                                resp.headers.get("Content-Type"), "application/zip"
+                            )
+                            self.assertIn(
+                                'filename="demo.zip"',
+                                resp.headers.get("Content-Disposition", ""),
+                            )
+                            self.assertEqual(
+                                resp.headers.get("X-Content-Type-Options"), "nosniff"
+                            )
+                            self.assertEqual(
+                                resp.headers.get("Cache-Control"), "no-store"
+                            )
+                            self.assertEqual(await resp.read(), b"")
+
+                        # GET /api/files/zip?path=demo (default include_env=0)
+                        async with client.get(
+                            router_url + "/api/files/zip?path=demo", headers=auth
+                        ) as resp:
+                            self.assertEqual(resp.status, 200)
+                            self.assertEqual(
+                                resp.headers.get("Content-Type"), "application/zip"
+                            )
+                            self.assertIn(
+                                'filename="demo.zip"',
+                                resp.headers.get("Content-Disposition", ""),
+                            )
+                            self.assertEqual(
+                                resp.headers.get("X-Content-Type-Options"), "nosniff"
+                            )
+                            self.assertEqual(
+                                resp.headers.get("Cache-Control"), "no-store"
+                            )
+                            zip_bytes = await resp.read()
+                        self.assertEqual(list(zip_tmp_dir.iterdir()), [])
+                        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+                            names = set(zf.namelist())
+                            self.assertIn("demo/src/app.js", names)
+                            self.assertIn("demo/.env.example", names)
+                            self.assertIn("demo/.env.sample", names)
+                            self.assertIn("demo/readme.txt", names)
+                            # Secret .env files excluded by default
+                            self.assertNotIn("demo/.env", names)
+                            self.assertNotIn("demo/.env.local", names)
+                            self.assertNotIn("demo/.env.production.local", names)
+                            self.assertNotIn("demo/.env.staging", names)
+                            # Bloated/excluded entries and escaping symlinks omitted
+                            self.assertNotIn("demo/node_modules/pkg.js", names)
+                            self.assertNotIn("demo/dist/bundle.js", names)
+                            self.assertNotIn("demo/.uploads/img.png", names)
+                            self.assertNotIn("demo/.DS_Store", names)
+                            self.assertNotIn("demo/cache.pyc", names)
+                            self.assertNotIn("demo/host_escape.txt", names)
+                            self.assertFalse(
+                                any(n.startswith("demo/.git/") for n in names)
+                            )
+
+                        # GET /api/files/zip?path=demo&include_env=1 includes .env files
+                        async with client.get(
+                            router_url + "/api/files/zip?path=demo&include_env=1",
+                            headers=auth,
+                        ) as resp:
+                            self.assertEqual(resp.status, 200)
+                            zip_env_bytes = await resp.read()
+                        self.assertEqual(list(zip_tmp_dir.iterdir()), [])
+                        with zipfile.ZipFile(io.BytesIO(zip_env_bytes), "r") as zf:
+                            names = set(zf.namelist())
+                            self.assertIn("demo/.env", names)
+                            self.assertIn("demo/.env.local", names)
+                            self.assertIn("demo/.env.production.local", names)
+                            self.assertIn("demo/.env.staging", names)
+                            self.assertEqual(
+                                zf.read("demo/.env").decode("utf-8"),
+                                "API_KEY=sk-live-secret\n",
+                            )
+                            # Build artifacts & escaping symlinks STILL excluded
+                            self.assertNotIn("demo/node_modules/pkg.js", names)
+                            self.assertNotIn("demo/host_escape.txt", names)
+                            self.assertFalse(
+                                any(n.startswith("demo/.git/") for n in names)
+                            )
+
+                        # Subfolder ZIP export works cleanly
+                        async with client.get(
+                            router_url + "/api/files/zip?path=demo/src", headers=auth
+                        ) as resp:
+                            self.assertEqual(resp.status, 200)
+                            self.assertIn(
+                                'filename="src.zip"',
+                                resp.headers.get("Content-Disposition", ""),
+                            )
+                            sub_bytes = await resp.read()
+                        with zipfile.ZipFile(io.BytesIO(sub_bytes), "r") as zf:
+                            self.assertEqual(zf.namelist(), ["src/app.js"])
+
+                        # Containment & validation errors on /api/files/zip
+                        for bad_q, expected_status in (
+                            ("../outside", 400),
+                            ("escape_dir", 400),
+                            ("demo/readme.txt", 400),
+                            ("no_such_project", 404),
+                        ):
+                            async with client.get(
+                                f"{router_url}/api/files/zip?path={bad_q}",
+                                headers=auth,
+                            ) as resp:
+                                self.assertEqual(resp.status, expected_status, bad_q)
+                        self.assertEqual(list(zip_tmp_dir.iterdir()), [])
+
+                        # Dashboard GET / and Files GET /files expose bilingual ZIP actions
+                        async with client.get(router_url + "/", headers=auth) as resp:
+                            self.assertEqual(resp.status, 200)
+                            dash_html = await resp.text()
+                            self.assertIn('id="hg-projects-slot"', dash_html)
+                            self.assertIn("/api/files/zip?path=", dash_html)
+                            self.assertIn("projects.downloadZip", dash_html)
+                            self.assertIn("projects.includeEnv", dash_html)
+                            self.assertIn("ดาวน์โหลด ZIP", dash_html)
+                            self.assertIn("รวมไฟล์ .env", dash_html)
+                        async with client.get(
+                            router_url + "/files", headers=auth
+                        ) as resp:
+                            self.assertEqual(resp.status, 200)
+                            files_html = await resp.text()
+                            self.assertIn('id="hg-files-zip-btn"', files_html)
+                            self.assertIn('id="hg-files-zip-include-env"', files_html)
+                            self.assertIn("Download ZIP", files_html)
+                            self.assertIn("ดาวน์โหลด ZIP", files_html)
+                            self.assertIn("Include .env", files_html)
+                            self.assertIn("รวมไฟล์ .env", files_html)
+
                         # Unknown /api/files/unknown returns 404 JSON
                         async with client.get(
                             router_url + "/api/files/unknown", headers=auth
@@ -827,6 +1193,73 @@ class TestFilesHttpIntegration(unittest.TestCase):
                 finally:
                     for runner in reversed(runners):
                         await runner.cleanup()
+
+        asyncio.run(scenario())
+
+    def test_zip_size_cap_413_and_midstream_disconnect_cleanup(self) -> None:
+        async def scenario() -> None:
+            router_mod = _load_router_module("terminal_router_zip_cap_test")
+            with tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                workspace = base / "workspace"
+                workspace.mkdir()
+                zip_tmp_dir = base / "zip_tmp"
+                zip_tmp_dir.mkdir()
+
+                small_proj = workspace / "stream_proj"
+                small_proj.mkdir()
+                # Multi-chunk incompressible payload (~256 KiB) to test mid-stream abort
+                (small_proj / "payload.bin").write_bytes(os.urandom(256 * 1024))
+
+                big_proj = workspace / "huge_proj"
+                big_proj.mkdir()
+                (big_proj / "too_big.bin").write_bytes(b"Z" * (600 * 1024))
+
+                cfg = RouterConfig(
+                    password=b"files-pass",
+                    workspace_root=str(workspace),
+                )
+                router_app = router_mod.create_app(cfg)
+                router_app["max_zip_bytes"] = 512 * 1024
+                router_app["zip_temp_dir"] = str(zip_tmp_dir)
+
+                runner = web.AppRunner(router_app)
+                await runner.setup()
+                try:
+                    site = web.TCPSite(runner, "127.0.0.1", 0)
+                    await site.start()
+                    port = site._server.sockets[0].getsockname()[1]  # type: ignore[union-attr]
+                    router_url = f"http://127.0.0.1:{port}"
+                    auth = {"Authorization": _basic_header("files-pass")}
+
+                    async with ClientSession() as client:
+                        # 1. Archive exceeding cap returns 413 JSON and cleans up temp file
+                        async with client.get(
+                            router_url + "/api/files/zip?path=huge_proj", headers=auth
+                        ) as resp:
+                            self.assertEqual(resp.status, 413)
+                            err = await resp.json()
+                            self.assertEqual(err["code"], "zip_too_large")
+                            self.assertEqual(err["limit_bytes"], 512 * 1024)
+                        self.assertEqual(list(zip_tmp_dir.iterdir()), [])
+
+                        # 2. Aborting mid-stream still cleans up temp file on server
+                        async with client.get(
+                            router_url + "/api/files/zip?path=stream_proj", headers=auth
+                        ) as resp:
+                            self.assertEqual(resp.status, 200)
+                            first_chunk = await resp.content.read(16)
+                            self.assertTrue(first_chunk.startswith(b"PK"))
+                            resp.close()
+
+                        # Wait briefly for server handler finally block to unlink temp file
+                        for _ in range(30):
+                            if not list(zip_tmp_dir.iterdir()):
+                                break
+                            await asyncio.sleep(0.02)
+                        self.assertEqual(list(zip_tmp_dir.iterdir()), [])
+                finally:
+                    await runner.cleanup()
 
         asyncio.run(scenario())
 

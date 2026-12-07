@@ -90,6 +90,7 @@ class MiniElement {
     this._text = '';
     this.hidden = 'hidden' in attrs;
     this.disabled = 'disabled' in attrs;
+    this.checked = 'checked' in attrs;
     this.title = attrs.title || '';
     this.lang = attrs.lang || '';
     this.listeners = new Map();
@@ -580,6 +581,12 @@ test('Dashboard checklist stays expanded when required checks fail, renders EN/T
   let currentPayload = needsSetupPayload;
   const fetchImpl = (url) => {
     fetchUrls.push(url);
+    if (url.startsWith('/api/files/list')) {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ ok: true, path: '', entries: [] }),
+      });
+    }
     return Promise.resolve({
       ok: true,
       json: () => Promise.resolve(currentPayload),
@@ -596,7 +603,10 @@ test('Dashboard checklist stays expanded when required checks fail, renders EN/T
   const recheck = page.document.getElementById('hg-checklist-recheck');
 
   // Initial load calls /api/status (without refresh=1) and stays expanded
-  assert.deepEqual(fetchUrls, ['/api/status']);
+  assert.deepEqual(
+    fetchUrls.filter((u) => u.startsWith('/api/status')),
+    ['/api/status'],
+  );
   assert.equal(body.hidden, false);
   assert.equal(section.classList.contains('is-ready'), false);
   assert.equal(summary.textContent, 'Setup needed');
@@ -646,7 +656,10 @@ test('Dashboard checklist stays expanded when required checks fail, renders EN/T
   recheck.dispatch('click');
   await flushMicrotasks();
 
-  assert.deepEqual(fetchUrls, ['/api/status', '/api/status?refresh=1']);
+  assert.deepEqual(
+    fetchUrls.filter((u) => u.startsWith('/api/status')),
+    ['/api/status', '/api/status?refresh=1'],
+  );
   assert.equal(section.classList.contains('is-ready'), true);
   assert.equal(section.classList.contains('is-collapsed'), true);
   assert.equal(body.hidden, true);
@@ -660,10 +673,135 @@ test('Dashboard checklist stays expanded when required checks fail, renders EN/T
   // Clicking Recheck while expanded stays expanded and calls ?refresh=1 again
   recheck.dispatch('click');
   await flushMicrotasks();
-  assert.deepEqual(fetchUrls, [
-    '/api/status',
-    '/api/status?refresh=1',
-    '/api/status?refresh=1',
-  ]);
+  assert.deepEqual(
+    fetchUrls.filter((u) => u.startsWith('/api/status')),
+    [
+      '/api/status',
+      '/api/status?refresh=1',
+      '/api/status?refresh=1',
+    ],
+  );
   assert.equal(body.hidden, false);
+});
+
+test('Dashboard renders Workspace Project cards with bilingual EN/TH Smart ZIP actions, per-card Include .env toggles, XSS safety, and Issue #48 slots', async () => {
+  const dashboardHtml = getDashboardHtml();
+  const storage = createStorage();
+  const fetchUrls = [];
+  let failList = false;
+
+  const fetchImpl = (url) => {
+    fetchUrls.push(url);
+    if (url.startsWith('/api/status')) {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ required_ready: true, checks: {} }),
+      });
+    }
+    if (url.startsWith('/api/files/list')) {
+      if (failList) {
+        return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ ok: false }) });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            ok: true,
+            path: '',
+            entries: [
+              { name: '.uploads', path: '.uploads', type: 'dir', is_hidden: true },
+              { name: '.hidden_proj', path: '.hidden_proj', type: 'dir', is_hidden: true },
+              { name: 'alpha-app', path: 'alpha-app', type: 'dir', is_hidden: false },
+              { name: '<img src=x>beta', path: '<img src=x>beta', type: 'dir', is_hidden: false },
+              { name: 'README.md', path: 'README.md', type: 'file', is_hidden: false },
+              { name: '.env', path: '.env', type: 'file', is_hidden: true },
+            ],
+          }),
+      });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({ ok: false }) });
+  };
+
+  const page = mountPage(dashboardHtml, { pathname: '/', storage, fetchImpl });
+  await flushMicrotasks();
+
+  assert.ok(fetchUrls.includes('/api/files/list?path='));
+  const projectsList = page.document.getElementById('hg-projects-list');
+  const cards = projectsList.querySelectorAll('.hg-project-card');
+  assert.equal(cards.length, 2, 'only top-level non-hidden directories should render as projects');
+  assert.equal(cards[0].getAttribute('data-hg-project'), 'alpha-app');
+  assert.equal(cards[1].getAttribute('data-hg-project'), '<img src=x>beta');
+
+  // XSS-safe: no injected <img> elements
+  assert.equal(projectsList.querySelector('img'), null);
+  assert.ok(cards[1].textContent.includes('<img src=x>beta'));
+
+  // Extensibility slots for Issue #48 Time Machine controls exist on each project card
+  assert.ok(cards[0].querySelector('[data-hg-slot="project-checkpoint-status"]'));
+  assert.ok(cards[0].querySelector('[data-hg-slot="project-checkpoint-actions"]'));
+
+  // Links to /files?path=<project> and /api/files/zip?path=<project>&include_env=0
+  const alphaFiles = cards[0].querySelector('[data-hg-action="open-project-files"]');
+  const alphaZip = cards[0].querySelector('[data-hg-action="download-zip"]');
+  const alphaCheck = cards[0].querySelector('[data-hg-action="toggle-zip-include-env"]');
+  const betaZip = cards[1].querySelector('[data-hg-action="download-zip"]');
+  const betaCheck = cards[1].querySelector('[data-hg-action="toggle-zip-include-env"]');
+
+  assert.equal(alphaFiles.getAttribute('href'), '/files?path=alpha-app');
+  assert.equal(alphaZip.getAttribute('href'), '/api/files/zip?path=alpha-app&include_env=0');
+  assert.equal(alphaCheck.checked, false);
+  assert.equal(
+    betaZip.getAttribute('href'),
+    '/api/files/zip?path=%3Cimg%20src%3Dx%3Ebeta&include_env=0',
+  );
+  assert.equal(betaCheck.checked, false);
+
+  // Toggling Include .env on alpha-app affects ONLY alpha-app
+  alphaCheck.checked = true;
+  alphaCheck.dispatch('change');
+  assert.equal(alphaZip.getAttribute('href'), '/api/files/zip?path=alpha-app&include_env=1');
+  assert.equal(
+    betaZip.getAttribute('href'),
+    '/api/files/zip?path=%3Cimg%20src%3Dx%3Ebeta&include_env=0',
+  );
+
+  // Switching EN -> TH translates card actions while preserving alpha-app's checked state
+  page.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  const thCards = projectsList.querySelectorAll('.hg-project-card');
+  assert.equal(
+    thCards[0].querySelector('[data-i18n="projects.downloadZip"]').textContent,
+    'ดาวน์โหลด ZIP',
+  );
+  assert.equal(
+    thCards[0].querySelector('[data-i18n="projects.includeEnv"]').textContent,
+    'รวมไฟล์ .env',
+  );
+  assert.equal(
+    thCards[0].querySelector('[data-i18n="projects.openFiles"]').textContent,
+    'ไฟล์',
+  );
+  assert.equal(
+    thCards[0].querySelector('[data-hg-action="toggle-zip-include-env"]').checked,
+    true,
+  );
+  assert.equal(
+    thCards[0].querySelector('[data-hg-action="download-zip"]').getAttribute('href'),
+    '/api/files/zip?path=alpha-app&include_env=1',
+  );
+  assert.equal(
+    thCards[1].querySelector('[data-hg-action="toggle-zip-include-env"]').checked,
+    false,
+  );
+
+  // Error + Retry flow
+  failList = true;
+  page.document.getElementById('hg-projects-refresh').dispatch('click');
+  await flushMicrotasks();
+  const retryBtn = projectsList.querySelector('[data-hg-action="retry-projects"]');
+  assert.ok(retryBtn, 'expected retry button on project load error');
+
+  failList = false;
+  retryBtn.dispatch('click');
+  await flushMicrotasks();
+  assert.equal(projectsList.querySelectorAll('.hg-project-card').length, 2);
 });

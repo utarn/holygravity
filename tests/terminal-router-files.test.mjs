@@ -70,6 +70,7 @@ class MiniElement {
     this.parentNode = null;
     this._text = '';
     this.value = attrs.value || '';
+    this.checked = 'checked' in attrs;
     this.files = [];
     this.hidden = 'hidden' in attrs;
     this.disabled = 'disabled' in attrs;
@@ -727,4 +728,80 @@ test('delete requires explicit confirmation, unsaved changes are guarded, binary
   assert.equal(upCall.opts.method, 'POST');
   assert.equal(upCall.opts.headers['X-Requested-With'], 'holygravity');
   assert.equal(upCall.opts.body.entries.length, 1);
+});
+
+test('/files Smart ZIP toolbar & folder actions default to include_env=0, toggle to include_env=1, and switch EN/TH', async () => {
+  const fetchImpl = (url) => {
+    if (url.startsWith('/api/files/list')) {
+      const inApp = url.includes('path=myapp');
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            ok: true,
+            path: inApp ? 'myapp' : '',
+            parent: inApp ? '' : null,
+            breadcrumbs: inApp
+              ? [
+                  { name: '/workspace', path: '' },
+                  { name: 'myapp', path: 'myapp' },
+                ]
+              : [{ name: '/workspace', path: '' }],
+            hidden_count: 0,
+            has_uploads_dir: false,
+            has_env: inApp,
+            has_env_example: false,
+            entries: inApp
+              ? [
+                  { name: 'src', path: 'myapp/src', type: 'dir', size: 0, is_env: false, is_env_example: false },
+                  { name: '.env', path: 'myapp/.env', type: 'file', size: 12, is_env: true, is_env_example: false },
+                ]
+              : [
+                  { name: 'myapp', path: 'myapp', type: 'dir', size: 0, is_env: false, is_env_example: false },
+                ],
+          }),
+      });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({ ok: false }) });
+  };
+
+  const env = mountFilesPage({ fetchImpl });
+  await flushMicrotasks();
+
+  const zipBtn = env.document.getElementById('hg-files-zip-btn');
+  const includeEnvCheckbox = env.document.getElementById('hg-files-zip-include-env');
+  assert.ok(zipBtn, 'expected toolbar Download ZIP button inside files-dir-actions slot');
+  assert.ok(includeEnvCheckbox, 'expected Include .env checkbox');
+  assert.equal(includeEnvCheckbox.checked, false, 'Include .env must be unchecked by default');
+  assert.equal(zipBtn.getAttribute('href'), '/api/files/zip?path=&include_env=0');
+
+  // Folder row in listing also exposes a ZIP download link defaulting to include_env=0
+  const rowZipLink = env.document.getElementById('hg-files-list').querySelector('[data-hg-action="download-zip"]');
+  assert.ok(rowZipLink);
+  assert.equal(rowZipLink.getAttribute('href'), '/api/files/zip?path=myapp&include_env=0');
+
+  // Navigate into myapp -> toolbar ZIP button updates to myapp
+  env.document.getElementById('hg-files-list').querySelector('.hg-file-main').dispatch('click');
+  await flushMicrotasks();
+  assert.equal(zipBtn.getAttribute('href'), '/api/files/zip?path=myapp&include_env=0');
+  const subZipLink = env.document.getElementById('hg-files-list').querySelector('[data-hg-action="download-zip"]');
+  assert.equal(subZipLink.getAttribute('href'), '/api/files/zip?path=myapp%2Fsrc&include_env=0');
+
+  // Opt in to include .env -> both toolbar and subfolder ZIP links switch to include_env=1
+  includeEnvCheckbox.checked = true;
+  includeEnvCheckbox.dispatch('change');
+  assert.equal(zipBtn.getAttribute('href'), '/api/files/zip?path=myapp&include_env=1');
+  assert.equal(subZipLink.getAttribute('href'), '/api/files/zip?path=myapp%2Fsrc&include_env=1');
+
+  // Uncheck -> switches back to include_env=0
+  includeEnvCheckbox.checked = false;
+  includeEnvCheckbox.dispatch('change');
+  assert.equal(zipBtn.getAttribute('href'), '/api/files/zip?path=myapp&include_env=0');
+  assert.equal(subZipLink.getAttribute('href'), '/api/files/zip?path=myapp%2Fsrc&include_env=0');
+
+  // Switch EN -> TH updates Download ZIP and Include .env labels live
+  env.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  assert.equal(env.document.querySelector('[data-i18n="files.downloadZip"]').textContent, 'ดาวน์โหลด ZIP');
+  assert.equal(env.document.querySelector('[data-i18n="files.includeEnv"]').textContent, 'รวมไฟล์ .env');
 });

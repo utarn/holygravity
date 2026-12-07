@@ -56,6 +56,7 @@ from holygravity_router.proxy import (
 from holygravity_router.dashboard import render_dashboard_html
 from holygravity_router.files import (
     MAX_TEXT_FILE_BYTES,
+    MAX_ZIP_BYTES,
     handle_files_api_request,
 )
 from holygravity_router.files_ui import render_files_html
@@ -278,12 +279,20 @@ async def handle(request: web.Request) -> web.StreamResponse:
             if hasattr(app, "get")
             else MAX_TEXT_FILE_BYTES
         )
+        max_zip_bytes = (
+            app.get("max_zip_bytes", MAX_ZIP_BYTES)
+            if hasattr(app, "get")
+            else MAX_ZIP_BYTES
+        )
+        zip_temp_dir = app.get("zip_temp_dir") if hasattr(app, "get") else None
         return await handle_files_api_request(
             request,
             workspace_root=effective_cfg.workspace_root,
             max_file_bytes=max_file_bytes,
             max_request_bytes=max_request_bytes,
             max_text_bytes=max_text_bytes,
+            max_zip_bytes=max_zip_bytes,
+            zip_temp_dir=zip_temp_dir,
         )
 
     if is_files_page_path(request.raw_path):

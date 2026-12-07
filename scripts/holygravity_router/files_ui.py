@@ -68,8 +68,11 @@ def _files_css() -> str:
         ".hg-crumb-sep{color:var(--muted)}"
         ".hg-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}"
         ".hg-upload-input{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}"
-        ".hg-slot-dir-actions{display:inline-flex;align-items:center;gap:6px}"
+        ".hg-slot-dir-actions{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}"
         ".hg-slot-dir-actions:empty{display:none}"
+        ".hg-zip-env-toggle{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:8px;border:1px solid var(--border);background:var(--surface-2);color:var(--muted);font-size:11.5px;cursor:pointer;user-select:none;white-space:nowrap}"
+        ".hg-zip-env-toggle:hover{border-color:var(--accent);color:var(--text)}"
+        ".hg-zip-env-toggle input{margin:0;accent-color:var(--accent);cursor:pointer}"
         ".hg-env-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--border);background:rgba(108,140,255,.09);font-size:12px}"
         ".hg-env-bar[hidden]{display:none}"
         ".hg-env-bar-copy{color:#dbeafe;line-height:1.4}"
@@ -160,6 +163,8 @@ def _files_script() -> str:
         '  var newFolderBtn = document.getElementById("hg-files-mkdir-btn");\n'
         '  var newFileBtn = document.getElementById("hg-files-newfile-btn");\n'
         '  var refreshBtn = document.getElementById("hg-files-refresh-btn");\n'
+        '  var zipBtn = document.getElementById("hg-files-zip-btn");\n'
+        '  var zipIncludeEnvInput = document.getElementById("hg-files-zip-include-env");\n'
         '  var uploadInput = document.getElementById("hg-files-upload-input");\n'
         '  var statusPill = document.getElementById("hg-files-status-pill");\n'
         '  var editorEmptyEl = document.getElementById("hg-editor-empty");\n'
@@ -199,6 +204,7 @@ def _files_script() -> str:
         "  var state = {\n"
         '    dir: "",\n'
         "    showHidden: false,\n"
+        "    zipIncludeEnv: false,\n"
         "    listing: null,\n"
         "    activeFile: null,\n"
         '    originalContent: "",\n'
@@ -241,6 +247,24 @@ def _files_script() -> str:
         "\n"
         "  function downloadUrlFor(relPath) {\n"
         '    return "/api/files/download?path=" + encodeURIComponent(relPath || "");\n'
+        "  }\n"
+        "\n"
+        "  function zipUrlFor(relPath, includeEnv) {\n"
+        '    return "/api/files/zip?path=" + encodeURIComponent(relPath || "") + "&include_env=" + (includeEnv ? "1" : "0");\n'
+        "  }\n"
+        "\n"
+        "  function syncZipControls() {\n"
+        "    if (zipBtn) {\n"
+        '      zipBtn.setAttribute("href", zipUrlFor(state.dir, state.zipIncludeEnv));\n'
+        '      zipBtn.setAttribute("data-hg-zip-path", state.dir || "");\n'
+        "    }\n"
+        "    if (listEl) {\n"
+        '      var links = listEl.querySelectorAll("[data-hg-zip-path]");\n'
+        "      for (var i = 0; i < links.length; i++) {\n"
+        '        var targetPath = links[i].getAttribute("data-hg-zip-path") || "";\n'
+        '        links[i].setAttribute("href", zipUrlFor(targetPath, state.zipIncludeEnv));\n'
+        "      }\n"
+        "    }\n"
         "  }\n"
         "\n"
         "  function showStatus(message, tone) {\n"
@@ -658,6 +682,7 @@ def _files_script() -> str:
         "    renderBreadcrumbs(listing);\n"
         "    renderEnvQuickBar(listing);\n"
         "    renderHiddenButton(listing);\n"
+        "    syncZipControls();\n"
         '    listEl.textContent = "";\n'
         "\n"
         "    if (listing && listing.parent !== null && listing.parent !== undefined) {\n"
@@ -736,7 +761,16 @@ def _files_script() -> str:
         "\n"
         '        var actions = document.createElement("div");\n'
         '        actions.className = "hg-file-actions";\n'
-        "        if (!isDir) {\n"
+        "        if (isDir) {\n"
+        '          var zipLink = document.createElement("a");\n'
+        '          zipLink.className = "hg-btn xs";\n'
+        '          zipLink.setAttribute("href", zipUrlFor(entry.path, state.zipIncludeEnv));\n'
+        '          zipLink.setAttribute("data-hg-action", "download-zip");\n'
+        '          zipLink.setAttribute("data-hg-zip-path", entry.path);\n'
+        '          zipLink.setAttribute("title", t("files.actionZipTitle"));\n'
+        '          zipLink.textContent = t("files.actionZip");\n'
+        "          actions.appendChild(zipLink);\n"
+        "        } else {\n"
         '          var dl = document.createElement("a");\n'
         '          dl.className = "hg-btn xs";\n'
         '          dl.setAttribute("href", downloadUrlFor(entry.path));\n'
@@ -1108,6 +1142,14 @@ def _files_script() -> str:
         "      loadDirectory(state.dir);\n"
         "    });\n"
         "  }\n"
+        "  if (zipIncludeEnvInput) {\n"
+        "    zipIncludeEnvInput.checked = false;\n"
+        '    zipIncludeEnvInput.addEventListener("change", function () {\n'
+        "      state.zipIncludeEnv = Boolean(zipIncludeEnvInput.checked);\n"
+        "      syncZipControls();\n"
+        "    });\n"
+        "  }\n"
+        "  syncZipControls();\n"
         "  if (uploadInput) {\n"
         '    uploadInput.addEventListener("change", function () {\n'
         "      var files = uploadInput.files;\n"
@@ -1273,6 +1315,7 @@ def _files_script() -> str:
         "    getState: function () { return state; },\n"
         "    loadDirectory: loadDirectory,\n"
         "    openFile: openFile,\n"
+        "    zipUrlFor: zipUrlFor,\n"
         "    parseEnvContent: parseEnvContent,\n"
         "    serializeEnvLines: serializeEnvLines\n"
         "  };\n"
@@ -1343,7 +1386,10 @@ def render_files_html(lang: str = DEFAULT_LANG) -> str:
         f'          <button type="button" id="hg-files-newfile-btn" class="hg-btn sm" data-hg-action="new-file"><span aria-hidden="true">＋</span> <span data-i18n="files.newFile">{t("files.newFile")}</span></button>\n'
         f'          <button type="button" id="hg-files-hidden-toggle" class="hg-btn sm" data-hg-action="toggle-hidden" aria-pressed="false" data-i18n="files.showHidden">{t("files.showHidden")}</button>\n'
         f'          <button type="button" id="hg-files-refresh-btn" class="hg-btn sm" data-hg-action="refresh" data-i18n="files.refresh">{t("files.refresh")}</button>\n'
-        '          <span class="hg-slot-dir-actions" data-hg-slot="files-dir-actions"></span>\n'
+        '          <span class="hg-slot-dir-actions" data-hg-slot="files-dir-actions">\n'
+        f'            <a id="hg-files-zip-btn" class="hg-btn sm" href="/api/files/zip?path=&amp;include_env=0" data-hg-action="download-zip" data-hg-zip-path="" title="{t("files.downloadZipTitle")}" data-i18n-title="files.downloadZipTitle"><span aria-hidden="true">📦</span> <span data-i18n="files.downloadZip">{t("files.downloadZip")}</span></a>\n'
+        f'            <label id="hg-files-zip-env-label" class="hg-zip-env-toggle" title="{t("files.includeEnvTitle")}" data-i18n-title="files.includeEnvTitle"><input id="hg-files-zip-include-env" type="checkbox" data-hg-action="toggle-zip-include-env"> <span data-i18n="files.includeEnv">{t("files.includeEnv")}</span></label>\n'
+        "          </span>\n"
         "        </div>\n"
         "      </div>\n"
         '      <div id="hg-files-env-bar" class="hg-env-bar" hidden>\n'

@@ -6,12 +6,14 @@
 # instances on loopback and exposes a single public port:
 #
 #   0.0.0.0:7681 (this router)
-#     /               -> Variant A Dashboard HTML (after authentication)
-#     /files          -> Lightweight workspace file browser & .env editor
-#     /api/files/*    -> Workspace-contained file & .env API endpoints
-#     /shell[/...]    -> 127.0.0.1:7682  ttyd -b /shell bash -l
-#     /agy[/...]      -> 127.0.0.1:7683  ttyd -b /agy  tmux new -A -s agy agy
-#     /database[/...] -> pgadmin:80       pgAdmin 4 (server mode, SCRIPT_NAME)
+#     /                   -> Variant A Dashboard HTML (after authentication)
+#     /files              -> Lightweight workspace file browser & .env editor
+#     /api/files/*        -> Workspace-contained file & .env API endpoints
+#     /api/projects       -> Workspace project status & checkpoint metadata
+#     /api/checkpoints/*  -> Git-backed Time Machine checkpoint endpoints
+#     /shell[/...]        -> 127.0.0.1:7682  ttyd -b /shell bash -l
+#     /agy[/...]          -> 127.0.0.1:7683  ttyd -b /agy  tmux new -A -s agy agy
+#     /database[/...]     -> pgadmin:80       pgAdmin 4 (server mode, SCRIPT_NAME)
 #
 # Every request is authenticated here with HTTP Basic auth (username empty,
 # password TTYD_PASSWORD) before it is proxied. Each ttyd keeps its own
@@ -60,10 +62,16 @@ from holygravity_router.files import (
     handle_files_api_request,
 )
 from holygravity_router.files_ui import render_files_html
+from holygravity_router.projects import (
+    handle_checkpoints_api_request,
+    handle_projects_api_request,
+)
 from holygravity_router.routing import (
+    is_checkpoints_api_path,
     is_dashboard_path,
     is_files_api_path,
     is_files_page_path,
+    is_projects_api_path,
     is_status_api_path,
     is_upload_path,
     resolve_proxy_route,
@@ -261,6 +269,28 @@ async def handle(request: web.Request) -> web.StreamResponse:
             max_request_bytes=max_request_bytes,
         )
 
+    if is_projects_api_path(request.raw_path):
+        cfg = app.get("config") if hasattr(app, "get") else None
+        effective_cfg = cfg if cfg is not None else CONFIG
+        checkpoint_env = app.get("checkpoint_env") if hasattr(app, "get") else None
+        return await handle_projects_api_request(
+            request,
+            workspace_root=effective_cfg.workspace_root,
+            env=checkpoint_env,
+        )
+
+    if is_checkpoints_api_path(request.raw_path):
+        cfg = app.get("config") if hasattr(app, "get") else None
+        effective_cfg = cfg if cfg is not None else CONFIG
+        project_locks = app.get("project_locks") if hasattr(app, "get") else None
+        checkpoint_env = app.get("checkpoint_env") if hasattr(app, "get") else None
+        return await handle_checkpoints_api_request(
+            request,
+            workspace_root=effective_cfg.workspace_root,
+            project_locks=project_locks,
+            env=checkpoint_env,
+        )
+
     if is_files_api_path(request.raw_path):
         cfg = app.get("config") if hasattr(app, "get") else None
         effective_cfg = cfg if cfg is not None else CONFIG
@@ -386,6 +416,7 @@ def create_app(
         effective_config.password
     )
     app["status_service"] = status_service or StatusService()
+    app["project_locks"] = {}
     app.router.add_route("*", "/{tail:.*}", handle)
     app.on_startup.append(session_startup)
     app.on_cleanup.append(session_cleanup)

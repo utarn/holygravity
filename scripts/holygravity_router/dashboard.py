@@ -51,9 +51,11 @@ def _dashboard_css() -> str:
         "touch-action:manipulation;-webkit-tap-highlight-color:transparent"
         "}"
         ".hg-btn:hover{border-color:var(--accent);background:#262c3d}"
-        ".hg-btn:disabled{opacity:.6;cursor:wait}"
+        ".hg-btn:disabled{opacity:.5;cursor:not-allowed}"
         ".hg-btn.primary{background:var(--accent-2);border-color:var(--accent);color:#fff;font-weight:600}"
         ".hg-btn.primary:hover{background:#5d7bf9}"
+        ".hg-btn.warn{border-color:rgba(245,158,11,.55);background:rgba(245,158,11,.15);color:#fde68a}"
+        ".hg-btn.warn:hover{border-color:rgba(245,158,11,.85);background:rgba(245,158,11,.24)}"
         ".hg-btn.sm{padding:5px 10px;font-size:12px}"
         ".hg-btn.xs{padding:4px 8px;font-size:11.5px;border-radius:6px}"
         ".hg-muted{color:var(--muted)}"
@@ -98,9 +100,23 @@ def _dashboard_css() -> str:
         ".hg-project-name:hover{color:#fff;text-decoration:underline}"
         ".hg-project-meta-slot{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}"
         ".hg-project-meta-slot:empty{display:none}"
-        ".hg-project-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}"
-        ".hg-project-slot-actions{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}"
+        ".hg-project-latest{font-size:11.5px;color:var(--muted);line-height:1.4;word-break:break-word}"
+        ".hg-project-actions{display:flex;flex-direction:column;gap:8px}"
+        ".hg-project-slot-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}"
         ".hg-project-slot-actions:empty{display:none}"
+        ".hg-project-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap}"
+        ".hg-checkpoint-note{flex:1 1 150px;min-width:120px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:rgba(0,0,0,.28);color:var(--text);font-size:11.5px;font-family:var(--font)}"
+        ".hg-checkpoint-note:focus{outline:none;border-color:var(--accent)}"
+        ".hg-checkpoint-note::placeholder{color:var(--muted)}"
+        ".hg-project-feedback{font-size:11.5px;line-height:1.4;padding:6px 9px;border-radius:6px;border:1px solid var(--border);background:rgba(0,0,0,.24);color:var(--text)}"
+        ".hg-project-feedback.ok{border-color:rgba(34,197,94,.45);background:rgba(34,197,94,.12);color:#bbf7d0}"
+        ".hg-project-feedback.err{border-color:rgba(239,68,68,.45);background:rgba(239,68,68,.12);color:#fecaca}"
+        ".hg-project-timeline{border-top:1px solid rgba(255,255,255,.08);padding-top:8px;display:flex;flex-direction:column;gap:6px}"
+        ".hg-timeline-msg{font-size:12px;color:var(--muted)}"
+        ".hg-timeline-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:6px;background:rgba(0,0,0,.22);border:1px solid rgba(255,255,255,.06);flex-wrap:wrap}"
+        ".hg-timeline-copy{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 160px}"
+        ".hg-timeline-desc{font-size:12px;color:var(--text);font-weight:500;word-break:break-word}"
+        ".hg-timeline-time{font-size:11px;color:var(--muted);font-family:var(--mono)}"
         ".hg-zip-env-toggle{display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:6px;border:1px solid var(--border);background:rgba(0,0,0,.22);color:var(--muted);font-size:11.5px;cursor:pointer;user-select:none;white-space:nowrap}"
         ".hg-zip-env-toggle:hover{border-color:var(--accent);color:var(--text)}"
         ".hg-zip-env-toggle input{margin:0;accent-color:var(--accent);cursor:pointer}"
@@ -569,13 +585,42 @@ def _dashboard_script() -> str:
         "  if (!projectsSection || !projectsListEl) return;\n"
         "  var projectsData = null;\n"
         "  var projectsFailed = false;\n"
-        "  var projectsLoading = false;\n"
+        "  var projectsReqSeq = 0;\n"
         "  var includeEnvByPath = {};\n"
+        "  var noteDraftByProject = {};\n"
+        "  var busyActionByProject = {};\n"
+        "  var feedbackByProject = {};\n"
+        "  var timelineOpenByProject = {};\n"
+        "  var timelineStateByProject = {};\n"
+        "  var timelineReqSeqByProject = {};\n"
         "  function t(key) {\n"
         '    if (window.HolyGravityI18n && typeof window.HolyGravityI18n.t === "function") {\n'
         "      return window.HolyGravityI18n.t(key);\n"
         "    }\n"
         "    return key;\n"
+        "  }\n"
+        "  function pad2(n) {\n"
+        '    return n < 10 ? "0" + n : String(n);\n'
+        "  }\n"
+        "  function formatTimestamp(isoStr) {\n"
+        '    if (!isoStr || typeof isoStr !== "string") return "";\n'
+        "    var d = new Date(isoStr);\n"
+        "    if (isNaN(d.getTime())) return isoStr;\n"
+        '    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());\n'
+        "  }\n"
+        "  function formatCheckpointCount(count) {\n"
+        '    if (count === 1) return t("projects.checkpointOne");\n'
+        '    return t("projects.checkpointMany").replace("{n}", String(count));\n'
+        "  }\n"
+        "  function formatUnsavedLabel(count) {\n"
+        '    var base = t("projects.statusUnsaved");\n'
+        '    if (typeof count === "number" && count > 0) return base + " (" + count + ")";\n'
+        "    return base;\n"
+        "  }\n"
+        "  function canUndoProject(project) {\n"
+        '    if (typeof project.can_undo === "boolean") return project.can_undo;\n'
+        "    var count = Number(project.checkpoint_count) || 0;\n"
+        "    return Boolean(project.has_git && count > 0 && (project.dirty || count >= 2));\n"
         "  }\n"
         "  function zipUrlFor(projectPath, includeEnv) {\n"
         '    return "/api/files/zip?path=" + encodeURIComponent(projectPath || "") + "&include_env=" + (includeEnv ? "1" : "0");\n'
@@ -583,16 +628,197 @@ def _dashboard_script() -> str:
         "  function filesUrlFor(projectPath) {\n"
         '    return "/files?path=" + encodeURIComponent(projectPath || "");\n'
         "  }\n"
+        "  function envUrlFor(project) {\n"
+        "    var projectPath = project.path || project.name;\n"
+        "    if (project.has_env) {\n"
+        '      return "/files?path=" + encodeURIComponent(projectPath) + "&file=" + encodeURIComponent(projectPath + "/.env");\n'
+        "    }\n"
+        "    return filesUrlFor(projectPath);\n"
+        "  }\n"
         "  function filterProjects(payload) {\n"
-        "    if (!payload || !Array.isArray(payload.entries)) return [];\n"
+        "    var rawList = [];\n"
+        "    if (payload && Array.isArray(payload.projects)) {\n"
+        "      rawList = payload.projects;\n"
+        "    } else if (payload && Array.isArray(payload.entries)) {\n"
+        "      rawList = payload.entries;\n"
+        "    }\n"
         "    var out = [];\n"
-        "    for (var i = 0; i < payload.entries.length; i++) {\n"
-        "      var entry = payload.entries[i];\n"
-        '      if (!entry || entry.type !== "dir") continue;\n'
+        "    for (var i = 0; i < rawList.length; i++) {\n"
+        "      var entry = rawList[i];\n"
+        "      if (!entry) continue;\n"
+        '      if (entry.type && entry.type !== "dir") continue;\n'
         '      if (entry.is_hidden || typeof entry.name !== "string" || !entry.name || entry.name.charAt(0) === ".") continue;\n'
         "      out.push(entry);\n"
         "    }\n"
         "    return out;\n"
+        "  }\n"
+        "  function updateProjectInCache(updated) {\n"
+        "    if (!updated || !projectsData) return;\n"
+        "    for (var i = 0; i < projectsData.length; i++) {\n"
+        "      if (projectsData[i].name === updated.name) {\n"
+        "        projectsData[i] = updated;\n"
+        "        return;\n"
+        "      }\n"
+        "    }\n"
+        "  }\n"
+        "  function postCheckpointJson(url, body) {\n"
+        '    if (typeof window.fetch !== "function") return Promise.reject(new Error("fetch_unavailable"));\n'
+        "    return window.fetch(url, {\n"
+        '      method: "POST",\n'
+        '      credentials: "same-origin",\n'
+        '      cache: "no-store",\n'
+        "      headers: {\n"
+        '        "Content-Type": "application/json",\n'
+        '        "X-Requested-With": "holygravity"\n'
+        "      },\n"
+        "      body: JSON.stringify(body)\n"
+        "    }).then(function (resp) {\n"
+        "      return Promise.resolve(resp && typeof resp.json === \"function\" ? resp.json() : null)\n"
+        "        .catch(function () { return null; })\n"
+        "        .then(function (data) {\n"
+        "          if (!resp || !resp.ok || (data && data.ok === false)) {\n"
+        '            var err = new Error((data && data.error) || "checkpoint_http_error");\n'
+        "            err.apiError = data && data.error ? String(data.error) : \"\";\n"
+        "            throw err;\n"
+        "          }\n"
+        "          return data || { ok: true };\n"
+        "        });\n"
+        "    });\n"
+        "  }\n"
+        "  function loadTimeline(projectName) {\n"
+        '    if (typeof window.fetch !== "function") return;\n'
+        "    var seq = (timelineReqSeqByProject[projectName] || 0) + 1;\n"
+        "    timelineReqSeqByProject[projectName] = seq;\n"
+        "    var prev = timelineStateByProject[projectName];\n"
+        "    timelineStateByProject[projectName] = {\n"
+        "      loading: true,\n"
+        "      error: false,\n"
+        "      checkpoints: prev && Array.isArray(prev.checkpoints) ? prev.checkpoints : []\n"
+        "    };\n"
+        "    renderProjects();\n"
+        '    var url = "/api/checkpoints?project=" + encodeURIComponent(projectName) + "&limit=15";\n'
+        '    window.fetch(url, { credentials: "same-origin", cache: "no-store" })\n'
+        "      .then(function (resp) {\n"
+        '        if (!resp || !resp.ok) throw new Error("timeline_http_error");\n'
+        "        return resp.json();\n"
+        "      })\n"
+        "      .then(function (payload) {\n"
+        "        if (timelineReqSeqByProject[projectName] !== seq) return;\n"
+        "        if (!payload || payload.ok === false) {\n"
+        "          timelineStateByProject[projectName] = { loading: false, error: true, checkpoints: [] };\n"
+        "        } else {\n"
+        "          timelineStateByProject[projectName] = {\n"
+        "            loading: false,\n"
+        "            error: false,\n"
+        "            checkpoints: Array.isArray(payload.checkpoints) ? payload.checkpoints : []\n"
+        "          };\n"
+        "        }\n"
+        "        renderProjects();\n"
+        "      })\n"
+        "      .catch(function () {\n"
+        "        if (timelineReqSeqByProject[projectName] !== seq) return;\n"
+        "        timelineStateByProject[projectName] = { loading: false, error: true, checkpoints: [] };\n"
+        "        renderProjects();\n"
+        "      });\n"
+        "  }\n"
+        "  function runSaveCheckpoint(projectName) {\n"
+        "    if (busyActionByProject[projectName]) return;\n"
+        '    busyActionByProject[projectName] = "save";\n'
+        "    feedbackByProject[projectName] = null;\n"
+        "    renderProjects();\n"
+        '    var rawNote = typeof noteDraftByProject[projectName] === "string" ? noteDraftByProject[projectName].trim() : "";\n'
+        "    var body = { project: projectName };\n"
+        "    if (rawNote) body.message = rawNote;\n"
+        '    postCheckpointJson("/api/checkpoints/save", body)\n'
+        "      .then(function (data) {\n"
+        "        busyActionByProject[projectName] = null;\n"
+        '        if (data && data.created) noteDraftByProject[projectName] = "";\n'
+        "        var hasGuarded = data && Array.isArray(data.ignored_secrets) && data.ignored_secrets.length > 0;\n"
+        "        feedbackByProject[projectName] = {\n"
+        '          kind: "ok",\n'
+        '          key: data && data.created === false ? "projects.feedbackNoChanges" : "projects.feedbackSaved",\n'
+        "          secretsProtected: hasGuarded,\n"
+        '          detail: ""\n'
+        "        };\n"
+        "        if (data && data.project_status) updateProjectInCache(data.project_status);\n"
+        "        renderProjects();\n"
+        "        loadProjects();\n"
+        "        if (timelineOpenByProject[projectName]) loadTimeline(projectName);\n"
+        "      })\n"
+        "      .catch(function (err) {\n"
+        "        busyActionByProject[projectName] = null;\n"
+        "        feedbackByProject[projectName] = {\n"
+        '          kind: "err",\n'
+        '          key: "projects.feedbackError",\n'
+        "          secretsProtected: false,\n"
+        '          detail: err && err.apiError ? err.apiError : ""\n'
+        "        };\n"
+        "        renderProjects();\n"
+        "      });\n"
+        "  }\n"
+        "  function runUndoCheckpoint(projectName, targetSha) {\n"
+        "    if (busyActionByProject[projectName]) return;\n"
+        '    busyActionByProject[projectName] = targetSha ? "restore:" + targetSha : "undo";\n'
+        "    feedbackByProject[projectName] = null;\n"
+        "    renderProjects();\n"
+        "    var body = { project: projectName };\n"
+        "    if (targetSha) body.to = targetSha;\n"
+        '    postCheckpointJson("/api/checkpoints/undo", body)\n'
+        "      .then(function (data) {\n"
+        "        busyActionByProject[projectName] = null;\n"
+        "        var hasGuarded = data && Array.isArray(data.ignored_secrets) && data.ignored_secrets.length > 0;\n"
+        "        feedbackByProject[projectName] = {\n"
+        '          kind: "ok",\n'
+        '          key: data && data.changed === false ? "projects.feedbackAlreadyTarget" : "projects.feedbackUndone",\n'
+        "          secretsProtected: hasGuarded,\n"
+        '          detail: ""\n'
+        "        };\n"
+        "        if (data && data.project_status) updateProjectInCache(data.project_status);\n"
+        "        renderProjects();\n"
+        "        loadProjects();\n"
+        "        if (timelineOpenByProject[projectName]) loadTimeline(projectName);\n"
+        "      })\n"
+        "      .catch(function (err) {\n"
+        "        busyActionByProject[projectName] = null;\n"
+        "        feedbackByProject[projectName] = {\n"
+        '          kind: "err",\n'
+        '          key: "projects.feedbackError",\n'
+        "          secretsProtected: false,\n"
+        '          detail: err && err.apiError ? err.apiError : ""\n'
+        "        };\n"
+        "        renderProjects();\n"
+        "      });\n"
+        "  }\n"
+        "  function runRedoCheckpoint(projectName) {\n"
+        "    if (busyActionByProject[projectName]) return;\n"
+        '    busyActionByProject[projectName] = "redo";\n'
+        "    feedbackByProject[projectName] = null;\n"
+        "    renderProjects();\n"
+        '    postCheckpointJson("/api/checkpoints/redo", { project: projectName })\n'
+        "      .then(function (data) {\n"
+        "        busyActionByProject[projectName] = null;\n"
+        "        var hasGuarded = data && Array.isArray(data.ignored_secrets) && data.ignored_secrets.length > 0;\n"
+        "        feedbackByProject[projectName] = {\n"
+        '          kind: "ok",\n'
+        '          key: "projects.feedbackRedone",\n'
+        "          secretsProtected: hasGuarded,\n"
+        '          detail: ""\n'
+        "        };\n"
+        "        if (data && data.project_status) updateProjectInCache(data.project_status);\n"
+        "        renderProjects();\n"
+        "        loadProjects();\n"
+        "        if (timelineOpenByProject[projectName]) loadTimeline(projectName);\n"
+        "      })\n"
+        "      .catch(function (err) {\n"
+        "        busyActionByProject[projectName] = null;\n"
+        "        feedbackByProject[projectName] = {\n"
+        '          kind: "err",\n'
+        '          key: "projects.feedbackError",\n'
+        "          secretsProtected: false,\n"
+        '          detail: err && err.apiError ? err.apiError : ""\n'
+        "        };\n"
+        "        renderProjects();\n"
+        "      });\n"
         "  }\n"
         "  function renderProjectsBadge() {\n"
         "    if (!projectsBadge) return;\n"
@@ -603,6 +829,121 @@ def _dashboard_script() -> str:
         '      projectsBadge.setAttribute("data-i18n", "projects.badgeReady");\n'
         '      projectsBadge.textContent = t("projects.badgeReady");\n'
         "    }\n"
+        "  }\n"
+        "  function renderStatusBadges(metaSlot, project) {\n"
+        "    var count = Number(project.checkpoint_count) || 0;\n"
+        "    var hasGit = Boolean(project.has_git);\n"
+        "    var dirty = Boolean(project.dirty);\n"
+        "    var changedCount = Number(project.changed_count) || 0;\n"
+        "    if (!hasGit || count === 0) {\n"
+        '      var untrack = document.createElement("span");\n'
+        '      untrack.className = "hg-badge";\n'
+        '      untrack.setAttribute("data-hg-status-badge", "untracked");\n'
+        '      untrack.setAttribute("data-i18n", "projects.statusUntracked");\n'
+        '      untrack.textContent = t("projects.statusUntracked");\n'
+        "      metaSlot.appendChild(untrack);\n"
+        "      if (hasGit && dirty) {\n"
+        '        var initDirty = document.createElement("span");\n'
+        '        initDirty.className = "hg-badge warn";\n'
+        '        initDirty.setAttribute("data-hg-status-badge", "dirty");\n'
+        "        initDirty.textContent = formatUnsavedLabel(changedCount);\n"
+        "        metaSlot.appendChild(initDirty);\n"
+        "      }\n"
+        "      return;\n"
+        "    }\n"
+        '    var countBadge = document.createElement("span");\n'
+        '    countBadge.className = "hg-badge";\n'
+        '    countBadge.setAttribute("data-hg-status-badge", "count");\n'
+        "    countBadge.textContent = formatCheckpointCount(count);\n"
+        "    metaSlot.appendChild(countBadge);\n"
+        "    if (dirty) {\n"
+        '      var dirtyBadge = document.createElement("span");\n'
+        '      dirtyBadge.className = "hg-badge warn";\n'
+        '      dirtyBadge.setAttribute("data-hg-status-badge", "dirty");\n'
+        "      dirtyBadge.textContent = formatUnsavedLabel(changedCount);\n"
+        "      metaSlot.appendChild(dirtyBadge);\n"
+        "    } else {\n"
+        '      var savedBadge = document.createElement("span");\n'
+        '      savedBadge.className = "hg-badge ok";\n'
+        '      savedBadge.setAttribute("data-hg-status-badge", "clean");\n'
+        '      savedBadge.setAttribute("data-i18n", "projects.statusAllSaved");\n'
+        '      savedBadge.textContent = t("projects.statusAllSaved");\n'
+        "      metaSlot.appendChild(savedBadge);\n"
+        "    }\n"
+        "  }\n"
+        "  function renderTimelineSection(card, project, busyAction) {\n"
+        "    if (!timelineOpenByProject[project.name]) return;\n"
+        '    var panel = document.createElement("div");\n'
+        '    panel.className = "hg-project-timeline";\n'
+        '    panel.setAttribute("data-hg-slot", "project-timeline");\n'
+        '    panel.setAttribute("data-hg-project", project.name);\n'
+        "    var state = timelineStateByProject[project.name];\n"
+        "    if (!state || (state.loading && (!state.checkpoints || state.checkpoints.length === 0))) {\n"
+        '      var loadingMsg = document.createElement("div");\n'
+        '      loadingMsg.className = "hg-timeline-msg";\n'
+        '      loadingMsg.textContent = t("projects.timelineLoading");\n'
+        "      panel.appendChild(loadingMsg);\n"
+        "      card.appendChild(panel);\n"
+        "      return;\n"
+        "    }\n"
+        "    if (state.error) {\n"
+        '      var errMsg = document.createElement("div");\n'
+        '      errMsg.className = "hg-timeline-msg";\n'
+        '      errMsg.textContent = t("projects.timelineError");\n'
+        "      panel.appendChild(errMsg);\n"
+        "      card.appendChild(panel);\n"
+        "      return;\n"
+        "    }\n"
+        "    var items = Array.isArray(state.checkpoints) ? state.checkpoints : [];\n"
+        "    if (items.length === 0) {\n"
+        '      var emptyMsg = document.createElement("div");\n'
+        '      emptyMsg.className = "hg-timeline-msg";\n'
+        '      emptyMsg.textContent = t("projects.timelineEmpty");\n'
+        "      panel.appendChild(emptyMsg);\n"
+        "      card.appendChild(panel);\n"
+        "      return;\n"
+        "    }\n"
+        "    for (var idx = 0; idx < items.length; idx++) {\n"
+        "      (function (item, position) {\n"
+        '        var row = document.createElement("div");\n'
+        '        row.className = "hg-timeline-item";\n'
+        '        row.setAttribute("data-hg-checkpoint-sha", item.sha || "");\n'
+        '        var copy = document.createElement("div");\n'
+        '        copy.className = "hg-timeline-copy";\n'
+        '        var desc = document.createElement("div");\n'
+        '        desc.className = "hg-timeline-desc";\n'
+        '        desc.textContent = item.message || "";\n'
+        '        var timeEl = document.createElement("div");\n'
+        '        timeEl.className = "hg-timeline-time";\n'
+        "        timeEl.textContent = formatTimestamp(item.timestamp);\n"
+        "        copy.appendChild(desc);\n"
+        "        copy.appendChild(timeEl);\n"
+        "        row.appendChild(copy);\n"
+        "        if (position === 0 && !project.dirty) {\n"
+        '          var curBadge = document.createElement("span");\n'
+        '          curBadge.className = "hg-badge ok";\n'
+        '          curBadge.setAttribute("data-hg-current-checkpoint", "1");\n'
+        '          curBadge.textContent = t("projects.currentPoint");\n'
+        "          row.appendChild(curBadge);\n"
+        "        } else if (item && item.sha) {\n"
+        '          var restoreBtn = document.createElement("button");\n'
+        '          restoreBtn.setAttribute("type", "button");\n'
+        '          restoreBtn.className = "hg-btn xs";\n'
+        '          restoreBtn.setAttribute("data-hg-action", "restore-checkpoint");\n'
+        '          restoreBtn.setAttribute("data-hg-project", project.name);\n'
+        '          restoreBtn.setAttribute("data-hg-checkpoint-sha", item.sha || "");\n'
+        '          var isRestoringThis = busyAction === "restore:" + (item.sha || "");\n'
+        "          restoreBtn.disabled = Boolean(busyAction);\n"
+        '          restoreBtn.textContent = isRestoringThis ? t("projects.restoring") : t("projects.restorePoint");\n'
+        '          restoreBtn.addEventListener("click", function () {\n'
+        "            runUndoCheckpoint(project.name, item.sha);\n"
+        "          });\n"
+        "          row.appendChild(restoreBtn);\n"
+        "        }\n"
+        "        panel.appendChild(row);\n"
+        "      })(items[idx], idx);\n"
+        "    }\n"
+        "    card.appendChild(panel);\n"
         "  }\n"
         "  function renderProjects() {\n"
         "    renderProjectsBadge();\n"
@@ -664,6 +1005,8 @@ def _dashboard_script() -> str:
         "      (function (project) {\n"
         "        var projectPath = project.path || project.name;\n"
         "        var includeEnv = Boolean(includeEnvByPath[projectPath]);\n"
+        "        var busyAction = busyActionByProject[project.name] || null;\n"
+        "        var count = Number(project.checkpoint_count) || 0;\n"
         '        var card = document.createElement("article");\n'
         '        card.className = "hg-project-card";\n'
         '        card.setAttribute("data-hg-project", project.name);\n'
@@ -684,15 +1027,141 @@ def _dashboard_script() -> str:
         '        var metaSlot = document.createElement("span");\n'
         '        metaSlot.className = "hg-project-meta-slot";\n'
         '        metaSlot.setAttribute("data-hg-slot", "project-checkpoint-status");\n'
+        "        renderStatusBadges(metaSlot, project);\n"
         "        head.appendChild(nameLink);\n"
         "        head.appendChild(metaSlot);\n"
+        "        card.appendChild(head);\n"
+        "\n"
+        "        if (project.latest_checkpoint && project.latest_checkpoint.message) {\n"
+        '          var latestEl = document.createElement("div");\n'
+        '          latestEl.className = "hg-project-latest";\n'
+        '          latestEl.setAttribute("data-hg-slot", "project-latest-checkpoint");\n'
+        "          var tsText = formatTimestamp(project.latest_checkpoint.timestamp);\n"
+        '          latestEl.textContent = t("projects.latestLabel") + " " + project.latest_checkpoint.message + (tsText ? " · " + tsText : "");\n'
+        "          card.appendChild(latestEl);\n"
+        "        }\n"
         "\n"
         '        var actions = document.createElement("div");\n'
         '        actions.className = "hg-project-actions";\n'
-        '        var checkpointSlot = document.createElement("span");\n'
+        '        var checkpointSlot = document.createElement("div");\n'
         '        checkpointSlot.className = "hg-project-slot-actions";\n'
         '        checkpointSlot.setAttribute("data-hg-slot", "project-checkpoint-actions");\n'
+        "\n"
+        '        var noteInput = document.createElement("input");\n'
+        '        noteInput.setAttribute("type", "text");\n'
+        '        noteInput.className = "hg-checkpoint-note";\n'
+        '        noteInput.setAttribute("data-hg-checkpoint-note", project.name);\n'
+        '        noteInput.setAttribute("placeholder", t("projects.notePlaceholder"));\n'
+        '        noteInput.setAttribute("aria-label", t("projects.notePlaceholder"));\n'
+        '        noteInput.value = noteDraftByProject[project.name] || "";\n'
+        "        noteInput.disabled = Boolean(busyAction);\n"
+        '        noteInput.addEventListener("input", function () {\n'
+        '          noteDraftByProject[project.name] = noteInput.value || "";\n'
+        "        });\n"
+        '        noteInput.addEventListener("keydown", function (ev) {\n'
+        '          if (ev && ev.key === "Enter") {\n'
+        '            if (typeof ev.preventDefault === "function") ev.preventDefault();\n'
+        "            runSaveCheckpoint(project.name);\n"
+        "          }\n"
+        "        });\n"
+        "        checkpointSlot.appendChild(noteInput);\n"
+        "\n"
+        '        var saveBtn = document.createElement("button");\n'
+        '        saveBtn.setAttribute("type", "button");\n'
+        '        saveBtn.className = "hg-btn primary xs";\n'
+        '        saveBtn.setAttribute("data-hg-action", "save-checkpoint");\n'
+        '        saveBtn.setAttribute("data-hg-project", project.name);\n'
+        "        saveBtn.disabled = Boolean(busyAction);\n"
+        '        var saveLabelKey = busyAction === "save" ? "projects.saving" : "projects.saveCheckpoint";\n'
+        '        var saveSpan = document.createElement("span");\n'
+        '        saveSpan.setAttribute("data-i18n", saveLabelKey);\n'
+        "        saveSpan.textContent = t(saveLabelKey);\n"
+        "        saveBtn.appendChild(saveSpan);\n"
+        '        saveBtn.addEventListener("click", function () {\n'
+        "          runSaveCheckpoint(project.name);\n"
+        "        });\n"
+        "        checkpointSlot.appendChild(saveBtn);\n"
+        "\n"
+        '        var undoBtn = document.createElement("button");\n'
+        '        undoBtn.setAttribute("type", "button");\n'
+        '        undoBtn.className = "hg-btn xs";\n'
+        '        undoBtn.setAttribute("data-hg-action", "undo-checkpoint");\n'
+        '        undoBtn.setAttribute("data-hg-project", project.name);\n'
+        "        undoBtn.disabled = Boolean(busyAction) || !canUndoProject(project);\n"
+        '        var undoLabelKey = busyAction === "undo" ? "projects.undoing" : "projects.undo";\n'
+        '        var undoSpan = document.createElement("span");\n'
+        '        undoSpan.setAttribute("data-i18n", undoLabelKey);\n'
+        "        undoSpan.textContent = t(undoLabelKey);\n"
+        "        undoBtn.appendChild(undoSpan);\n"
+        '        undoBtn.addEventListener("click", function () {\n'
+        "          runUndoCheckpoint(project.name, null);\n"
+        "        });\n"
+        "        checkpointSlot.appendChild(undoBtn);\n"
+        "\n"
+        "        if (project.can_redo) {\n"
+        '          var redoBtn = document.createElement("button");\n'
+        '          redoBtn.setAttribute("type", "button");\n'
+        '          redoBtn.className = "hg-btn warn xs";\n'
+        '          redoBtn.setAttribute("data-hg-action", "redo-checkpoint");\n'
+        '          redoBtn.setAttribute("data-hg-project", project.name);\n'
+        "          redoBtn.disabled = Boolean(busyAction);\n"
+        '          var redoLabelKey = busyAction === "redo" ? "projects.redoing" : "projects.redo";\n'
+        '          var redoSpan = document.createElement("span");\n'
+        '          redoSpan.setAttribute("data-i18n", redoLabelKey);\n'
+        "          redoSpan.textContent = t(redoLabelKey);\n"
+        "          redoBtn.appendChild(redoSpan);\n"
+        '          redoBtn.addEventListener("click", function () {\n'
+        "            runRedoCheckpoint(project.name);\n"
+        "          });\n"
+        "          checkpointSlot.appendChild(redoBtn);\n"
+        "        }\n"
+        "\n"
+        "        if (project.has_git && count > 0) {\n"
+        "          var isOpen = Boolean(timelineOpenByProject[project.name]);\n"
+        '          var timelineBtn = document.createElement("button");\n'
+        '          timelineBtn.setAttribute("type", "button");\n'
+        '          timelineBtn.className = "hg-btn xs";\n'
+        '          timelineBtn.setAttribute("data-hg-action", "toggle-timeline");\n'
+        '          timelineBtn.setAttribute("data-hg-project", project.name);\n'
+        '          timelineBtn.setAttribute("aria-expanded", String(isOpen));\n'
+        '          var tlKey = isOpen ? "projects.timelineHide" : "projects.timelineShow";\n'
+        '          var tlSpan = document.createElement("span");\n'
+        '          tlSpan.setAttribute("data-i18n", tlKey);\n'
+        "          tlSpan.textContent = t(tlKey);\n"
+        "          timelineBtn.appendChild(tlSpan);\n"
+        '          timelineBtn.addEventListener("click", function () {\n'
+        "            var nextOpen = !timelineOpenByProject[project.name];\n"
+        "            timelineOpenByProject[project.name] = nextOpen;\n"
+        "            if (nextOpen) {\n"
+        "              loadTimeline(project.name);\n"
+        "            } else {\n"
+        "              renderProjects();\n"
+        "            }\n"
+        "          });\n"
+        "          checkpointSlot.appendChild(timelineBtn);\n"
+        "        }\n"
         "        actions.appendChild(checkpointSlot);\n"
+        "\n"
+        '        var linksRow = document.createElement("div");\n'
+        '        linksRow.className = "hg-project-links";\n'
+        "\n"
+        "        if (project.has_env || project.has_env_example) {\n"
+        '          var envLink = document.createElement("a");\n'
+        '          envLink.className = "hg-btn xs";\n'
+        '          envLink.setAttribute("href", envUrlFor(project));\n'
+        '          envLink.setAttribute("data-hg-action", "open-project-env");\n'
+        '          envLink.setAttribute("data-hg-project", project.name);\n'
+        '          envLink.setAttribute("title", project.has_env ? t("projects.envTitle") : t("projects.envExampleTitle"));\n'
+        '          var envIcon = document.createElement("span");\n'
+        '          envIcon.setAttribute("aria-hidden", "true");\n'
+        '          envIcon.textContent = "🔑 ";\n'
+        '          var envLabel = document.createElement("span");\n'
+        '          envLabel.setAttribute("data-i18n", "projects.env");\n'
+        '          envLabel.textContent = t("projects.env");\n'
+        "          envLink.appendChild(envIcon);\n"
+        "          envLink.appendChild(envLabel);\n"
+        "          linksRow.appendChild(envLink);\n"
+        "        }\n"
         "\n"
         '        var filesLink = document.createElement("a");\n'
         '        filesLink.className = "hg-btn xs";\n'
@@ -706,10 +1175,10 @@ def _dashboard_script() -> str:
         '        filesLabel.textContent = t("projects.openFiles");\n'
         "        filesLink.appendChild(filesIcon);\n"
         "        filesLink.appendChild(filesLabel);\n"
-        "        actions.appendChild(filesLink);\n"
+        "        linksRow.appendChild(filesLink);\n"
         "\n"
         '        var zipLink = document.createElement("a");\n'
-        '        zipLink.className = "hg-btn primary xs";\n'
+        '        zipLink.className = "hg-btn xs";\n'
         '        zipLink.setAttribute("href", zipUrlFor(projectPath, includeEnv));\n'
         '        zipLink.setAttribute("data-hg-action", "download-zip");\n'
         '        zipLink.setAttribute("data-hg-zip-path", projectPath);\n'
@@ -722,7 +1191,7 @@ def _dashboard_script() -> str:
         '        zipLabel.textContent = t("projects.downloadZip");\n'
         "        zipLink.appendChild(zipIcon);\n"
         "        zipLink.appendChild(zipLabel);\n"
-        "        actions.appendChild(zipLink);\n"
+        "        linksRow.appendChild(zipLink);\n"
         "\n"
         '        var envToggle = document.createElement("label");\n'
         '        envToggle.className = "hg-zip-env-toggle";\n'
@@ -742,26 +1211,41 @@ def _dashboard_script() -> str:
         '        envText.textContent = t("projects.includeEnv");\n'
         "        envToggle.appendChild(envCheck);\n"
         "        envToggle.appendChild(envText);\n"
-        "        actions.appendChild(envToggle);\n"
-        "\n"
-        "        card.appendChild(head);\n"
+        "        linksRow.appendChild(envToggle);\n"
+        "        actions.appendChild(linksRow);\n"
         "        card.appendChild(actions);\n"
+        "\n"
+        "        var fb = feedbackByProject[project.name];\n"
+        "        if (fb) {\n"
+        '          var fbEl = document.createElement("div");\n'
+        '          fbEl.className = "hg-project-feedback " + (fb.kind === "err" ? "err" : "ok");\n'
+        '          fbEl.setAttribute("data-hg-slot", "project-feedback");\n'
+        '          fbEl.setAttribute("role", "status");\n'
+        '          var msgText = fb.kind === "err" && fb.detail ? fb.detail : t(fb.key);\n'
+        "          if (fb.secretsProtected) {\n"
+        '            msgText = msgText + " " + t("projects.feedbackSecretsProtected");\n'
+        "          }\n"
+        "          fbEl.textContent = msgText;\n"
+        "          card.appendChild(fbEl);\n"
+        "        }\n"
+        "\n"
+        "        renderTimelineSection(card, project, busyAction);\n"
         "        listWrap.appendChild(card);\n"
         "      })(projectsData[i]);\n"
         "    }\n"
         "    projectsListEl.appendChild(listWrap);\n"
         "  }\n"
         "  function loadProjects() {\n"
-        '    if (typeof window.fetch !== "function" || projectsLoading) return;\n'
-        "    projectsLoading = true;\n"
+        '    if (typeof window.fetch !== "function") return;\n'
+        "    var seq = ++projectsReqSeq;\n"
         "    if (projectsRefresh) projectsRefresh.disabled = true;\n"
-        '    window.fetch("/api/files/list?path=", { credentials: "same-origin", cache: "no-store" })\n'
+        '    window.fetch("/api/projects", { credentials: "same-origin", cache: "no-store" })\n'
         "      .then(function (resp) {\n"
         '        if (!resp || !resp.ok) throw new Error("projects_http_error");\n'
         "        return resp.json();\n"
         "      })\n"
         "      .then(function (payload) {\n"
-        "        projectsLoading = false;\n"
+        "        if (seq !== projectsReqSeq) return;\n"
         "        if (projectsRefresh) projectsRefresh.disabled = false;\n"
         "        if (payload && payload.ok === false) {\n"
         "          projectsFailed = true;\n"
@@ -773,7 +1257,7 @@ def _dashboard_script() -> str:
         "        renderProjects();\n"
         "      })\n"
         "      .catch(function () {\n"
-        "        projectsLoading = false;\n"
+        "        if (seq !== projectsReqSeq) return;\n"
         "        if (projectsRefresh) projectsRefresh.disabled = false;\n"
         "        projectsFailed = true;\n"
         "        renderProjects();\n"

@@ -40,8 +40,21 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "hero.openDatabase": "Database UI",
         "checklist.title": "First-Run Status Checklist",
         "checklist.summaryDefault": "Getting started",
+        "checklist.summaryReady": "All required checks ready",
+        "checklist.summaryNeedsSetup": "Setup needed",
+        "checklist.summaryChecking": "Checking services...",
+        "checklist.summaryError": "Status check unavailable",
         "checklist.hide": "Hide",
         "checklist.show": "Show",
+        "checklist.recheck": "Recheck",
+        "checklist.rechecking": "Checking...",
+        "checklist.copy": "Copy",
+        "checklist.copied": "Copied!",
+        "checklist.requiredTag": "Required",
+        "checklist.optionalTag": "Optional",
+        "checklist.loadError": (
+            "Could not load /api/status. Click Recheck to try again."
+        ),
         "checklist.agyTitle": "Antigravity (agy) — Sign in to start coding",
         "checklist.agyHint": (
             "Open /agy, choose Google OAuth, open the sign-in link, and paste the code."
@@ -57,6 +70,110 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "Inspect tables and run SQL queries in pgAdmin without exposing extra ports."
         ),
         "checklist.dbAction": "Open /database",
+        "checklist.item.agy.name": "Antigravity (agy)",
+        "checklist.item.agy.okOauth": "Signed in via Google OAuth.",
+        "checklist.item.agy.okApiKey": "Authenticated via Gemini API key.",
+        "checklist.item.agy.okAdc": (
+            "Authenticated via Application Default Credentials (ADC)."
+        ),
+        "checklist.item.agy.missing": (
+            "Not signed in yet. Open /agy, choose Google OAuth, open the sign-in link "
+            "in your browser, and paste the authorization code back into the terminal."
+        ),
+        "checklist.item.agy.corruptedRace": (
+            'OAuth token was corrupted ({"token": null} race). Do not start a second '
+            "agy process. Remove the broken token in /shell, then reopen /agy to sign in again."
+        ),
+        "checklist.item.agy.corrupted": (
+            "OAuth token file is unreadable or invalid. Remove the broken file in /shell, "
+            "then reopen /agy to sign in again."
+        ),
+        "checklist.item.agy.expired": (
+            "Short-lived access token expired with no refresh token. Open /agy to sign in again."
+        ),
+        "checklist.item.agy.missingGeminiKey": (
+            'settings.json sets modelProvider: "gemini", but GEMINI_API_KEY is unset. '
+            "Add GEMINI_API_KEY to your environment or switch settings.json back to OAuth."
+        ),
+        "checklist.item.agy.ignoredGeminiKey": (
+            "GEMINI_API_KEY is set, but ~/.gemini/antigravity-cli/settings.json does not set "
+            '"modelProvider": "gemini". Add that setting for API key mode, or sign in via Google OAuth in /agy.'
+        ),
+        "checklist.item.agy.adcMissing": (
+            "AGY_ADC_AUTH=true is enabled, but ADC credentials are missing or invalid. "
+            "Provide a valid JSON file at GOOGLE_APPLICATION_CREDENTIALS or ~/.config/gcloud/application_default_credentials.json."
+        ),
+        "checklist.item.agy.permWarn": (
+            "Advisory: token permissions are too open — run chmod 600 ~/.gemini/antigravity-cli/antigravity-oauth-token."
+        ),
+        "checklist.item.agy.mismatchWarn": (
+            'Advisory: GEMINI_API_KEY is ignored unless settings.json sets "modelProvider": "gemini".'
+        ),
+        "checklist.item.postgres.name": "Companion PostgreSQL",
+        "checklist.item.postgres.ok": (
+            "Accepting connections and ready for your apps and pgAdmin."
+        ),
+        "checklist.item.postgres.unconfigured": (
+            "Not configured (PGHOST and DATABASE_URL are unset). Start the Core stack with PostgreSQL if your app needs a database."
+        ),
+        "checklist.item.postgres.starting": (
+            "PostgreSQL is still starting up. Wait a few seconds and click Recheck."
+        ),
+        "checklist.item.postgres.unreachable": (
+            "Cannot reach PostgreSQL. Confirm the companion postgres service is running in Docker Compose."
+        ),
+        "checklist.item.postgres.timeout": (
+            "PostgreSQL health check timed out. Check container health or click Recheck."
+        ),
+        "checklist.item.postgres.misconfigured": (
+            "PostgreSQL connection settings (PGHOST, PGPORT, or DATABASE_URL) look invalid."
+        ),
+        "checklist.item.gh.name": "GitHub CLI (gh)",
+        "checklist.item.gh.okEnv": "Authenticated via environment token.",
+        "checklist.item.gh.okHosts": "Authenticated offline via hosts.yml.",
+        "checklist.item.gh.keyring": (
+            "Account found in hosts.yml, but its token is in a host desktop keyring that "
+            "cannot be read inside this container. Run gh auth login in /shell."
+        ),
+        "checklist.item.gh.missing": (
+            "Optional: sign in to push repositories or create pull requests from /shell."
+        ),
+        "checklist.item.gh.corrupted": (
+            "gh hosts.yml is unreadable or invalid YAML. Run gh auth login in /shell to recreate it."
+        ),
+        "checklist.item.git.name": "Git Identity",
+        "checklist.item.git.ok": "Persisted commit author identity configured.",
+        "checklist.item.git.ephemeral": (
+            "Identity works right now, but is stored outside ~/.config/git/config and will "
+            "reset on container recreate. Save it to the persisted config in /shell."
+        ),
+        "checklist.item.git.placeholder": (
+            "Using the default placeholder identity (HolyGravity User). Set your real name "
+            "and email in the persisted Git config so commits survive container rebuilds."
+        ),
+        "checklist.item.git.missing": (
+            "Git user.name or user.email is not set yet. Set both in the persisted Git config before committing."
+        ),
+        "checklist.item.git.error": (
+            "Could not read Git configuration. Inspect your config in /shell."
+        ),
+        "checklist.item.docker.name": "Docker Socket",
+        "checklist.item.docker.ok": "Docker daemon socket is reachable.",
+        "checklist.item.docker.unmounted": (
+            "Docker socket is not mounted (optional). In-container dev servers and previews still work normally."
+        ),
+        "checklist.item.docker.permDenied": (
+            "Docker socket is mounted, but permission was denied. Check socket group access or container startup logs."
+        ),
+        "checklist.item.docker.external": (
+            "External DOCKER_HOST is configured (not probed locally)."
+        ),
+        "checklist.item.docker.unreachable": (
+            "Docker socket is present, but the daemon did not respond to /_ping."
+        ),
+        "checklist.item.genericError": (
+            "This check returned an unexpected error. Click Recheck to retry."
+        ),
         "apps.title": "Running Apps",
         "apps.badgeReady": "Preview ready",
         "apps.emptyTitle": "No running web apps detected yet",
@@ -107,8 +224,21 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "hero.openDatabase": "จัดการฐานข้อมูล",
         "checklist.title": "เช็กลิสต์เริ่มต้นใช้งาน",
         "checklist.summaryDefault": "ขั้นตอนเริ่มต้น",
+        "checklist.summaryReady": "บริการหลักพร้อมใช้งานแล้ว",
+        "checklist.summaryNeedsSetup": "ต้องตั้งค่าก่อนเริ่ม",
+        "checklist.summaryChecking": "กำลังตรวจสอบบริการ...",
+        "checklist.summaryError": "ตรวจสอบสถานะไม่สำเร็จ",
         "checklist.hide": "ซ่อน",
         "checklist.show": "แสดง",
+        "checklist.recheck": "ตรวจสอบอีกครั้ง",
+        "checklist.rechecking": "กำลังตรวจสอบ...",
+        "checklist.copy": "คัดลอก",
+        "checklist.copied": "คัดลอกแล้ว",
+        "checklist.requiredTag": "จำเป็น",
+        "checklist.optionalTag": "ไม่บังคับ",
+        "checklist.loadError": (
+            "ไม่สามารถโหลด /api/status ได้ กดตรวจสอบอีกครั้งเพื่อลองใหม่"
+        ),
         "checklist.agyTitle": "Antigravity (agy) — ล็อกอินเพื่อเริ่มเขียนโค้ด",
         "checklist.agyHint": (
             "เปิด /agy เลือก Google OAuth เปิดลิงก์ล็อกอิน แล้วนำโค้ดกลับมาวาง"
@@ -124,6 +254,110 @@ UI_STRINGS: dict[str, dict[str, str]] = {
             "ดูตารางและรันคำสั่ง SQL ใน pgAdmin ได้ทันทีโดยไม่ต้องเปิดพอร์ตเพิ่ม"
         ),
         "checklist.dbAction": "เปิด /database",
+        "checklist.item.agy.name": "Antigravity (agy)",
+        "checklist.item.agy.okOauth": "ล็อกอินผ่าน Google OAuth เรียบร้อยแล้ว",
+        "checklist.item.agy.okApiKey": "ยืนยันตัวตนด้วย Gemini API key เรียบร้อยแล้ว",
+        "checklist.item.agy.okAdc": (
+            "ยืนยันตัวตนด้วย Application Default Credentials (ADC) เรียบร้อยแล้ว"
+        ),
+        "checklist.item.agy.missing": (
+            "ยังไม่ได้ล็อกอิน เปิด /agy เลือก Google OAuth เปิดลิงก์ล็อกอินในเบราว์เซอร์ "
+            "แล้วนำรหัสยืนยันกลับมาวางในเทอร์มินัล"
+        ),
+        "checklist.item.agy.corruptedRace": (
+            'โทเคน OAuth เสียหาย ({"token": null} จากการรันซ้อน) ห้ามเปิด agy ซ้อน '
+            "ให้ลบไฟล์โทเคนที่เสียใน /shell แล้วกลับไปล็อกอินใหม่ที่ /agy"
+        ),
+        "checklist.item.agy.corrupted": (
+            "ไฟล์โทเคน OAuth อ่านไม่ได้หรือไม่ถูกต้อง ลบไฟล์ที่เสียใน /shell "
+            "แล้วกลับไปล็อกอินใหม่ที่ /agy"
+        ),
+        "checklist.item.agy.expired": (
+            "โทเคนหมดอายุและไม่มี refresh token กรุณาเปิด /agy เพื่อล็อกอินใหม่อีกครั้ง"
+        ),
+        "checklist.item.agy.missingGeminiKey": (
+            'settings.json ตั้งค่า modelProvider: "gemini" แต่ยังไม่ได้ตั้ง GEMINI_API_KEY '
+            "กรุณาเพิ่ม GEMINI_API_KEY หรือเปลี่ยน settings.json กลับไปใช้ OAuth"
+        ),
+        "checklist.item.agy.ignoredGeminiKey": (
+            "มีการตั้งค่า GEMINI_API_KEY แต่ ~/.gemini/antigravity-cli/settings.json ยังไม่ได้ตั้ง "
+            '"modelProvider": "gemini" เพิ่มค่าดังกล่าวเพื่อใช้ API key หรือล็อกอิน Google OAuth ที่ /agy'
+        ),
+        "checklist.item.agy.adcMissing": (
+            "เปิดใช้งาน AGY_ADC_AUTH=true แล้ว แต่ไม่พบไฟล์ข้อมูลรับรอง ADC ที่ถูกต้อง "
+            "กรุณาเตรียมไฟล์ JSON ที่ GOOGLE_APPLICATION_CREDENTIALS หรือ ~/.config/gcloud/application_default_credentials.json"
+        ),
+        "checklist.item.agy.permWarn": (
+            "คำแนะนำ: สิทธิ์ไฟล์โทเคนเปิดกว้างเกินไป ควรรัน chmod 600 ~/.gemini/antigravity-cli/antigravity-oauth-token"
+        ),
+        "checklist.item.agy.mismatchWarn": (
+            'คำแนะนำ: ระบบจะไม่ใช้ GEMINI_API_KEY จนกว่า settings.json จะตั้ง "modelProvider": "gemini"'
+        ),
+        "checklist.item.postgres.name": "ฐานข้อมูล PostgreSQL",
+        "checklist.item.postgres.ok": (
+            "พร้อมรับการเชื่อมต่อสำหรับแอปของคุณและ pgAdmin แล้ว"
+        ),
+        "checklist.item.postgres.unconfigured": (
+            "ยังไม่ได้ตั้งค่า (ไม่ได้กำหนด PGHOST และ DATABASE_URL) เริ่มใช้งาน Core stack พร้อม PostgreSQL หากแอปต้องใช้ฐานข้อมูล"
+        ),
+        "checklist.item.postgres.starting": (
+            "PostgreSQL กำลังเริ่มทำงาน รอสักครู่แล้วกดตรวจสอบอีกครั้ง"
+        ),
+        "checklist.item.postgres.unreachable": (
+            "ไม่สามารถเชื่อมต่อ PostgreSQL ได้ ตรวจสอบว่าเซอร์วิส postgres ใน Docker Compose กำลังทำงานอยู่"
+        ),
+        "checklist.item.postgres.timeout": (
+            "การตรวจสอบ PostgreSQL หมดเวลา ตรวจสอบสถานะคอนเทนเนอร์หรือกดตรวจสอบอีกครั้ง"
+        ),
+        "checklist.item.postgres.misconfigured": (
+            "ค่าเชื่อมต่อ PostgreSQL (PGHOST, PGPORT หรือ DATABASE_URL) ไม่ถูกต้อง"
+        ),
+        "checklist.item.gh.name": "GitHub CLI (gh)",
+        "checklist.item.gh.okEnv": "ยืนยันตัวตนผ่านตัวแปรสภาพแวดล้อมแล้ว",
+        "checklist.item.gh.okHosts": "ยืนยันตัวตนแบบออฟไลน์ผ่าน hosts.yml แล้ว",
+        "checklist.item.gh.keyring": (
+            "พบบัญชีใน hosts.yml แต่โทเคนเก็บอยู่ใน keyring ของเครื่องโฮสต์ซึ่งคอนเทนเนอร์อ่านไม่ได้ "
+            "กรุณารัน gh auth login ใน /shell"
+        ),
+        "checklist.item.gh.missing": (
+            "ไม่บังคับ: ล็อกอินเพื่อ push โค้ดหรือสร้าง pull request จาก /shell"
+        ),
+        "checklist.item.gh.corrupted": (
+            "ไฟล์ hosts.yml ของ gh อ่านไม่ได้หรือรูปแบบ YAML ไม่ถูกต้อง รัน gh auth login ใน /shell เพื่อสร้างใหม่"
+        ),
+        "checklist.item.git.name": "ชื่อผู้ใช้ Git",
+        "checklist.item.git.ok": "ตั้งค่าชื่อและอีเมลผู้บันทึกโค้ดแบบถาวรแล้ว",
+        "checklist.item.git.ephemeral": (
+            "ใช้งานได้ในตอนนี้ แต่เก็บไว้นอก ~/.config/git/config และจะถูกรีเซ็ตเมื่อสร้างคอนเทนเนอร์ใหม่ "
+            "แนะนำให้บันทึกลงไฟล์ถาวรใน /shell"
+        ),
+        "checklist.item.git.placeholder": (
+            "กำลังใช้ค่าเริ่มต้นชั่วคราว (HolyGravity User) ตั้งชื่อและอีเมลจริงของคุณในไฟล์ Git config ถาวร "
+            "เพื่อให้คงอยู่หลังสร้างคอนเทนเนอร์ใหม่"
+        ),
+        "checklist.item.git.missing": (
+            "ยังไม่ได้ตั้งค่า user.name หรือ user.email ของ Git กรุณาตั้งค่าในไฟล์ Git config ถาวรก่อนทำการ commit"
+        ),
+        "checklist.item.git.error": (
+            "ไม่สามารถอ่านการตั้งค่า Git ได้ ตรวจสอบไฟล์ตั้งค่าใน /shell"
+        ),
+        "checklist.item.docker.name": "Docker Socket",
+        "checklist.item.docker.ok": "เชื่อมต่อ Docker daemon socket ได้แล้ว",
+        "checklist.item.docker.unmounted": (
+            "ไม่ได้เมานต์ Docker socket (ไม่บังคับ) เว็บแอปและพรีวิวภายในคอนเทนเนอร์ยังใช้งานได้ตามปกติ"
+        ),
+        "checklist.item.docker.permDenied": (
+            "เมานต์ Docker socket แล้วแต่ไม่มีสิทธิ์เข้าถึง ตรวจสอบสิทธิ์กลุ่มของ socket หรือ log ตอนเริ่มคอนเทนเนอร์"
+        ),
+        "checklist.item.docker.external": (
+            "กำลังใช้ DOCKER_HOST ภายนอก (ไม่ได้ตรวจสอบจากภายในคอนเทนเนอร์)"
+        ),
+        "checklist.item.docker.unreachable": (
+            "พบ Docker socket แต่ daemon ไม่ตอบกลับ /_ping"
+        ),
+        "checklist.item.genericError": (
+            "การตรวจสอบนี้เกิดข้อผิดพลาดที่ไม่คาดคิด กดตรวจสอบอีกครั้งเพื่อลองใหม่"
+        ),
         "apps.title": "แอปที่กำลังรันอยู่",
         "apps.badgeReady": "พร้อมดูตัวอย่าง",
         "apps.emptyTitle": "ยังไม่พบเว็บแอปที่กำลังรันอยู่",

@@ -52,11 +52,16 @@ from holygravity_router.proxy import (
     websocket_protocols,
 )
 from holygravity_router.dashboard import render_dashboard_html
-from holygravity_router.routing import is_dashboard_path, resolve_proxy_route
+from holygravity_router.routing import (
+    is_dashboard_path,
+    is_status_api_path,
+    resolve_proxy_route,
+)
 from holygravity_router.security import (
     expected_basic_credentials,
     is_request_authenticated,
 )
+from holygravity_router.status import StatusService
 from terminal_router_html import is_terminal_index, rewrite_response
 
 LOGGER = logging.getLogger("terminal-router")
@@ -187,6 +192,35 @@ async def handle(request: web.Request) -> web.StreamResponse:
             text="401: Unauthorized\n",
         )
 
+    if is_status_api_path(request.raw_path):
+        method = request.method.upper()
+        if method == "GET":
+            status_service = (
+                app.get("status_service") if hasattr(app, "get") else None
+            )
+            if status_service is None:
+                status_service = StatusService()
+            refresh_raw = (request.query.get("refresh") or "").strip().lower()
+            refresh = refresh_raw in ("1", "true", "yes")
+            payload = await status_service.get_status(refresh=refresh)
+            return web.json_response(
+                payload,
+                headers={"Cache-Control": "no-store"},
+            )
+        if method == "HEAD":
+            return web.Response(
+                status=200,
+                body=b"",
+                content_type="application/json",
+                charset="utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
+        return web.Response(
+            status=405,
+            headers={"Allow": "GET, HEAD"},
+            text="Method Not Allowed\n",
+        )
+
     if is_dashboard_path(request.raw_path):
         method = request.method.upper()
         if method == "GET":
@@ -242,13 +276,18 @@ async def session_cleanup(app: web.Application) -> None:
     await app["session"].close()
 
 
-def create_app(config: RouterConfig | None = None) -> web.Application:
+def create_app(
+    config: RouterConfig | None = None,
+    *,
+    status_service: StatusService | None = None,
+) -> web.Application:
     effective_config = config or CONFIG
     app = web.Application(client_max_size=16 * 1024 * 1024)
     app["config"] = effective_config
     app["expected_credentials"] = expected_basic_credentials(
         effective_config.password
     )
+    app["status_service"] = status_service or StatusService()
     app.router.add_route("*", "/{tail:.*}", handle)
     app.on_startup.append(session_startup)
     app.on_cleanup.append(session_cleanup)

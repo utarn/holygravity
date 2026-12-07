@@ -89,10 +89,19 @@ class MiniElement {
     this.parentNode = null;
     this._text = '';
     this.hidden = 'hidden' in attrs;
+    this.disabled = 'disabled' in attrs;
     this.title = attrs.title || '';
     this.lang = attrs.lang || '';
     this.listeners = new Map();
     this.classList = new MiniClassList(this);
+  }
+  get className() {
+    return this.attrs.class || '';
+  }
+  set className(value) {
+    const str = String(value);
+    this.attrs.class = str;
+    this.classList.set = new Set(str.split(/\s+/).filter(Boolean));
   }
   get textContent() {
     if (this.children.length === 0) return this._text;
@@ -130,13 +139,23 @@ class MiniElement {
     this.listeners.get(type).push(fn);
   }
   dispatch(type, event = {}) {
+    let stopped = false;
     const fullEvent = {
       type,
+      target: this,
       preventDefault() {},
+      stopPropagation() {
+        stopped = true;
+      },
       ...event,
     };
-    for (const fn of this.listeners.get(type) || []) {
-      fn(fullEvent);
+    let node = this;
+    while (node) {
+      for (const fn of node.listeners.get(type) || []) {
+        fn(fullEvent);
+      }
+      if (stopped) break;
+      node = node.parentNode;
     }
   }
   matches(selector) {
@@ -217,6 +236,9 @@ function parseMiniDom(html) {
     documentElement: docEl,
     body,
     title: '',
+    createElement(tag) {
+      return new MiniElement(tag);
+    },
     getElementById(id) {
       return docEl.querySelector(`#${id}`);
     },
@@ -245,12 +267,16 @@ function createStorage(initial = {}) {
   };
 }
 
-function mountPage(html, { pathname = '/', storage = createStorage(), finePointer = true } = {}) {
+function mountPage(
+  html,
+  { pathname = '/', storage = createStorage(), finePointer = true, fetchImpl = null } = {},
+) {
   const document = parseMiniDom(html);
   const windowListeners = new Map();
   let fitCount = 0;
   let resizeCount = 0;
   const termInputs = [];
+  const copiedTexts = [];
 
   const termMock = {
     input(text) {
@@ -266,6 +292,14 @@ function mountPage(html, { pathname = '/', storage = createStorage(), finePointe
     localStorage: storage,
     location: { pathname },
     term: termMock,
+    navigator: {
+      clipboard: {
+        writeText(text) {
+          copiedTexts.push(text);
+          return Promise.resolve();
+        },
+      },
+    },
     matchMedia(query) {
       return {
         matches: query.includes('pointer: fine') ? finePointer : false,
@@ -300,6 +334,9 @@ function mountPage(html, { pathname = '/', storage = createStorage(), finePointe
     setInterval,
     clearInterval,
   };
+  if (fetchImpl) {
+    windowObj.fetch = fetchImpl;
+  }
   windowObj.window = windowObj;
 
   const context = vm.createContext(windowObj);
@@ -311,6 +348,7 @@ function mountPage(html, { pathname = '/', storage = createStorage(), finePointe
     window: windowObj,
     document,
     storage,
+    copiedTexts,
     get fitCount() {
       return fitCount;
     },
@@ -457,4 +495,175 @@ test('Dashboard First-Run Status Checklist collapses, updates localized button t
   const reloaded = mountPage(dashboardHtml, { pathname: '/', storage });
   assert.equal(reloaded.document.getElementById('hg-checklist-body').hidden, true);
   assert.equal(reloaded.document.getElementById('hg-checklist-toggle').textContent, 'แสดง');
+});
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 6; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+test('Dashboard checklist stays expanded when required checks fail, renders EN/TH guidance & copyable commands, and switches to green pill on Recheck', async () => {
+  const dashboardHtml = getDashboardHtml();
+  const storage = createStorage();
+  const fetchUrls = [];
+
+  const needsSetupPayload = {
+    checked_at: '2026-12-07T06:00:00Z',
+    required_ready: false,
+    checks: {
+      agy: { status: 'corrupted', mode: 'oauth', detail_code: 'token_null_race' },
+      postgres: {
+        status: 'ok',
+        host: 'postgres',
+        port: 5432,
+        database: 'holygravity',
+        detail_code: 'pg_accepting',
+      },
+      gh: {
+        status: 'warning',
+        source: 'hosts.yml',
+        hosts: ['github.com'],
+        user: 'octocat',
+        detail_code: 'keyring_token_unavailable',
+      },
+      git: {
+        status: 'placeholder',
+        name: '<img src=x> HolyGravity User',
+        email: 'mdmt@scigrad.com',
+        persisted: true,
+        detail_code: 'git_identity_placeholder',
+      },
+      docker: {
+        status: 'unmounted',
+        api_version: null,
+        detail_code: 'socket_not_mounted',
+      },
+    },
+  };
+
+  const allReadyPayload = {
+    checked_at: '2026-12-07T06:05:00Z',
+    required_ready: true,
+    checks: {
+      agy: { status: 'ok', mode: 'oauth', detail_code: 'oauth_configured', permissions_ok: true },
+      postgres: {
+        status: 'ok',
+        host: 'postgres',
+        port: 5432,
+        database: 'holygravity',
+        detail_code: 'pg_accepting',
+      },
+      gh: {
+        status: 'ok',
+        source: 'hosts.yml',
+        hosts: ['github.com'],
+        user: 'octocat',
+        detail_code: 'hosts_yml_configured',
+      },
+      git: {
+        status: 'ok',
+        name: 'Ada Lovelace',
+        email: 'ada@example.com',
+        persisted: true,
+        detail_code: 'git_identity_ok',
+      },
+      docker: {
+        status: 'ok',
+        api_version: '1.56',
+        os_type: 'linux',
+        detail_code: 'docker_ok',
+      },
+    },
+  };
+
+  let currentPayload = needsSetupPayload;
+  const fetchImpl = (url) => {
+    fetchUrls.push(url);
+    return Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve(currentPayload),
+    });
+  };
+
+  const page = mountPage(dashboardHtml, { pathname: '/', storage, fetchImpl });
+  await flushMicrotasks();
+
+  const section = page.document.getElementById('hg-checklist-slot');
+  const head = page.document.getElementById('hg-checklist-head');
+  const body = page.document.getElementById('hg-checklist-body');
+  const summary = page.document.getElementById('hg-checklist-summary');
+  const recheck = page.document.getElementById('hg-checklist-recheck');
+
+  // Initial load calls /api/status (without refresh=1) and stays expanded
+  assert.deepEqual(fetchUrls, ['/api/status']);
+  assert.equal(body.hidden, false);
+  assert.equal(section.classList.contains('is-ready'), false);
+  assert.equal(summary.textContent, 'Setup needed');
+
+  // All 5 rows render in order with expected guidance, actions, and XSS-safe metadata
+  const rows = body.querySelectorAll('[data-hg-check]');
+  assert.deepEqual(
+    rows.map((r) => r.getAttribute('data-hg-check')),
+    ['agy', 'postgres', 'gh', 'git', 'docker'],
+  );
+  const agyRow = body.querySelector('[data-hg-check="agy"]');
+  assert.ok(agyRow.textContent.includes('{"token": null}'));
+  assert.ok(agyRow.querySelector('[href="/agy"]'));
+  assert.ok(agyRow.querySelector('[href="/shell"]'));
+
+  // Copy button works for recovery command
+  const agyCopyBtn = agyRow.querySelector('[data-hg-copy-cmd]');
+  assert.equal(
+    agyCopyBtn.getAttribute('data-hg-copy-cmd'),
+    'rm -f ~/.gemini/antigravity-cli/antigravity-oauth-token',
+  );
+  agyCopyBtn.dispatch('click');
+  await flushMicrotasks();
+  assert.deepEqual(page.copiedTexts, [
+    'rm -f ~/.gemini/antigravity-cli/antigravity-oauth-token',
+  ]);
+  assert.equal(agyCopyBtn.textContent, 'Copied!');
+
+  // Git metadata is rendered as plain text (no injected <img> element)
+  const gitRow = body.querySelector('[data-hg-check="git"]');
+  assert.equal(gitRow.querySelector('img'), null);
+  assert.ok(gitRow.textContent.includes('<img src=x> HolyGravity User'));
+
+  // Docker unmounted renders cleanly without breaking other checks
+  const dockerRow = body.querySelector('[data-hg-check="docker"]');
+  assert.equal(dockerRow.getAttribute('data-hg-status'), 'unmounted');
+  assert.ok(dockerRow.textContent.includes('not mounted'));
+
+  // Switch EN -> TH updates all dynamic checklist text immediately
+  page.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  assert.equal(summary.textContent, 'ต้องตั้งค่าก่อนเริ่ม');
+  assert.equal(recheck.textContent, 'ตรวจสอบอีกครั้ง');
+  assert.ok(body.querySelector('[data-hg-check="agy"]').textContent.includes('โทเคน OAuth เสียหาย'));
+
+  // Now simulate both required services becoming healthy and click Recheck
+  currentPayload = allReadyPayload;
+  recheck.dispatch('click');
+  await flushMicrotasks();
+
+  assert.deepEqual(fetchUrls, ['/api/status', '/api/status?refresh=1']);
+  assert.equal(section.classList.contains('is-ready'), true);
+  assert.equal(section.classList.contains('is-collapsed'), true);
+  assert.equal(body.hidden, true);
+  assert.equal(summary.textContent, 'บริการหลักพร้อมใช้งานแล้ว');
+
+  // Click-to-expand on the green summary pill header expands the checklist
+  head.dispatch('click');
+  assert.equal(body.hidden, false);
+  assert.equal(section.classList.contains('is-collapsed'), false);
+
+  // Clicking Recheck while expanded stays expanded and calls ?refresh=1 again
+  recheck.dispatch('click');
+  await flushMicrotasks();
+  assert.deepEqual(fetchUrls, [
+    '/api/status',
+    '/api/status?refresh=1',
+    '/api/status?refresh=1',
+  ]);
+  assert.equal(body.hidden, false);
 });

@@ -8,3 +8,7 @@
 # Run the Antigravity CLI with tool permission prompts auto-approved, matching
 # the behaviour of the /agy terminal session.
 alias agyy='agy --dangerously-skip-permissions'
+
+# Time Machine checkpoints: save a restore point or safely undo the last change.
+alias checkpoint='hg-checkpoint save'
+alias undo='hg-checkpoint undo'

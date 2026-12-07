@@ -32,6 +32,7 @@ SEED_SKILLS_SCRIPT="/usr/local/bin/seed-agy-skills.sh"
 SEED_DB_RULE_SCRIPT="/usr/local/bin/seed-agy-database-rule.sh"
 SEED_PORTS_RULE_SCRIPT="/usr/local/bin/seed-agy-ports-rule.sh"
 SEED_DEPLOY_RULE_SCRIPT="/usr/local/bin/seed-agy-deployment-rule.sh"
+SEED_CHECKPOINT_RULE_SCRIPT="/usr/local/bin/seed-agy-checkpoint-rule.sh"
 DOCKER_SOCKET="/var/run/docker.sock"
 CLI_CONFIG_DIR="$DEV_HOME/.config"
 GH_CONFIG_DIR="$CLI_CONFIG_DIR/gh"
@@ -285,6 +286,21 @@ if [ -x "$SEED_DEPLOY_RULE_SCRIPT" ]; then
     fi
     "$SEED_DEPLOY_RULE_SCRIPT" "${deploy_rule_args[@]}" \
         || warn "App-deployment rule seeding encountered an error; continuing startup"
+fi
+
+# ---------- Antigravity CLI checkpoint rule ----------
+# Write a global rule teaching agy to initialize new projects with safe
+# .gitignore defaults and save named checkpoints before risky edits.
+if [ -x "$SEED_CHECKPOINT_RULE_SCRIPT" ]; then
+    checkpoint_rule_args=(
+        --dest-dir "$AGENT_RULES_DIR"
+        --log-prefix "entrypoint"
+    )
+    if is_root; then
+        checkpoint_rule_args+=(--owner "${PUID}:${PGID}" --check-user "$DEV_USER")
+    fi
+    "$SEED_CHECKPOINT_RULE_SCRIPT" "${checkpoint_rule_args[@]}" \
+        || warn "Checkpoint rule seeding encountered an error; continuing startup"
 fi
 
 # ---------- Terminal configuration ----------

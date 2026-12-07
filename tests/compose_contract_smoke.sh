@@ -89,6 +89,7 @@ reach_compose() {
         HOLYGRAVITY_GH_CONFIG_DIR="$REACH_DIR/gh" \
         HOLYGRAVITY_GLAB_CONFIG_DIR="$REACH_DIR/glab" \
         HOLYGRAVITY_BDATA_CONFIG_DIR="$REACH_DIR/bdata" \
+        HOLYGRAVITY_GIT_CONFIG_DIR="$REACH_DIR/git" \
         HOLYGRAVITY_PGADMIN_ENTRYPOINT="$REPO_ROOT/scripts/pgadmin-entrypoint.sh" \
         docker compose --project-directory "$REACH_DIR" \
         -p "$REACH_PROJECT" -f "$REACH_FILE" "$@"
@@ -135,6 +136,7 @@ compose_config() {
         -u HOLYGRAVITY_TERMINAL_PORT \
         -u HOLYGRAVITY_WEB_PORT \
         -u HOLYGRAVITY_PUBLISHED_PORTS \
+        -u HOLYGRAVITY_UPLOAD_TTL_DAYS \
         -u HOLYGRAVITY_IMAGE \
         -u HOLYGRAVITY_CONTAINER_NAME \
         -u HOLYGRAVITY_POSTGRES_IMAGE \
@@ -293,6 +295,7 @@ required_env = {
     "NODE_OPTIONS": "",
     "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
     "HOLYGRAVITY_PUBLISHED_PORTS": "3000,5173,5174,5175,4321,4322,4323,4173,4174,4175,8000,8001,8002",
+    "HOLYGRAVITY_UPLOAD_TTL_DAYS": "7",
     "PGHOST": "postgres",
     "PGPORT": "5432",
     "PGUSER": "holygravity",
@@ -308,8 +311,8 @@ for key, value in required_env.items():
 # --- Identity / lifecycle / networking (holygravity) -------------------------
 if hg.get("restart") != "unless-stopped":
     error(f"holygravity: restart is {hg.get('restart')!r}, expected 'unless-stopped'")
-if norm_networks(hg) != ["holygravity"]:
-    error(f"holygravity: networks={norm_networks(hg)}, expected ['holygravity']")
+if norm_networks(hg) != ["holygravity", "holygravity-preview"]:
+    error(f"holygravity: networks={norm_networks(hg)}, expected ['holygravity', 'holygravity-preview']")
 dep_pg = (hg.get("depends_on") or {}).get("postgres") or {}
 if dep_pg.get("condition") != "service_healthy":
     error(f"holygravity: must depend on postgres with condition=service_healthy, got {dep_pg!r}")
@@ -404,10 +407,17 @@ pga_hc = " ".join((pga.get("healthcheck") or {}).get("test") or [])
 if "/database/misc/ping" not in pga_hc or "PING" not in pga_hc:
     error(f"pgadmin: healthcheck must probe /database/misc/ping, got {pga_hc!r}")
 
-# --- Top-level bridge network and named volumes ------------------------------
+# --- Top-level bridge networks and named volumes -----------------------------
 network = (doc.get("networks") or {}).get("holygravity") or {}
 if network.get("driver") != "bridge":
     error(f"top-level network holygravity driver is {network.get('driver')!r}, expected 'bridge'")
+preview_network = (doc.get("networks") or {}).get("holygravity-preview") or {}
+if preview_network.get("driver") != "bridge":
+    error(f"top-level network holygravity-preview driver is {preview_network.get('driver')!r}, expected 'bridge'")
+if "holygravity-preview" in norm_networks(pg):
+    error("postgres: must never attach to holygravity-preview (ADR-0002)")
+if "holygravity-preview" in norm_networks(pga):
+    error("pgadmin: must never attach to holygravity-preview (ADR-0002)")
 for name in ("gemini", "postgres_data", "pgadmin_data"):
     if name not in (doc.get("volumes") or {}):
         error(f"top-level named volume {name} is missing")
@@ -450,7 +460,8 @@ print(
     "terminal=127.0.0.1:7681->7681 web=127.0.0.1:8080->8080 "
     "postgres=127.0.0.1:5432->5432 /database->pgadmin:80 "
     "mounts=7(holygravity)+gemini(named)+pgadmin_data(named) "
-    "env=13 keys postgres=19.0-trixie pgadmin=9.19.0"
+    "networks=holygravity+holygravity-preview "
+    "env=14 keys postgres=19.0-trixie pgadmin=9.19.0"
 )
 print(
     "[compose-contract] security: loopback-only ports, pgAdmin internal-only, "
@@ -495,6 +506,7 @@ check_annotations() {
         'HOLYGRAVITY_TERMINAL_PORT'
         'HOLYGRAVITY_WEB_PORT'
         'HOLYGRAVITY_PUBLISHED_PORTS'
+        'HOLYGRAVITY_UPLOAD_TTL_DAYS'
         'HOLYGRAVITY_WORKSPACE'
         'HOLYGRAVITY_AGENT_DIR'
         'HOLYGRAVITY_TERMINAL_STATE'
@@ -530,6 +542,7 @@ check_annotations() {
         'GOOGLE_APPLICATION_CREDENTIALS'
         'host.docker.internal'
         'host-gateway'
+        'holygravity-preview'
         'shm_size'
         'network_mode'
         'SYS_ADMIN'
@@ -674,10 +687,10 @@ check_reachability() {
     while :; do
         running="$(docker inspect -f '{{.State.Running}}' "$REACH_CONTAINER_ID" 2>/dev/null || echo false)"
         [ "$running" = "true" ] || fail "reachability container exited before it was ready"
-        if docker exec "$REACH_CONTAINER_ID" true >/dev/null 2>&1; then
+        if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${REACH_PORT}/" || true)" = "401" ]; then
             break
         fi
-        [ "$SECONDS" -lt "$deadline" ] || fail "reachability container did not accept exec within ${TIMEOUT}s"
+        [ "$SECONDS" -lt "$deadline" ] || fail "reachability container did not become ready within ${TIMEOUT}s"
         sleep 1
     done
 

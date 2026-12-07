@@ -266,9 +266,10 @@ RUN ln -sfn agy /home/dev/.local/bin/antigravity \
     && chown -R dev:dev /home/dev/.local
 
 # Login-shell aliases. `agyy` runs agy with tool permission prompts
-# auto-approved, matching the /agy session's launch flag.
+# auto-approved, matching the /agy session's launch flag; `checkpoint` and
+# `undo` expose the Time Machine checkpoint CLI.
 COPY --chmod=0644 scripts/profile.d-aliases.sh /etc/profile.d/holygravity-aliases.sh
-RUN runuser -u dev -- env HOME=/home/dev bash -lec 'alias agyy >/dev/null'
+RUN runuser -u dev -- env HOME=/home/dev bash -lec 'alias agyy >/dev/null && alias checkpoint >/dev/null && alias undo >/dev/null'
 
 # Pinned language/compiler toolchains (Go, Rust, .NET, Flutter/Dart, C/C++,
 # TypeScript, uv) and the login-shell PATH. Every archive is SHA-256 verified.
@@ -368,6 +369,7 @@ COPY scripts/seed-agy-skills.sh /usr/local/bin/seed-agy-skills.sh
 COPY scripts/seed-agy-database-rule.sh /usr/local/bin/seed-agy-database-rule.sh
 COPY scripts/seed-agy-ports-rule.sh /usr/local/bin/seed-agy-ports-rule.sh
 COPY scripts/seed-agy-deployment-rule.sh /usr/local/bin/seed-agy-deployment-rule.sh
+COPY scripts/seed-agy-checkpoint-rule.sh /usr/local/bin/seed-agy-checkpoint-rule.sh
 COPY templates/run.sh /usr/local/share/holygravity/templates/run.sh
 COPY templates/run.ps1 /usr/local/share/holygravity/templates/run.ps1
 COPY scripts/install-agy-skills.sh /tmp/install-agy-skills.sh
@@ -376,6 +378,7 @@ RUN --mount=type=cache,target=/var/cache/holygravity,sharing=locked \
                /usr/local/bin/seed-agy-database-rule.sh \
                /usr/local/bin/seed-agy-ports-rule.sh \
                /usr/local/bin/seed-agy-deployment-rule.sh \
+               /usr/local/bin/seed-agy-checkpoint-rule.sh \
                /usr/local/share/holygravity/templates/run.sh \
     && chmod 0644 /usr/local/share/holygravity/templates/run.ps1 \
     && bash /tmp/install-agy-skills.sh \
@@ -402,6 +405,8 @@ COPY s6-overlay/s6-rc.d/sshd/run /etc/s6-overlay/s6-rc.d/sshd/run
 COPY config/sshd.conf /etc/ssh/sshd_config.d/holygravity.conf
 COPY scripts/terminal-router.py /usr/local/bin/terminal-router.py
 COPY scripts/terminal_router_html.py /usr/local/bin/terminal_router_html.py
+COPY scripts/hg-checkpoint /usr/local/bin/hg-checkpoint
+COPY scripts/holygravity_router/ /usr/local/bin/holygravity_router/
 COPY scripts/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY config/tmux.conf /usr/local/share/holygravity/tmux.conf
 
@@ -410,8 +415,14 @@ RUN chmod 0755 /etc/s6-overlay/s6-rc.d/terminal-shell/run \
       /etc/s6-overlay/s6-rc.d/terminal-router/run \
       /etc/s6-overlay/s6-rc.d/sshd/run \
       /usr/local/bin/terminal-router.py \
+      /usr/local/bin/hg-checkpoint \
       /usr/local/bin/entrypoint.sh \
     && chmod 0644 /etc/ssh/sshd_config.d/holygravity.conf \
+      /usr/local/bin/terminal_router_html.py \
+    && find /usr/local/bin/holygravity_router -type d -exec chmod 0755 {} + \
+    && find /usr/local/bin/holygravity_router -type f -exec chmod 0644 {} + \
+    && runuser -u dev -- env HOME=/home/dev python3 -B -c 'import sys; sys.path.insert(0, "/usr/local/bin"); import holygravity_router, holygravity_router.security, holygravity_router.checkpoints, holygravity_router.apps, holygravity_router.preview, holygravity_router.studio' \
+    && runuser -u dev -- env HOME=/home/dev /usr/local/bin/hg-checkpoint --help >/dev/null \
     && touch /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-shell \
              /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-agy \
              /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-router \

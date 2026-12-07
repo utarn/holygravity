@@ -11,11 +11,15 @@ This document is the source material for docs ticket #28.
 
 ## Endpoints
 
-| Path     | Process                                  | Notes                                  |
-| -------- | ---------------------------------------- | -------------------------------------- |
-| `/shell` | `ttyd-mobile` -> `bash -l` in `/workspace`       | General-purpose login shell.            |
-| `/agy`   | `ttyd-mobile` -> `tmux new -A -s agy agy`        | The Antigravity TUI in a persistent tmux session. |
-| `/`      | authenticated browser -> `/shell/`        | Unauthenticated requests get HTTP 401.  |
+| Path | Process | Notes |
+| --- | --- | --- |
+| `/` | Terminal router -> **Dashboard** | Authenticated landing page (setup checklist, Running Apps, Projects, navigation). Unauthenticated requests get HTTP 401. |
+| `/agy` | `ttyd-mobile` -> `tmux new -A -s agy agy` | Directly bookmarkable Antigravity TUI in a persistent tmux session. |
+| `/studio` | Terminal router -> **Studio** | Split-screen pairing `/agy` beside a live **Preview route** viewport. |
+| `/files` | Terminal router -> **Files route** | Workspace-contained file browser, plain-text/`.env` editor, and Smart ZIP export. |
+| `/shell` | `ttyd-mobile` -> `bash -l` in `/workspace` | Directly bookmarkable general-purpose login shell. |
+| `/preview/<port>/` | Terminal router -> **Preview route** | Streaming HTTP/WebSocket proxy for detected in-container and sibling web apps. |
+| `/database` | Terminal router -> `pgadmin:80` | **Database route** proxying internal pgAdmin 4. |
 
 All paths use the same HTTP Basic credential: **username empty**, password is
 `TTYD_PASSWORD`. `terminal-router` enforces the credential on the public port;

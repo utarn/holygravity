@@ -69,6 +69,16 @@ test('writes a managed rule listing preferred ports in order', () => {
     assert.ok(content.includes('Preferred container ports (in order): `3000`, `5173`, `8000`'));
     assert.ok(content.includes('0.0.0.0'), 'rule should instruct binding to 0.0.0.0');
     assert.ok(content.includes('7681'), 'rule should mention reserved terminal port 7681');
+    assert.ok(
+      content.includes('In-container dev servers') &&
+        content.includes('Sibling Docker Compose apps'),
+      'ports rule must distinguish in-container dev servers from sibling Docker Compose apps',
+    );
+    assert.ok(
+      content.includes('free host port outside') &&
+        content.includes('port is already allocated'),
+      'ports rule must warn sibling Compose apps not to reuse HolyGravity published host ports',
+    );
     assert.equal(statSync(target).mode & 0o777, 0o644);
   } finally {
     rmSync(root, { recursive: true, force: true });

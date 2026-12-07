@@ -12,6 +12,7 @@ function read(relativePath) {
 
 const readme = read('README.md');
 const configuration = read('docs/configuration.md');
+const authDoc = read('docs/antigravity-auth.md');
 const docs = `${readme}\n${configuration}`;
 
 const compose = read('docker-compose.yml');
@@ -58,6 +59,49 @@ function composeVolumes(text) {
     }
   }
   return [...volumes];
+}
+
+// Every variable interpolated as ${VAR...} across all services in docker-compose.yml.
+function composeInterpolatedVariables(text) {
+  const matches = text.matchAll(/\$\{([A-Z][A-Z0-9_]*)(?:[:?-][^}]*)?\}/g);
+  return [...new Set([...matches].map((match) => match[1]))].sort();
+}
+
+// Concatenate every service-level section body (`    ${key}:`) in docker-compose.yml.
+function composeServiceSections(text, key) {
+  const blockPattern = new RegExp(
+    `^ {4}${key}:\\n((?: {6,}[^\\n]*|\\s*#[^\\n]*|\\s*)\\n)*`,
+    'gm',
+  );
+  return [...text.matchAll(blockPattern)].map((match) => match[0]).join('\n');
+}
+
+// Top-level keys under a root Compose section (`networks:` or `volumes:`).
+function composeTopLevelKeys(text, key) {
+  const sectionPattern = new RegExp(
+    `^${key}:\\n((?: {2}[^\\n]*|\\s*#[^\\n]*|\\s*)\\n)*`,
+    'm',
+  );
+  const sectionMatch = text.match(sectionPattern);
+  assert.ok(sectionMatch, `compose file has no top-level '${key}:' section`);
+  const keyMatches = sectionMatch[0].matchAll(/^ {2}([A-Za-z0-9_-]+):/gm);
+  return [...keyMatches].map((match) => match[1]).sort();
+}
+
+// Every published port mapping across all services in docker-compose.yml.
+function allComposePorts(text) {
+  const body = composeServiceSections(text, 'ports');
+  const matches = body.matchAll(/^\s*#?\s*-\s*"([^"]+)"/gm);
+  return [...new Set([...matches].map((match) => match[1]))].sort();
+}
+
+// Every volume mapping (`source:/target`) across all services in docker-compose.yml.
+function allComposeVolumes(text) {
+  const body = composeServiceSections(text, 'volumes');
+  const matches = body.matchAll(
+    /^\s*-\s*((?:\$\{[^}]+\}|[^:\s])+):(\/[^\s:]+)/gm,
+  );
+  return [...matches].map((match) => ({ source: match[1], target: match[2] }));
 }
 
 // Every variable named in .env.example, including commented-out optional ones.
@@ -219,4 +263,126 @@ test('the docs never claim the excluded tools are included', () => {
       );
     }
   }
+});
+
+test('every interpolated Compose variable, port, and mount across the core stack is documented', () => {
+  const composeVars = composeInterpolatedVariables(compose);
+  assert.ok(composeVars.length >= 25, 'expected Compose variables to be parsed');
+  const missingVars = composeVars.filter((name) => !docs.includes(name));
+  assert.deepEqual(
+    missingVars,
+    [],
+    `undocumented Compose variables: ${missingVars.join(', ')}`,
+  );
+
+  const ports = allComposePorts(compose);
+  assert.equal(ports.length, 17, 'expected 17 published ports across core stack');
+  const missingPorts = ports.filter((port) => !docs.includes(port));
+  assert.deepEqual(
+    missingPorts,
+    [],
+    `undocumented Compose ports: ${missingPorts.join(', ')}`,
+  );
+
+  const volumes = allComposeVolumes(compose);
+  assert.equal(volumes.length, 11, 'expected 11 volume mounts across core stack');
+  const missingVolumes = volumes
+    .map(({ source, target }) => `${source}:${target}`)
+    .filter((mapping) => !docs.includes(mapping));
+  assert.deepEqual(
+    missingVolumes,
+    [],
+    `undocumented Compose volumes: ${missingVolumes.join(', ')}`,
+  );
+});
+
+test('Compose networks and named volumes are documented', () => {
+  const networks = composeTopLevelKeys(compose, 'networks');
+  assert.deepEqual(networks, ['holygravity', 'holygravity-preview']);
+  const missingReadmeNets = networks.filter((network) => !readme.includes(network));
+  const missingConfigNets = networks.filter((network) => !configuration.includes(network));
+  assert.deepEqual(missingReadmeNets, [], `README missing networks: ${missingReadmeNets.join(', ')}`);
+  assert.deepEqual(missingConfigNets, [], `configuration.md missing networks: ${missingConfigNets.join(', ')}`);
+
+  const namedVolumes = composeTopLevelKeys(compose, 'volumes');
+  const missingVolumes = namedVolumes.filter((volume) => !configuration.includes(volume));
+  assert.deepEqual(missingVolumes, [], `configuration.md missing named volumes: ${missingVolumes.join(', ')}`);
+});
+
+test('Newbie Vibe Coder UX routes, uploads TTL, checkpoints, and root landing are documented', () => {
+  assert.match(
+    envExample,
+    /^HOLYGRAVITY_UPLOAD_TTL_DAYS=7$/m,
+    '.env.example must document HOLYGRAVITY_UPLOAD_TTL_DAYS=7',
+  );
+
+  const requiredTokens = [
+    'HOLYGRAVITY_UPLOAD_TTL_DAYS',
+    '/studio',
+    '/files',
+    '/preview/<port>/',
+    '/database',
+    '/agy',
+    '/shell',
+    'hg-checkpoint',
+    '`checkpoint`',
+    '`undo`',
+    'holygravity-preview',
+    'Dashboard',
+  ];
+  assert.deepEqual(
+    requiredTokens.filter((token) => !readme.includes(token)),
+    [],
+    'README.md is missing Newbie Vibe Coder UX tokens',
+  );
+  assert.deepEqual(
+    requiredTokens.filter((token) => !configuration.includes(token)),
+    [],
+    'docs/configuration.md is missing Newbie Vibe Coder UX tokens',
+  );
+
+  const staleRedirect = /redirects to the shell|authenticated browser -> `\/shell\/`/i;
+  assert.doesNotMatch(readme, staleRedirect, 'README.md still documents stale root redirect');
+  assert.doesNotMatch(configuration, staleRedirect, 'docs/configuration.md still documents stale root redirect');
+  assert.doesNotMatch(authDoc, staleRedirect, 'docs/antigravity-auth.md still documents stale root redirect');
+});
+
+test('docs use canonical glossary terminology and avoid forbidden synonyms', () => {
+  const canonicalTerms = [
+    /core stack/i,
+    /terminal router/i,
+    /dashboard/i,
+    /database route/i,
+    /preview route/i,
+    /studio/i,
+    /files route/i,
+    /published port/i,
+    /checkpoint/i,
+  ];
+  const missingCanonical = canonicalTerms.filter((pattern) => !pattern.test(docs));
+  assert.deepEqual(missingCanonical, [], `docs missing canonical terms: ${missingCanonical.join(', ')}`);
+
+  const avoidTerms = [
+    /\bapp stack\b/i,
+    /\bdev stack\b/i,
+    /\bhome portal\b/i,
+    /\blauncher ui\b/i,
+    /\bpgadmin port\b/i,
+    /\bdatabase url\b/i,
+    /\bapp proxy\b/i,
+    /\breverse proxy url\b/i,
+    /\bweb ide\b/i,
+    /\bsplit terminal\b/i,
+    /\bfile manager service\b/i,
+    /\bcode editor\b/i,
+    /\bexposed port\b/i,
+    /\bopen port\b/i,
+    /\bworkspace root\b/i,
+    /\brepo folder\b/i,
+    /\bbackup archive\b/i,
+    /\bsnapshot store\b/i,
+  ];
+  const combinedText = `${readme}\n${configuration}\n${envExample}`;
+  const foundAvoid = avoidTerms.filter((pattern) => pattern.test(combinedText));
+  assert.deepEqual(foundAvoid, [], `docs/env use non-canonical glossary terms: ${foundAvoid.join(', ')}`);
 });

@@ -344,3 +344,51 @@ test('shift, backspace repeat, and language switch reset correctly', () => {
   assert.ok(!html.includes('key.addEventListener("click"'));
   assert.ok(html.includes('shift = false;'));
 });
+
+test('terminal pages inject the 40px Mission Control Strip with top-bar controls and terminal offset', () => {
+  for (const [target, activeTab] of [
+    ['/shell/', 'shell'],
+    ['/agy/', 'agy'],
+  ]) {
+    const result = rewriteResponse(
+      'GET',
+      target,
+      Buffer.from(page).toString('base64'),
+      'text/html; charset=utf-8',
+      '',
+    );
+    const html = result.body.toString('utf8');
+    assert.ok(html.includes('class="hg-mc-bar"'), `${target} missing Mission Control Strip`);
+    assert.ok(
+      html.includes(`data-hg-active="${activeTab}"`),
+      `${target} missing active tab marker ${activeTab}`,
+    );
+    assert.ok(
+      html.includes(`class="hg-mc-tab active" href="/${activeTab}" data-hg-nav="${activeTab}" aria-current="page"`),
+      `${target} active tab link missing aria-current`,
+    );
+    // All 6 navigation routes present, Database opens in a new tab.
+    for (const href of ['href="/"', 'href="/agy"', 'href="/studio"', 'href="/files"', 'href="/shell"']) {
+      assert.ok(html.includes(href), `${target} missing nav link ${href}`);
+    }
+    assert.match(html, /href="\/database"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+    // Controls live inside the top bar (.hg-mc-right) rather than floating over terminal text.
+    const barStart = html.indexOf('<header class="hg-mc-bar"');
+    const barEnd = html.indexOf('</header>', barStart);
+    const barHtml = html.slice(barStart, barEnd);
+    assert.ok(barHtml.includes('class="hg-kb-toggle"'), 'keyboard toggle must sit inside top bar');
+    assert.ok(barHtml.includes('class="hg-kb-lang"'), 'language toggle must sit inside top bar');
+    assert.ok(barHtml.includes('data-hg-slot="bar-actions"'), 'bar action slot missing');
+    // Terminal container is offset by 40px below the Mission Control Strip.
+    assert.ok(html.includes('#terminal-container{'), 'terminal container offset CSS missing');
+    assert.ok(html.includes('top:calc(40px + env(safe-area-inset-top,0px))!important'));
+    assert.ok(html.includes('height:calc(100% - 40px - env(safe-area-inset-top,0px))!important'));
+    // Every injected script parses cleanly as JS.
+    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)];
+    assert.ok(scripts.length >= 3, `${target} should include page, i18n, and keyboard scripts`);
+    for (const [, body] of scripts) {
+      if (body.trim() === '') continue;
+      assert.doesNotThrow(() => new Function(body), `${target} injected script has syntax error`);
+    }
+  }
+});

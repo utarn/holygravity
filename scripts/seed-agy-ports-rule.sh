@@ -267,11 +267,19 @@ Preferred container ports (in order): %s
 
 ## How to run apps here
 
-- Prefer listening on one of the published container ports listed above so the app is reachable from the host browser.
+### In-container dev servers (inside this `holygravity` container)
+
+- Prefer listening on one of the published container ports listed above so the app is reachable from the host browser and HolyGravity's Running Apps dashboard.
 - Bind dev servers and web apps to `0.0.0.0` (not `127.0.0.1`) inside the container so Docker can forward traffic from the host mapping.
 - Check whether a preferred port is already in use (for example with `ss -tln`) and pick the next unused published port if it is occupied.
 - Do not use ports `7681`, `7682`, or `7683` — they are reserved for HolyGravity's browser terminal router and ttyd backends.
 - Share the corresponding host URL (for example `http://127.0.0.1:<host-port>`) when starting a web app.
+
+### Sibling Docker Compose apps (`docker compose up` on the host daemon)
+
+- The host ports in the table above (plus `7681` and `2222`) are **already bound on the Docker host by this `holygravity` container** — they are for in-container dev servers only.
+- Do **not** map a sibling Docker Compose service to any host port listed above, or Docker will fail with `port is already allocated`.
+- Instead, pick a **free host port outside this published port set** (for example `127.0.0.1:9000:<container-port>`, `9001`, `9080`, etc., verified with `docker ps`) and share its `http://127.0.0.1:<free-host-port>` URL.
 RULE
 )"
 

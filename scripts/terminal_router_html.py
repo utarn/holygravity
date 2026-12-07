@@ -95,6 +95,14 @@ _KEYBOARD_SCRIPT = (
     '  var LANG_KEY = "holygravity.keyboard.lang";\n'
     '  var UI_LANG_KEY = "' + UI_LANG_STORAGE_KEY + '";\n'
     "  var root = document.documentElement;\n"
+    "  var isEmbedded = false;\n"
+    "  try { isEmbedded = window.self !== window.top; } catch (e) { isEmbedded = true; }\n"
+    "  try {\n"
+    '    if (!isEmbedded && window.location && /(?:[?&])embed=1(?:&|$)/.test(window.location.search || "")) {\n'
+    "      isEmbedded = true;\n"
+    "    }\n"
+    "  } catch (e) {}\n"
+    '  if (isEmbedded && root && root.classList) root.classList.add("hg-embed-mode");\n'
     "  var stored = null;\n"
     "  try { stored = localStorage.getItem(KEY); } catch (e) {}\n"
     '  var fine = !!(window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches);\n'

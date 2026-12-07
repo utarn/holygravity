@@ -48,6 +48,11 @@ def is_studio_path(raw_path: str) -> bool:
     return path == "/studio" or path.startswith("/studio/")
 
 
+def is_studio_page_path(raw_path: str) -> bool:
+    """Return True when *raw_path* targets the router-owned Studio route at ``/studio``."""
+    return raw_path.partition("?")[0] in ("/studio", "/studio/")
+
+
 def is_router_owned_path(raw_path: str) -> bool:
     """Return True when *raw_path* is owned by HolyGravity and must not fall back."""
     path = raw_path.partition("?")[0]

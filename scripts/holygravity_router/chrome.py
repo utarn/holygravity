@@ -80,6 +80,7 @@ def mission_control_css(*, terminal_mode: bool = False) -> str:
         ".hg-mc-tab:hover{background:#1b2030;color:#fff}"
         ".hg-mc-tab.active{background:#1f2432;border-color:#6c8cff;color:#fff;font-weight:600}"
         ".hg-mc-ext{font-size:11px;opacity:.75}"
+        ".hg-embed-title{display:none;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#e8ecf5;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
         ".hg-mc-right{display:flex;align-items:center;gap:6px;flex-shrink:0}"
         ".hg-mc-slot-actions{display:inline-flex;align-items:center;gap:6px}"
         ".hg-mc-slot-actions:empty{display:none}"
@@ -109,6 +110,12 @@ def mission_control_css(*, terminal_mode: bool = False) -> str:
             "width:100%!important;"
             "height:calc(100% - 40px - env(safe-area-inset-top,0px))!important;"
             "box-sizing:border-box!important"
+            "}"
+            "html.hg-embed-mode .hg-mc-bar{padding-top:0;height:40px;min-height:40px;background:#161a24}"
+            "html.hg-embed-mode .hg-mc-tabs{display:none}"
+            "html.hg-embed-mode .hg-embed-title{display:inline-flex}"
+            "html.hg-embed-mode #terminal-container{"
+            "top:40px!important;height:calc(100% - 40px)!important"
             "}"
         )
     else:
@@ -156,7 +163,17 @@ def render_mission_control_bar(
     lang_aria = escape(translate("nav.langSwitchToTh", lang), quote=True)
     kb_aria = escape(translate("nav.keyboardHide", lang), quote=True)
 
+    embed_title = ""
     if include_terminal_controls:
+        embed_icon = "$_" if active_tab == "shell" else "🤖"
+        embed_key = "nav.shell" if active_tab == "shell" else "nav.agent"
+        embed_label = escape(translate(embed_key, lang))
+        embed_title = (
+            f'<div class="hg-embed-title">'
+            f'<span aria-hidden="true">{escape(embed_icon)}</span>'
+            f'<span data-i18n="{embed_key}">{embed_label}</span>'
+            f"</div>"
+        )
         right_controls = (
             f'<span class="hg-mc-slot-actions" data-hg-slot="bar-actions">{extra_right_html}</span>'
             f'<button type="button" class="hg-kb-toggle" aria-label="{kb_aria}" aria-pressed="true">⌨</button>'
@@ -172,6 +189,7 @@ def render_mission_control_bar(
 
     return (
         f'<header class="{MISSION_CONTROL_MARKER}" data-hg-active="{escape(active_tab, quote=True)}" role="banner">'
+        f"{embed_title}"
         f'<nav class="hg-mc-tabs" aria-label="{nav_aria}" data-i18n-aria-label="nav.ariaLabel">'
         f"{nav_links}"
         f"</nav>"
@@ -249,6 +267,10 @@ def render_i18n_script() -> str:
         '    var ariaNodes = scope.querySelectorAll("[data-i18n-aria-label]");\n'
         "    for (var k = 0; k < ariaNodes.length; k++) {\n"
         '      ariaNodes[k].setAttribute("aria-label", t(ariaNodes[k].getAttribute("data-i18n-aria-label")));\n'
+        "    }\n"
+        '    var placeholderNodes = scope.querySelectorAll("[data-i18n-placeholder]");\n'
+        "    for (var p = 0; p < placeholderNodes.length; p++) {\n"
+        '      placeholderNodes[p].setAttribute("placeholder", t(placeholderNodes[p].getAttribute("data-i18n-placeholder")));\n'
         "    }\n"
         '    var toggles = scope.querySelectorAll("[data-hg-lang-toggle]");\n'
         '    var nextLabel = current === "th" ? "EN" : "ไทย";\n'

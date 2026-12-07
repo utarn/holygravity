@@ -20,88 +20,67 @@
 from __future__ import annotations
 
 import asyncio
-import base64
-import binascii
-import hmac
 import logging
 import os
 import sys
 from typing import Optional
 
-from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from aiohttp import ClientSession, ClientTimeout, web
 from multidict import CIMultiDict
 
+from holygravity_router.config import (
+    PGADMIN_PREFIX,
+    WWW_AUTHENTICATE,
+    RouterConfig,
+    load_password,
+)
+from holygravity_router.proxy import (
+    HOP_BY_HOP,
+    PGADMIN_HEADER_OVERRIDES,
+    REQUEST_EXCLUDE,
+    RESPONSE_EXCLUDE,
+    WS_EXCLUDE,
+    forward_request_headers,
+    forward_websocket_headers,
+    is_websocket_upgrade,
+    pgadmin_headers,
+    proxy_websocket as _proxy_websocket,
+    websocket_protocols,
+)
+from holygravity_router.routing import resolve_proxy_route
+from holygravity_router.security import (
+    expected_basic_credentials,
+    is_request_authenticated,
+)
 from terminal_router_html import is_terminal_index, rewrite_response
 
 LOGGER = logging.getLogger("terminal-router")
 
-SHELL_BACKEND = "http://127.0.0.1:7682"
-AGY_BACKEND = "http://127.0.0.1:7683"
+CONFIG = RouterConfig.from_env()
+
+SHELL_BACKEND = CONFIG.shell_backend
+AGY_BACKEND = CONFIG.agy_backend
 # pgAdmin is a sibling container on the `holygravity` bridge network. It is
 # never published to the host; the authenticated router is the only way in.
-PGADMIN_BACKEND = os.environ.get(
-    "HOLYGRAVITY_PGADMIN_BACKEND", "http://pgadmin:80"
-)
-PGADMIN_PREFIX = "/database"
+PGADMIN_BACKEND = CONFIG.pgadmin_backend
 
-LISTEN_HOST = os.environ.get("HOLYGRAVITY_ROUTER_HOST", "0.0.0.0")
-LISTEN_PORT = int(os.environ.get("HOLYGRAVITY_ROUTER_PORT", "7681"))
+LISTEN_HOST = CONFIG.listen_host
+LISTEN_PORT = CONFIG.listen_port
 
-# Hop-by-hop headers must not be forwarded by an HTTP proxy.
-HOP_BY_HOP = frozenset(
-    {
-        "connection",
-        "keep-alive",
-        "proxy-authenticate",
-        "proxy-authorization",
-        "te",
-        "trailer",
-        "trailers",
-        "transfer-encoding",
-        "upgrade",
-    }
-)
-REQUEST_EXCLUDE = HOP_BY_HOP | {"content-length"}
-RESPONSE_EXCLUDE = HOP_BY_HOP | {"content-length"}
-
-# Headers the WebSocket client session generates itself.
-WS_EXCLUDE = HOP_BY_HOP | {
-    "content-length",
-    "sec-websocket-key",
-    "sec-websocket-version",
-    "sec-websocket-extensions",
-    "sec-websocket-protocol",
-}
-
-WWW_AUTHENTICATE = 'Basic realm="holygravity"'
+EXPECTED_CREDENTIALS = expected_basic_credentials(CONFIG.password)
 
 
 def _password() -> bytes:
-    value = os.environ.get("TTYD_PASSWORD")
-    if not value:
-        raise SystemExit(
-            "[terminal-router] ERROR: TTYD_PASSWORD is empty; "
-            "Compose defaults it to mdmt."
-        )
-    return value.encode("utf-8")
-
-
-EXPECTED_CREDENTIALS = b":" + _password()
+    return load_password()
 
 
 def is_authenticated(request: web.Request) -> bool:
     """Validate an HTTP Basic credential exactly like ttyd's ``-c :password``."""
-    header = request.headers.get("Authorization")
-    if not header:
-        return False
-    scheme, _, encoded = header.partition(" ")
-    if scheme.lower() != "basic" or not encoded:
-        return False
-    try:
-        decoded = base64.b64decode(encoded, validate=True)
-    except (binascii.Error, ValueError):
-        return False
-    return hmac.compare_digest(decoded, EXPECTED_CREDENTIALS)
+    return is_request_authenticated(request, EXPECTED_CREDENTIALS)
 
 
 def route(raw_path: str) -> Optional[tuple[str, str]]:
@@ -109,96 +88,12 @@ def route(raw_path: str) -> Optional[tuple[str, str]]:
 
     ``raw_path`` is the encoded request target, e.g. ``/agy/ws?arg=x``.
     """
-    path, separator, query = raw_path.partition("?")
-    suffix = f"?{query}" if separator else ""
-
-    if path in ("/shell", "/shell/"):
-        return SHELL_BACKEND, "/shell/" + suffix
-    if path.startswith("/shell/"):
-        return SHELL_BACKEND, raw_path
-    if path in ("/agy", "/agy/"):
-        return AGY_BACKEND, "/agy/" + suffix
-    if path.startswith("/agy/"):
-        return AGY_BACKEND, raw_path
-    if path in ("/database", "/database/"):
-        return PGADMIN_BACKEND, "/database/" + suffix
-    if path.startswith("/database/"):
-        # pgAdmin runs with SCRIPT_NAME=/database, so Gunicorn requires the
-        # prefix on every upstream request: forward the path unchanged.
-        return PGADMIN_BACKEND, raw_path
-    if path == "/":
-        # Land authenticated browsers on the shell terminal. The ttyd frontend
-        # derives its endpoints from window.location.pathname, so a browser
-        # sitting at "/" asks for "/ws" and "/token": map those to the shell
-        # backend as well so the landing page is a usable terminal.
-        return SHELL_BACKEND, "/shell/" + suffix
-    if path in ("/ws", "/token"):
-        return SHELL_BACKEND, "/shell" + raw_path
-    return None
-
-
-def forward_request_headers(request: web.Request) -> dict[str, str]:
-    headers: dict[str, str] = {}
-    for name, value in request.headers.items():
-        if name.lower() in REQUEST_EXCLUDE:
-            continue
-        headers[name] = value
-    return headers
-
-
-# pgAdmin trusts these upstream headers unconditionally, so the router must
-# overwrite (never forward) any client-supplied value. X-Script-Name and
-# SCRIPT_NAME must agree, and the path must stay prefixed for Gunicorn.
-PGADMIN_HEADER_OVERRIDES = frozenset(
-    {
-        "x-script-name",
-        "x-scheme",
-        "x-forwarded-for",
-        "x-forwarded-host",
-        "x-forwarded-port",
-        "x-forwarded-prefix",
-        "x-forwarded-proto",
-    }
-)
-
-
-def pgadmin_headers(
-    request: web.Request, headers: dict[str, str]
-) -> dict[str, str]:
-    """Add the subpath/reverse-proxy contract pgAdmin expects."""
-    for name in list(headers):
-        if name.lower() in PGADMIN_HEADER_OVERRIDES:
-            del headers[name]
-    headers["X-Script-Name"] = PGADMIN_PREFIX
-    headers["X-Scheme"] = request.scheme
-    headers["X-Forwarded-Proto"] = request.scheme
-    if request.remote:
-        headers["X-Forwarded-For"] = request.remote
-    host = request.headers.get("Host", "")
-    _, _, port = host.rpartition(":")
-    if port.isdigit():
-        headers["X-Forwarded-Port"] = port
-    return headers
-
-
-def forward_websocket_headers(request: web.Request) -> dict[str, str]:
-    headers: dict[str, str] = {}
-    for name, value in request.headers.items():
-        if name.lower() in WS_EXCLUDE:
-            continue
-        headers[name] = value
-    return headers
-
-
-def websocket_protocols(request: web.Request) -> list[str]:
-    value = request.headers.get("Sec-WebSocket-Protocol", "")
-    return [item.strip() for item in value.split(",") if item.strip()]
-
-
-def is_websocket_upgrade(request: web.Request) -> bool:
-    upgrade = request.headers.get("Upgrade", "").lower()
-    connection = request.headers.get("Connection", "").lower()
-    return upgrade == "websocket" and "upgrade" in connection
+    return resolve_proxy_route(
+        raw_path,
+        shell_backend=SHELL_BACKEND,
+        agy_backend=AGY_BACKEND,
+        pgadmin_backend=PGADMIN_BACKEND,
+    )
 
 
 async def proxy_http(
@@ -207,8 +102,16 @@ async def proxy_http(
     url = backend + target
     body = await request.read()
     headers = forward_request_headers(request)
-    if backend == PGADMIN_BACKEND:
-        headers = pgadmin_headers(request, headers)
+    app = getattr(request, "app", None)
+    cfg = app.get("config") if hasattr(app, "get") else None
+    pgadmin_backend = (
+        cfg.pgadmin_backend
+        if cfg is not None and cfg is not CONFIG
+        else PGADMIN_BACKEND
+    )
+    pgadmin_prefix = cfg.pgadmin_prefix if cfg is not None else PGADMIN_PREFIX
+    if backend == pgadmin_backend:
+        headers = pgadmin_headers(request, headers, prefix=pgadmin_prefix)
     index_request = is_terminal_index(request.method, target)
     if index_request:
         # The client may accept gzip, but the index must reach us uncompressed
@@ -259,95 +162,40 @@ async def proxy_http(
 async def proxy_websocket(
     session: ClientSession, request: web.Request, backend: str, target: str
 ) -> web.StreamResponse:
-    ws_url = "ws://" + backend.split("://", 1)[1] + target
-    protocols = websocket_protocols(request)
-    headers = forward_websocket_headers(request)
-
-    try:
-        upstream = await session.ws_connect(
-            ws_url,
-            headers=headers,
-            protocols=protocols,
-            max_msg_size=0,
-            autoping=True,
-            compress=0,
-        )
-    except asyncio.CancelledError:
-        raise
-    except Exception as error:  # noqa: BLE001 - surface as 502 to the client
-        LOGGER.warning("websocket upstream %s failed: %s", ws_url, error)
-        return web.Response(status=502, text="Bad Gateway\n")
-
-    downstream = web.WebSocketResponse(
-        protocols=protocols, max_msg_size=0, autoping=True, compress=True
+    return await _proxy_websocket(
+        session, request, backend, target, logger=LOGGER
     )
-    try:
-        await downstream.prepare(request)
-    except Exception:
-        await upstream.close()
-        raise
-
-    async def downstream_to_upstream() -> None:
-        async for message in downstream:
-            if message.type == WSMsgType.TEXT:
-                await upstream.send_str(message.data)
-            elif message.type == WSMsgType.BINARY:
-                await upstream.send_bytes(message.data)
-            elif message.type in (
-                WSMsgType.CLOSE,
-                WSMsgType.CLOSING,
-                WSMsgType.CLOSED,
-                WSMsgType.ERROR,
-            ):
-                break
-
-    async def upstream_to_downstream() -> None:
-        async for message in upstream:
-            if message.type == WSMsgType.TEXT:
-                await downstream.send_str(message.data)
-            elif message.type == WSMsgType.BINARY:
-                await downstream.send_bytes(message.data)
-            elif message.type in (
-                WSMsgType.CLOSE,
-                WSMsgType.CLOSING,
-                WSMsgType.CLOSED,
-                WSMsgType.ERROR,
-            ):
-                break
-
-    tasks = [
-        asyncio.create_task(downstream_to_upstream()),
-        asyncio.create_task(upstream_to_downstream()),
-    ]
-    try:
-        done, pending = await asyncio.wait(
-            tasks, return_when=asyncio.FIRST_COMPLETED
-        )
-        for task in pending:
-            task.cancel()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-        for task in done:
-            if task.cancelled():
-                continue
-            exception = task.exception()
-            if exception is not None:
-                LOGGER.debug("websocket pump ended with %r", exception)
-    finally:
-        await downstream.close()
-        await upstream.close()
-    return downstream
 
 
 async def handle(request: web.Request) -> web.StreamResponse:
-    if not is_authenticated(request):
+    app = getattr(request, "app", None)
+    expected_credentials = (
+        app.get("expected_credentials")
+        if hasattr(app, "get")
+        else None
+    )
+    authenticated = (
+        is_request_authenticated(request, expected_credentials)
+        if expected_credentials is not None
+        else is_authenticated(request)
+    )
+    if not authenticated:
         return web.Response(
             status=401,
             headers={"WWW-Authenticate": WWW_AUTHENTICATE},
             text="401: Unauthorized\n",
         )
 
-    destination = route(request.raw_path)
+    cfg = app.get("config") if hasattr(app, "get") else None
+    if cfg is not None and cfg is not CONFIG:
+        destination = resolve_proxy_route(
+            request.raw_path,
+            shell_backend=cfg.shell_backend,
+            agy_backend=cfg.agy_backend,
+            pgadmin_backend=cfg.pgadmin_backend,
+        )
+    else:
+        destination = route(request.raw_path)
     if destination is None:
         return web.Response(status=404, text="Not Found\n")
 
@@ -369,8 +217,13 @@ async def session_cleanup(app: web.Application) -> None:
     await app["session"].close()
 
 
-def create_app() -> web.Application:
+def create_app(config: RouterConfig | None = None) -> web.Application:
+    effective_config = config or CONFIG
     app = web.Application(client_max_size=16 * 1024 * 1024)
+    app["config"] = effective_config
+    app["expected_credentials"] = expected_basic_credentials(
+        effective_config.password
+    )
     app.router.add_route("*", "/{tail:.*}", handle)
     app.on_startup.append(session_startup)
     app.on_cleanup.append(session_cleanup)

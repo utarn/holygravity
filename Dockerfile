@@ -402,6 +402,7 @@ COPY s6-overlay/s6-rc.d/sshd/run /etc/s6-overlay/s6-rc.d/sshd/run
 COPY config/sshd.conf /etc/ssh/sshd_config.d/holygravity.conf
 COPY scripts/terminal-router.py /usr/local/bin/terminal-router.py
 COPY scripts/terminal_router_html.py /usr/local/bin/terminal_router_html.py
+COPY scripts/holygravity_router/ /usr/local/bin/holygravity_router/
 COPY scripts/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY config/tmux.conf /usr/local/share/holygravity/tmux.conf
 
@@ -412,6 +413,10 @@ RUN chmod 0755 /etc/s6-overlay/s6-rc.d/terminal-shell/run \
       /usr/local/bin/terminal-router.py \
       /usr/local/bin/entrypoint.sh \
     && chmod 0644 /etc/ssh/sshd_config.d/holygravity.conf \
+      /usr/local/bin/terminal_router_html.py \
+    && find /usr/local/bin/holygravity_router -type d -exec chmod 0755 {} + \
+    && find /usr/local/bin/holygravity_router -type f -exec chmod 0644 {} + \
+    && runuser -u dev -- env HOME=/home/dev python3 -B -c 'import sys; sys.path.insert(0, "/usr/local/bin"); import holygravity_router, holygravity_router.security' \
     && touch /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-shell \
              /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-agy \
              /etc/s6-overlay/user-bundles.d/user/contents.d/terminal-router \

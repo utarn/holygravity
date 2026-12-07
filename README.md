@@ -31,21 +31,27 @@ Prefer the manual path, or need the annotated Compose file? Use the
 [manual quick start](#manual-quick-start).
 
 HolyGravity is an **Antigravity-first coding container**: a standalone, amd64 Linux
-image that vendors the pinned Antigravity CLI (`agy`), a password-protected browser
-terminal, and a broad language/compiler toolchain. It runs on any Docker host as a
-single Compose service, keeps your workspace and agent credentials on host bind
-mounts, and exposes exactly one authenticated port.
+image that vendors the pinned Antigravity CLI (`agy`), an authenticated browser
+**terminal router**, and a broad language/compiler toolchain. It runs on any
+Docker host as a compact **core stack** (`holygravity`, companion `postgres`, and
+internal `pgadmin`), keeps your workspace and agent credentials persisted across
+restarts, and exposes one authenticated browser entry point on port `7681`.
 
 - `agy` is fetched from the upstream auto-updater manifest at image build time
   and verified against the manifest's SHA-512; runtime auto-update is disabled.
-- Two terminals share one authenticated port: `/shell` (a login shell) and `/agy`
-  (the Antigravity TUI in a persistent tmux session, started with
-  `--dangerously-skip-permissions` so tool requests are auto-approved). The
-  bundled `ttyd-mobile` fork adds an on-screen keyboard, touch selection, and
-  WebApp-friendly layout for phones while keeping the desktop UI. On
-  mouse-driven screens the keyboard is hidden by default; a floating ⌨ button
-  shows or hides it, the `ไทย` / `EN` button switches between the English and
-  Thai Kedmanee layouts, and both choices are remembered per browser.
+- One authenticated **terminal router** on port `7681` serves the **Dashboard**
+  at `/`, **Studio** at `/studio`, the **Files route** at `/files`, the
+  **Preview route** at `/preview/<port>/`, the **Database route** at `/database`,
+  and two directly bookmarkable browser terminals: `/shell` (a login shell) and
+  `/agy` (the Antigravity TUI in a persistent tmux session, started with
+  `--dangerously-skip-permissions` so tool requests are auto-approved).
+- A compact `40px` dark **Mission Control Strip** spans `/`, `/agy`, `/studio`,
+  `/files`, and `/shell` (with `Database` opening `/database` in a new tab),
+  sharing a persisted `EN / ไทย` language toggle across all router UI chrome. On
+  `/agy` and `/shell`, the bundled `ttyd-mobile` fork adds an on-screen keyboard,
+  touch selection, and WebApp-friendly layout for phones while keeping the
+  desktop UI; `📎 Upload`, `⌨`, and `ไทย/EN` live in the top bar and remember
+  keyboard visibility and English/Thai Kedmanee layout per browser.
 - The image is `linux/amd64` only. Native on Linux x86_64; emulated or virtualized
   elsewhere (see the [platform matrix](#platform-support-matrix)).
 
@@ -77,7 +83,7 @@ chmod 700 data/gh data/glab data/bdata
 # 5. Build and start.
 docker compose up -d --build
 
-# 6. Open the browser terminal and log in with an empty username and the
+# 6. Open the Dashboard and log in with an empty username and the
 #    TTYD_PASSWORD you configured (the Compose default is `mdmt`).
 xdg-open http://127.0.0.1:7681   # or open the URL in any browser
 ```
@@ -148,6 +154,65 @@ bug, and the `--remote-control` note — is in
 [docs/antigravity-auth.md](docs/antigravity-auth.md). For unattended automation,
 `agy` also supports a `GEMINI_API_KEY` provider mode or Application Default
 Credentials (ADC); both are documented there.
+
+## Browser routes and workspace UX
+
+Opening `http://127.0.0.1:7681/` after authentication lands on the **Dashboard**
+(replacing the legacy redirect to `/shell`; `/shell` and `/agy` remain directly
+bookmarkable top-level routes). Every route shares the same HTTP Basic credential
+(`TTYD_PASSWORD`, empty username), and the `40px` Mission Control Strip links
+between them with a shared persisted `EN / ไทย` toggle.
+
+| Route | Purpose |
+| --- | --- |
+| `/` | **Dashboard** — bilingual (`EN / ไทย`) landing page with a live five-probe first-run setup checklist (`agy` auth, companion PostgreSQL, `gh` auth, Git identity, Docker socket), detected Running Apps with Preview/Studio/Direct actions, and Workspace **Projects** with one-click **Checkpoint** Save/Undo/Redo/Timeline controls and Smart ZIP export. |
+| `/agy` | Antigravity CLI (`agy`) TUI in a persistent tmux session, with drag-and-drop, clipboard paste, and mobile `📎 Upload` plus `⌨` and `ไทย/EN` controls in the top bar. |
+| `/studio` | **Studio** — resizable desktop split-screen (`>= 900px`) pairing `/agy` beside a live **Preview route** viewport (app/port selector, Refresh, `?port=` deep-link, path bar, Reload, Desktop/Mobile `390×844` toggle, Open Preview, Open Direct); switches to a two-tab Agent/Preview view below `900px` while keeping both iframes mounted. |
+| `/files` | **Files route** — workspace-contained (`/workspace`) file browser with upload/download, folder creation, confirmed rename/delete, plain-text editor (<= 1 MiB) with masked `.env` editing (`0600` creation and automatic `.gitignore` check/fix), and streamed Smart Project ZIP export (<= 250 MiB, excluding `node_modules`, `.git`, caches, `.uploads`, and `.env*` by default; opt-in `?include_env=1`). |
+| `/shell` | Login shell (`bash -l` in `/workspace`) with `agyy`, `checkpoint`, and `undo` aliases plus drag-and-drop, clipboard paste, and mobile uploads. |
+| `/preview/<port>/` | **Preview route** — streaming HTTP and WebSocket proxy over single port `7681` for detected in-container dev servers (IPv4 and IPv6-only `[::1]`) and sibling Docker Compose web containers. Strips router Basic Auth while preserving app `Bearer`/custom headers, streams SSE/SSR, negotiates WebSocket subprotocols (such as `vite-hmr`), and provides a direct `http://127.0.0.1:<port>` escape hatch. |
+| `/database` | **Database route** — proxies the internal pgAdmin 4 service (opens in a new tab from the Mission Control Strip; no host port published). |
+
+### File uploads and `HOLYGRAVITY_UPLOAD_TTL_DAYS`
+
+Drag-and-drop, paste from the clipboard, or tap `📎 Upload` on `/agy`
+(`POST /agy/upload`) or `/shell` (`POST /shell/upload`) to save files into
+`/workspace/.uploads/` (up to 25 MiB per file, 50 MiB per request) with
+space-free sanitized filenames. On `/agy`, images and videos attach natively via
+bracketed paste while non-media files insert `@/workspace/.uploads/<name> `; on
+`/shell`, each uploaded path is pasted cleanly with a trailing space. A localized
+EN/TH toast offers Copy and Re-insert fallbacks. Expired uploads are lazily
+pruned on upload requests after `HOLYGRAVITY_UPLOAD_TTL_DAYS` days (default `7`;
+set `HOLYGRAVITY_UPLOAD_TTL_DAYS=0` to disable pruning).
+
+### Time Machine checkpoints (`hg-checkpoint`)
+
+Every **project** (`/workspace/<project>`) uses standard Git commits as its sole
+**checkpoint** store (see
+[docs/adr/0003-git-backed-checkpoints-with-safety-refs.md](docs/adr/0003-git-backed-checkpoints-with-safety-refs.md)).
+You can trigger checkpoints from the **Dashboard** (Save, Undo, Redo, and
+expandable Timeline restore) or from `/shell` using `hg-checkpoint` and its
+login-shell aliases (`checkpoint` -> `hg-checkpoint save`, `undo` ->
+`hg-checkpoint undo`):
+
+```bash
+hg-checkpoint status [--dir PATH] [--json]   # Unsaved changes and undo/redo readiness
+hg-checkpoint init [--dir PATH]              # Init branch main with safe .gitignore defaults
+hg-checkpoint save [MESSAGE...]              # Save a named checkpoint (alias: checkpoint)
+hg-checkpoint list [--limit N]               # Show recent checkpoints
+hg-checkpoint undo [--to SHA]                # Non-destructive undo/restore (alias: undo)
+hg-checkpoint redo                           # Recover the latest undo safety snapshot
+```
+
+Undo never discards edits destructively: dirty changes and untracked files are
+snapshotted to a hidden Git ref (`refs/holygravity/undo-backups/<timestamp>`)
+first, and restoring an earlier checkpoint appends a new restore commit without
+rewriting branch history. Before staging, `hg-checkpoint` enforces a secret
+guardrail that keeps `.env`, `.env*.local`, `*.pem`, and `*.key` ignored and out
+of Git (while allowing safe templates such as `.env.example`). At startup,
+HolyGravity also seeds `~/.gemini/config/rules/holygravity-checkpoints.md` so
+`agy` initializes new projects safely and saves named checkpoints around risky
+edits.
 
 ## Platform support matrix
 
@@ -246,15 +311,20 @@ Use the built-in `agy` CLI; do not extract its OAuth token for another client.
 
 ## Compose configuration
 
-One Compose file ships the stack: `holygravity`, the companion `postgres`
-database service, and an internal-only `pgadmin` service on a shared user-defined
-`holygravity` bridge network. It publishes the terminal
-(`127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`), thirteen loopback
-dev-server ports, the web port, SSH (`127.0.0.1:2222:22`), and the Postgres host
-port by default, declares six core host bind mounts plus the `gemini` Docker
-named volume, PostgreSQL's persistent volume
-(`postgres_data:/var/lib/postgresql`), and pgAdmin's `pgadmin_data` volume. The
-same file mounts the host Docker daemon socket
+One Compose file ships the **core stack**: `holygravity`, the companion
+`postgres` database service, and an internal-only `pgadmin` service on a shared
+user-defined `holygravity` bridge network. `docker-compose.yml` also defines a
+dedicated `holygravity-preview` bridge network attached exclusively to
+`holygravity` (never `postgres` or `pgadmin`, per
+[ADR-0002](docs/adr/0002-preview-route-and-sibling-bridge.md)) so the **Preview
+route** can lazily connect native-Linux loopback sibling Compose web containers
+without DNS collisions or disrupting sibling `docker compose down`. It publishes
+the terminal router (`127.0.0.1:${HOLYGRAVITY_TERMINAL_PORT:-7681}:7681`),
+thirteen loopback dev-server **published ports**, the web port, SSH
+(`127.0.0.1:2222:22`), and the Postgres host port by default, declares six core
+host bind mounts plus the `gemini` Docker named volume, PostgreSQL's persistent
+volume (`postgres_data:/var/lib/postgresql`), and pgAdmin's `pgadmin_data`
+volume. The same file mounts the host Docker daemon socket
 (`${HOLYGRAVITY_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock`) so
 `docker`, `docker compose`, and `docker buildx` inside the container can create
 sibling containers on the host daemon (the entrypoint automatically adds `dev` to
@@ -263,14 +333,16 @@ the socket's GID group; on Docker Desktop, which presents the socket as
 `tests/compose_contract_smoke.sh` enforces the contract. On startup the container
 also auto-generates Antigravity global rules telling `agy` to prefer the
 companion PostgreSQL database (using the existing `DATABASE_URL`/`PG*`
-credentials), to prefer those published ports for web apps unless
-`HOLYGRAVITY_PUBLISHED_PORTS` is explicitly emptied, and to deploy every app it
-creates with Docker Compose, PostgreSQL, and `run.sh` / `run.ps1`.
+credentials), to prefer those published ports for in-container dev servers unless
+`HOLYGRAVITY_PUBLISHED_PORTS` is explicitly emptied, to deploy every app it
+creates with Docker Compose, PostgreSQL, and `run.sh` / `run.ps1`, and to save
+named **checkpoints** with `hg-checkpoint` around risky edits.
 
-Start it with `docker compose up -d --build`. Every environment variable, port,
-and mount is described in [docs/configuration.md](docs/configuration.md).
+Start it with `docker compose up -d --build`. Every environment variable,
+published port, and mount is described in
+[docs/configuration.md](docs/configuration.md).
 
-### pgAdmin 4 (`/database`)
+### pgAdmin 4 (Database route `/database`)
 
 The `pgadmin` service publishes no host port. Open
 `http://127.0.0.1:7681/database`: the terminal router asks for the same HTTP
@@ -530,13 +602,13 @@ Then open `http://127.0.0.1:17681`. The container side stays `7681`.
 
 ### Dev-server port already in use
 
-Both Compose files publish thirteen dev-server ports on loopback by default
+`docker-compose.yml` publishes thirteen dev-server ports on loopback by default
 (`3000`, `5173`–`5175`, `4321`–`4323`, `4173`–`4175`, `8000`–`8002`), plus the
 web port (`HOLYGRAVITY_WEB_PORT`, default `8080`) and the Postgres host port
 (`HOLYGRAVITY_POSTGRES_PORT`, default `5432`). If `docker compose up` fails
 because any one of them is already bound on the host, stop the process using
-that port (for example `lsof -iTCP:3000 -sTCP:LISTEN`), edit that mapping in the
-Compose file you use, and keep the matching entry in
+that port (for example `lsof -iTCP:3000 -sTCP:LISTEN`), edit that mapping in
+`docker-compose.yml`, and keep the matching entry in
 `HOLYGRAVITY_PUBLISHED_PORTS` in sync. The web and Postgres ports can be changed
 with their environment variables; the dev-server mappings are literal
 host:container pairs.
@@ -590,7 +662,8 @@ with `TTYD_PASSWORD`.
 │   ├── configuration.md       # env vars, ports, and mounts reference
 │   └── runner-provisioning.md # self-hosted publish runner runbook
 ├── s6-overlay/s6-rc.d/        # supervised services (terminals + sshd)
-├── scripts/                   # entrypoint, router, installers, release gate,
+├── scripts/                   # entrypoint, terminal router (`holygravity_router/`),
+│                              # `hg-checkpoint`, installers, rule seeders, release gate,
 │                              # auto-setup (setup.sh / setup.ps1), and
 │                              # publish-debian-dev.mjs
 └── tests/                     # smoke suites and contract tests

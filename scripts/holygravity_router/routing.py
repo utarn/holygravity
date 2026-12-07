@@ -10,6 +10,11 @@ from .config import (
 )
 
 
+def is_dashboard_path(raw_path: str) -> bool:
+    """Return True when *raw_path* targets the router-owned Dashboard at ``/``."""
+    return raw_path.partition("?")[0] == "/"
+
+
 def resolve_proxy_route(
     raw_path: str,
     *,
@@ -20,6 +25,7 @@ def resolve_proxy_route(
     """Map an encoded request target to ``(backend_url, target_path)``.
 
     ``raw_path`` is the encoded request target, e.g. ``/agy/ws?arg=x``.
+    Router-owned routes such as the Dashboard at ``/`` return ``None``.
     """
     path, separator, query = raw_path.partition("?")
     suffix = f"?{query}" if separator else ""
@@ -38,12 +44,4 @@ def resolve_proxy_route(
         # pgAdmin runs with SCRIPT_NAME=/database, so Gunicorn requires the
         # prefix on every upstream request: forward the path unchanged.
         return pgadmin_backend, raw_path
-    if path == "/":
-        # Land authenticated browsers on the shell terminal. The ttyd frontend
-        # derives its endpoints from window.location.pathname, so a browser
-        # sitting at "/" asks for "/ws" and "/token": map those to the shell
-        # backend as well so the landing page is a usable terminal.
-        return shell_backend, "/shell/" + suffix
-    if path in ("/ws", "/token"):
-        return shell_backend, "/shell" + raw_path
     return None

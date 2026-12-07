@@ -19,7 +19,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import holygravity_router  # noqa: E402
 from holygravity_router.config import RouterConfig, load_password  # noqa: E402
-from holygravity_router.routing import resolve_proxy_route  # noqa: E402
+from holygravity_router.routing import is_dashboard_path, resolve_proxy_route  # noqa: E402
 from holygravity_router.security import (  # noqa: E402
     CsrfError,
     WorkspacePathError,
@@ -600,22 +600,20 @@ class TestFilenameSanitizerAndMimeInference(unittest.TestCase):
 
 class TestProxyRoutingPreservation(unittest.TestCase):
     def test_existing_routes_match_expected_backends(self) -> None:
-        self.assertEqual(
-            resolve_proxy_route("/"), ("http://127.0.0.1:7682", "/shell/")
-        )
-        self.assertEqual(
-            resolve_proxy_route("/ws"), ("http://127.0.0.1:7682", "/shell/ws")
-        )
-        self.assertEqual(
-            resolve_proxy_route("/token"),
-            ("http://127.0.0.1:7682", "/shell/token"),
-        )
+        self.assertTrue(is_dashboard_path("/"))
+        self.assertTrue(is_dashboard_path("/?lang=th"))
+        self.assertFalse(is_dashboard_path("/shell"))
+        self.assertIsNone(resolve_proxy_route("/"))
         self.assertEqual(
             resolve_proxy_route("/shell"), ("http://127.0.0.1:7682", "/shell/")
         )
         self.assertEqual(
             resolve_proxy_route("/shell/ws?arg=1"),
             ("http://127.0.0.1:7682", "/shell/ws?arg=1"),
+        )
+        self.assertEqual(
+            resolve_proxy_route("/shell/token"),
+            ("http://127.0.0.1:7682", "/shell/token"),
         )
         self.assertEqual(
             resolve_proxy_route("/agy"), ("http://127.0.0.1:7683", "/agy/")

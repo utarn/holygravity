@@ -33,8 +33,9 @@ test('Dockerfile installs holygravity_router alongside terminal-router.py and ve
   );
 });
 
-test('terminal-router.py entrypoint authenticates and preserves /, /shell, /agy, and /database routes', () => {
+test('terminal-router.py entrypoint authenticates, serves Dashboard at /, and preserves /shell, /agy, and /database routes', () => {
   const source = `
+import asyncio
 import base64
 import importlib.util
 import json
@@ -47,6 +48,14 @@ os.environ["TTYD_PASSWORD"] = "test-secret"
 aiohttp = types.ModuleType("aiohttp")
 class Dummy:
     pass
+class DummyResponse:
+    def __init__(self, status=200, text=None, body=None, content_type=None, charset=None, headers=None):
+        self.status = status
+        self.text = text
+        self.body = body
+        self.content_type = content_type
+        self.charset = charset
+        self.headers = headers or {}
 aiohttp.ClientSession = Dummy
 aiohttp.ClientTimeout = Dummy
 aiohttp.WSMsgType = Dummy
@@ -54,7 +63,7 @@ aiohttp.web = types.SimpleNamespace(
     Request=Dummy,
     Application=Dummy,
     StreamResponse=Dummy,
-    Response=Dummy,
+    Response=DummyResponse,
     WebSocketResponse=Dummy,
     run_app=lambda *args, **kwargs: None,
 )
@@ -74,16 +83,35 @@ router = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(router)
 
 token = base64.b64encode(b":test-secret").decode("ascii")
-ok_req = types.SimpleNamespace(headers={"Authorization": f"Basic {token}"})
-bad_req = types.SimpleNamespace(headers={"Authorization": "Basic d3Jvbmc="})
+ok_req = types.SimpleNamespace(
+    method="GET",
+    raw_path="/",
+    headers={"Authorization": f"Basic {token}"},
+    app={},
+)
+bad_req = types.SimpleNamespace(
+    method="GET",
+    raw_path="/",
+    headers={"Authorization": "Basic d3Jvbmc="},
+    app={},
+)
+
+unauth_resp = asyncio.run(router.handle(bad_req))
+auth_resp = asyncio.run(router.handle(ok_req))
 
 print(json.dumps({
     "auth_ok": router.is_authenticated(ok_req),
     "auth_bad": router.is_authenticated(bad_req),
-    "root": router.route("/"),
-    "ws": router.route("/ws"),
-    "token": router.route("/token"),
+    "root_proxy": router.route("/"),
+    "root_unauth_status": unauth_resp.status,
+    "root_unauth_challenge": unauth_resp.headers.get("WWW-Authenticate"),
+    "root_auth_status": auth_resp.status,
+    "root_auth_type": auth_resp.content_type,
+    "root_has_dashboard": "hg-dashboard" in (auth_resp.text or ""),
+    "root_has_bar": "hg-mc-bar" in (auth_resp.text or ""),
     "shell": router.route("/shell"),
+    "shell_ws": router.route("/shell/ws"),
+    "shell_token": router.route("/shell/token"),
     "agy": router.route("/agy"),
     "database": router.route("/database"),
     "unknown": router.route("/does-not-exist"),
@@ -97,10 +125,16 @@ print(json.dumps({
   const parsed = JSON.parse(result.stdout);
   assert.equal(parsed.auth_ok, true);
   assert.equal(parsed.auth_bad, false);
-  assert.deepEqual(parsed.root, ['http://127.0.0.1:7682', '/shell/']);
-  assert.deepEqual(parsed.ws, ['http://127.0.0.1:7682', '/shell/ws']);
-  assert.deepEqual(parsed.token, ['http://127.0.0.1:7682', '/shell/token']);
+  assert.equal(parsed.root_proxy, null);
+  assert.equal(parsed.root_unauth_status, 401);
+  assert.equal(parsed.root_unauth_challenge, 'Basic realm="holygravity"');
+  assert.equal(parsed.root_auth_status, 200);
+  assert.equal(parsed.root_auth_type, 'text/html');
+  assert.equal(parsed.root_has_dashboard, true);
+  assert.equal(parsed.root_has_bar, true);
   assert.deepEqual(parsed.shell, ['http://127.0.0.1:7682', '/shell/']);
+  assert.deepEqual(parsed.shell_ws, ['http://127.0.0.1:7682', '/shell/ws']);
+  assert.deepEqual(parsed.shell_token, ['http://127.0.0.1:7682', '/shell/token']);
   assert.deepEqual(parsed.agy, ['http://127.0.0.1:7683', '/agy/']);
   assert.deepEqual(parsed.database, ['http://pgadmin:80', '/database/']);
   assert.equal(parsed.unknown, null);

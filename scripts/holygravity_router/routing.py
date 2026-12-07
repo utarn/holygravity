@@ -15,6 +15,11 @@ def is_dashboard_path(raw_path: str) -> bool:
     return raw_path.partition("?")[0] == "/"
 
 
+def is_status_api_path(raw_path: str) -> bool:
+    """Return True when *raw_path* targets the router-owned ``/api/status`` endpoint."""
+    return raw_path.partition("?")[0] == "/api/status"
+
+
 def resolve_proxy_route(
     raw_path: str,
     *,

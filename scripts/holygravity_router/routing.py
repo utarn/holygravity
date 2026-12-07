@@ -31,6 +31,17 @@ def is_upload_path(raw_path: str) -> bool:
     return raw_path.partition("?")[0] in UPLOAD_PATHS
 
 
+def is_files_page_path(raw_path: str) -> bool:
+    """Return True when *raw_path* targets the router-owned Files route at ``/files``."""
+    return raw_path.partition("?")[0] in ("/files", "/files/")
+
+
+def is_files_api_path(raw_path: str) -> bool:
+    """Return True when *raw_path* targets a router-owned ``/api/files/*`` endpoint."""
+    path = raw_path.partition("?")[0]
+    return path == "/api/files" or path.startswith("/api/files/")
+
+
 def upload_target_for_path(raw_path: str) -> Optional[str]:
     """Return ``'agy'`` or ``'shell'`` for upload paths, else ``None``."""
     return UPLOAD_PATHS.get(raw_path.partition("?")[0])

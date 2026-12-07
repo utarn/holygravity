@@ -6,10 +6,10 @@
 # instances on loopback and exposes a single public port:
 #
 #   0.0.0.0:7681 (this router)
+#     /               -> Variant A Dashboard HTML (after authentication)
 #     /shell[/...]    -> 127.0.0.1:7682  ttyd -b /shell bash -l
 #     /agy[/...]      -> 127.0.0.1:7683  ttyd -b /agy  tmux new -A -s agy agy
 #     /database[/...] -> pgadmin:80       pgAdmin 4 (server mode, SCRIPT_NAME)
-#     /               -> the shell terminal (after authentication)
 #
 # Every request is authenticated here with HTTP Basic auth (username empty,
 # password TTYD_PASSWORD) before it is proxied. Each ttyd keeps its own
@@ -51,7 +51,8 @@ from holygravity_router.proxy import (
     proxy_websocket as _proxy_websocket,
     websocket_protocols,
 )
-from holygravity_router.routing import resolve_proxy_route
+from holygravity_router.dashboard import render_dashboard_html
+from holygravity_router.routing import is_dashboard_path, resolve_proxy_route
 from holygravity_router.security import (
     expected_basic_credentials,
     is_request_authenticated,
@@ -184,6 +185,30 @@ async def handle(request: web.Request) -> web.StreamResponse:
             status=401,
             headers={"WWW-Authenticate": WWW_AUTHENTICATE},
             text="401: Unauthorized\n",
+        )
+
+    if is_dashboard_path(request.raw_path):
+        method = request.method.upper()
+        if method == "GET":
+            return web.Response(
+                status=200,
+                text=render_dashboard_html(),
+                content_type="text/html",
+                charset="utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
+        if method == "HEAD":
+            return web.Response(
+                status=200,
+                body=b"",
+                content_type="text/html",
+                charset="utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
+        return web.Response(
+            status=405,
+            headers={"Allow": "GET, HEAD"},
+            text="Method Not Allowed\n",
         )
 
     cfg = app.get("config") if hasattr(app, "get") else None

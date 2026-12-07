@@ -5,6 +5,15 @@ container image and importable directly from ``scripts/`` in local tests.
 """
 from __future__ import annotations
 
+from .chrome import (
+    MISSION_CONTROL_HEIGHT_PX,
+    MISSION_CONTROL_MARKER,
+    NAV_ITEMS,
+    NavItem,
+    mission_control_css,
+    render_i18n_script,
+    render_mission_control_bar,
+)
 from .config import (
     DEFAULT_AGY_BACKEND,
     DEFAULT_LISTEN_HOST,
@@ -16,6 +25,20 @@ from .config import (
     WWW_AUTHENTICATE,
     RouterConfig,
     load_password,
+)
+from .dashboard import (
+    CHECKLIST_COLLAPSE_STORAGE_KEY,
+    DASHBOARD_MARKER,
+    render_dashboard_html,
+)
+from .i18n import (
+    DEFAULT_LANG,
+    KEYBOARD_LANG_STORAGE_KEY,
+    SUPPORTED_LANGS,
+    UI_LANG_STORAGE_KEY,
+    UI_STRINGS,
+    translate,
+    ui_strings_json,
 )
 from .proxy import (
     HOP_BY_HOP,
@@ -30,7 +53,7 @@ from .proxy import (
     proxy_websocket,
     websocket_protocols,
 )
-from .routing import resolve_proxy_route
+from .routing import is_dashboard_path, resolve_proxy_route
 from .security import (
     ALLOWED_SEC_FETCH_SITES,
     MIME_EXTENSION_MAP,
@@ -53,15 +76,23 @@ from .security import (
 
 __all__ = [
     "ALLOWED_SEC_FETCH_SITES",
+    "CHECKLIST_COLLAPSE_STORAGE_KEY",
     "CsrfError",
+    "DASHBOARD_MARKER",
     "DEFAULT_AGY_BACKEND",
+    "DEFAULT_LANG",
     "DEFAULT_LISTEN_HOST",
     "DEFAULT_LISTEN_PORT",
     "DEFAULT_PGADMIN_BACKEND",
     "DEFAULT_SHELL_BACKEND",
     "DEFAULT_WORKSPACE_ROOT",
     "HOP_BY_HOP",
+    "KEYBOARD_LANG_STORAGE_KEY",
     "MIME_EXTENSION_MAP",
+    "MISSION_CONTROL_HEIGHT_PX",
+    "MISSION_CONTROL_MARKER",
+    "NAV_ITEMS",
+    "NavItem",
     "PGADMIN_HEADER_OVERRIDES",
     "PGADMIN_PREFIX",
     "REQUEST_EXCLUDE",
@@ -70,7 +101,10 @@ __all__ = [
     "RESPONSE_EXCLUDE",
     "RouterConfig",
     "SAFE_HTTP_METHODS",
+    "SUPPORTED_LANGS",
     "SecurityError",
+    "UI_LANG_STORAGE_KEY",
+    "UI_STRINGS",
     "WS_EXCLUDE",
     "WWW_AUTHENTICATE",
     "WorkspacePathError",
@@ -78,15 +112,22 @@ __all__ = [
     "forward_request_headers",
     "forward_websocket_headers",
     "infer_extension_from_mime",
+    "is_dashboard_path",
     "is_mutating_method",
     "is_request_authenticated",
     "is_websocket_upgrade",
     "load_password",
+    "mission_control_css",
     "pgadmin_headers",
     "proxy_websocket",
+    "render_dashboard_html",
+    "render_i18n_script",
+    "render_mission_control_bar",
     "resolve_proxy_route",
     "resolve_workspace_path",
     "sanitize_filename",
+    "translate",
+    "ui_strings_json",
     "validate_mutating_request",
     "validate_request_csrf",
     "verify_basic_auth",

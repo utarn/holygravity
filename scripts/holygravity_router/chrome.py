@@ -170,6 +170,18 @@ def mission_control_css(*, terminal_mode: bool = False) -> str:
         ".hg-mc-select{max-width:88px;font-size:11.5px}"
         ".hg-theme-select{max-width:96px}"
         "}"
+        # On wide screens the settings selects sit inline in the bar; on phones
+        # they collapse into the gear popover to keep the tab strip usable.
+        "@media (min-width:601px){"
+        ".hg-settings-toggle{display:none}"
+        ".hg-settings-panel{"
+        "position:static;display:flex;flex-direction:row;gap:8px;align-items:center;"
+        "min-width:0;padding:0;border:0;background:transparent;box-shadow:none"
+        "}"
+        ".hg-settings-panel[hidden]{display:flex}"
+        ".hg-settings-field>span{display:none}"
+        ".hg-settings-field .hg-mc-select{min-width:0}"
+        "}"
     )
     if terminal_mode:
         base += (

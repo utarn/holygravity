@@ -274,6 +274,7 @@ class TestUploadUnitHelpers(unittest.TestCase):
             for key in keys:
                 self.assertIn(key, UI_STRINGS["en"])
                 self.assertIn(key, UI_STRINGS["th"])
+                self.assertIn(key, UI_STRINGS["zh"])
 
 
 @unittest.skipUnless(HAS_AIOHTTP, "aiohttp not installed in this Python interpreter")

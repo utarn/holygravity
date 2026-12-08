@@ -31,6 +31,8 @@ from holygravity_router.dashboard import (  # noqa: E402
 )
 from holygravity_router.i18n import (  # noqa: E402
     KEYBOARD_LANG_STORAGE_KEY,
+    THEME_PREFERENCES,
+    THEME_STORAGE_KEY,
     UI_LANG_STORAGE_KEY,
     UI_STRINGS,
     translate,
@@ -115,8 +117,9 @@ class TestDashboardAndChromeRendering(unittest.TestCase):
     def test_i18n_catalog_covers_every_dashboard_and_strip_key_in_en_and_th(
         self,
     ) -> None:
-        self.assertEqual(set(UI_STRINGS.keys()), {"en", "th"})
+        self.assertEqual(set(UI_STRINGS.keys()), {"en", "th", "zh"})
         self.assertEqual(set(UI_STRINGS["en"].keys()), set(UI_STRINGS["th"].keys()))
+        self.assertEqual(set(UI_STRINGS["en"].keys()), set(UI_STRINGS["zh"].keys()))
 
         dashboard_html = render_dashboard_html()
         terminal_bar = render_mission_control_bar(
@@ -130,8 +133,10 @@ class TestDashboardAndChromeRendering(unittest.TestCase):
         for key in used_keys:
             self.assertIn(key, UI_STRINGS["en"], f"missing EN translation for {key}")
             self.assertIn(key, UI_STRINGS["th"], f"missing TH translation for {key}")
+            self.assertIn(key, UI_STRINGS["zh"], f"missing ZH translation for {key}")
             self.assertTrue(UI_STRINGS["en"][key].strip(), f"blank EN for {key}")
             self.assertTrue(UI_STRINGS["th"][key].strip(), f"blank TH for {key}")
+            self.assertTrue(UI_STRINGS["zh"][key].strip(), f"blank ZH for {key}")
 
         # Verify Thai strings omit obsolete Kedmanee letters and JSON serializes safely
         serialized = ui_strings_json()
@@ -143,8 +148,18 @@ class TestDashboardAndChromeRendering(unittest.TestCase):
 
         self.assertEqual(translate("nav.home", "en"), "Home")
         self.assertEqual(translate("nav.home", "th"), "หน้าหลัก")
+        self.assertEqual(translate("nav.home", "zh"), "主页")
         self.assertEqual(UI_LANG_STORAGE_KEY, "holygravity.lang")
         self.assertEqual(KEYBOARD_LANG_STORAGE_KEY, "holygravity.keyboard.lang")
+        self.assertEqual(THEME_STORAGE_KEY, "holygravity.theme")
+        self.assertEqual(THEME_PREFERENCES, ("system", "light", "dark"))
+
+        html = render_dashboard_html()
+        self.assertLess(html.index(THEME_STORAGE_KEY), html.index("<style>"))
+        self.assertIn('data-hg-lang-select="1"', html)
+        self.assertIn('data-hg-theme-select="1"', html)
+        self.assertIn("html[data-hg-theme='light']", html)
+        self.assertIn('<option value="zh"', html)
 
     def test_terminal_rewriter_injects_bar_on_shell_and_agy_but_not_database(
         self,
@@ -168,6 +183,8 @@ class TestDashboardAndChromeRendering(unittest.TestCase):
             assert bar_match is not None
             self.assertIn('class="hg-kb-toggle"', bar_match.group(0))
             self.assertIn('class="hg-kb-lang"', bar_match.group(0))
+            self.assertIn('data-hg-lang-select', bar_match.group(0))
+            self.assertIn('data-hg-theme-select', bar_match.group(0))
             self.assertNotIn(".hg-kb-toggle{position:fixed", text)
             self.assertNotIn(".hg-kb-lang{position:fixed", text)
 

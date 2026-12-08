@@ -269,9 +269,23 @@ function createStorage(initial = {}) {
   };
 }
 
+function setLang(page, lang) {
+  const select = page.document.querySelector('[data-hg-lang-select]');
+  assert.ok(select, 'language select should be present');
+  select.value = lang;
+  select.dispatch('change');
+}
+
+function setTheme(page, pref) {
+  const select = page.document.querySelector('[data-hg-theme-select]');
+  assert.ok(select, 'theme select should be present');
+  select.value = pref;
+  select.dispatch('change');
+}
+
 function mountPage(
   html,
-  { pathname = '/', storage = createStorage(), finePointer = true, fetchImpl = null } = {},
+  { pathname = '/', storage = createStorage(), finePointer = true, prefersLight = false, fetchImpl = null } = {},
 ) {
   const document = parseMiniDom(html);
   const windowListeners = new Map();
@@ -303,6 +317,9 @@ function mountPage(
       },
     },
     matchMedia(query) {
+      if (query.includes('prefers-color-scheme: light')) {
+        return { matches: prefersLight };
+      }
       return {
         matches: query.includes('pointer: fine') ? finePointer : false,
       };
@@ -375,7 +392,7 @@ test('every script block on /, /agy/, and /shell/ parses as valid JavaScript', (
   }
 });
 
-test('Dashboard EN/TH toggle switches all chrome & Dashboard copy and persists across reloads', () => {
+test('Dashboard language select switches EN/TH/ZH chrome & copy and persists across reloads', () => {
   const dashboardHtml = getDashboardHtml();
   const storage = createStorage();
 
@@ -384,15 +401,15 @@ test('Dashboard EN/TH toggle switches all chrome & Dashboard copy and persists a
   assert.equal(first.document.querySelector('[data-i18n="hero.title"]').textContent, 'Ready to vibe code?');
   assert.equal(first.document.querySelector('[data-i18n="nav.home"]').textContent, 'Home');
   assert.equal(first.document.querySelector('[data-i18n="nav.database"]').textContent, 'Database');
-  const langBtn = first.document.querySelector('[data-hg-lang-toggle]');
-  assert.equal(langBtn.textContent, 'ไทย');
+  const langSelect = first.document.querySelector('[data-hg-lang-select]');
+  assert.equal(langSelect.value, 'en');
+  assert.equal(langSelect.querySelectorAll('option').length, 3);
 
   // Switch EN -> TH
-  langBtn.dispatch('click');
+  setLang(first, 'th');
   assert.equal(first.document.documentElement.lang, 'th');
   assert.equal(storage.getItem('holygravity.lang'), 'th');
-  assert.equal(storage.getItem('holygravity.keyboard.lang'), 'th');
-  assert.equal(langBtn.textContent, 'EN');
+  assert.equal(storage.getItem('holygravity.keyboard.lang'), null);
   assert.equal(
     first.document.querySelector('[data-i18n="hero.title"]').textContent,
     'พร้อมเริ่ม Vibe Code แล้วหรือยัง?',
@@ -413,17 +430,36 @@ test('Dashboard EN/TH toggle switches all chrome & Dashboard copy and persists a
   const reloaded = mountPage(dashboardHtml, { pathname: '/', storage });
   assert.equal(reloaded.document.documentElement.lang, 'th');
   assert.equal(reloaded.document.querySelector('[data-i18n="nav.home"]').textContent, 'หน้าหลัก');
-  assert.equal(reloaded.document.querySelector('[data-hg-lang-toggle]').textContent, 'EN');
+  assert.equal(reloaded.document.querySelector('[data-hg-lang-select]').value, 'th');
 
-  // Switch TH -> EN and confirm persistence
-  reloaded.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
-  assert.equal(reloaded.document.documentElement.lang, 'en');
+  // Switch TH -> ZH and verify Chinese copy
+  setLang(reloaded, 'zh');
+  assert.equal(reloaded.document.documentElement.lang, 'zh');
+  assert.equal(storage.getItem('holygravity.lang'), 'zh');
+  assert.equal(
+    reloaded.document.querySelector('[data-i18n="hero.title"]').textContent,
+    '准备好开始 Vibe Coding 了吗？',
+  );
+  assert.equal(reloaded.document.querySelector('[data-i18n="nav.home"]').textContent, '主页');
+  assert.equal(reloaded.document.querySelector('[data-i18n="nav.agent"]').textContent, '智能体');
+  assert.equal(reloaded.document.querySelector('[data-i18n="nav.database"]').textContent, '数据库');
+  assert.equal(
+    reloaded.document.querySelector('[data-i18n="apps.title"]').textContent,
+    '运行中的应用',
+  );
+
+  // Reload with persisted Chinese, then switch ZH -> EN
+  const zhReload = mountPage(dashboardHtml, { pathname: '/', storage });
+  assert.equal(zhReload.document.documentElement.lang, 'zh');
+  assert.equal(zhReload.document.querySelector('[data-i18n="nav.home"]').textContent, '主页');
+  assert.equal(zhReload.document.querySelector('[data-hg-lang-select]').value, 'zh');
+  setLang(zhReload, 'en');
+  assert.equal(zhReload.document.documentElement.lang, 'en');
   assert.equal(storage.getItem('holygravity.lang'), 'en');
-  assert.equal(storage.getItem('holygravity.keyboard.lang'), 'en');
-  assert.equal(reloaded.document.querySelector('[data-i18n="nav.home"]').textContent, 'Home');
+  assert.equal(zhReload.document.querySelector('[data-i18n="nav.home"]').textContent, 'Home');
 });
 
-test('EN/TH preference stays coordinated across Dashboard, /agy/, and /shell/ while keyboard visibility stays independent', () => {
+test('language select stays coordinated across Dashboard, /agy/, and /shell/ while keyboard layout stays independent', () => {
   const dashboardHtml = getDashboardHtml();
   const agyHtml = getTerminalHtml('/agy/');
   const shellHtml = getTerminalHtml('/shell/');
@@ -431,10 +467,10 @@ test('EN/TH preference stays coordinated across Dashboard, /agy/, and /shell/ wh
 
   // Start on Dashboard and switch to Thai
   const dash = mountPage(dashboardHtml, { pathname: '/', storage });
-  dash.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  setLang(dash, 'th');
   assert.equal(storage.getItem('holygravity.lang'), 'th');
 
-  // Open /agy/ on desktop (fine pointer): Thai mode active, tabs in Thai, keyboard still hidden by default
+  // Open /agy/ on desktop (fine pointer): Thai UI, Thai keyboard layout defaulted from UI, keyboard hidden
   const agy = mountPage(agyHtml, { pathname: '/agy', storage, finePointer: true });
   assert.equal(agy.document.documentElement.classList.contains('hg-th-active'), true);
   assert.equal(agy.document.documentElement.classList.contains('hg-kb-hidden'), true);
@@ -448,14 +484,20 @@ test('EN/TH preference stays coordinated across Dashboard, /agy/, and /shell/ wh
   assert.equal(agy.document.documentElement.classList.contains('hg-th-active'), true);
   assert.equal(storage.getItem('holygravity.keyboard'), 'shown');
 
-  // Toggle language back to EN inside /agy/ via pointerdown (mobile touch path)
+  // Keyboard layout toggle only changes the layout, not the UI language
   agy.document.querySelector('.hg-kb-lang').dispatch('pointerdown');
   assert.equal(agy.document.documentElement.classList.contains('hg-th-active'), false);
   assert.equal(agy.document.documentElement.classList.contains('hg-kb-hidden'), false);
-  assert.equal(agy.document.querySelector('[data-i18n="nav.agent"]').textContent, 'Agent');
+  assert.equal(agy.document.querySelector('[data-i18n="nav.agent"]').textContent, 'เอเจนต์');
   assert.equal(agy.document.querySelector('.hg-kb-lang').textContent, 'ไทย');
-  assert.equal(storage.getItem('holygravity.lang'), 'en');
+  assert.equal(storage.getItem('holygravity.lang'), 'th');
   assert.equal(storage.getItem('holygravity.keyboard.lang'), 'en');
+
+  // UI language select switches to EN without resetting the keyboard layout
+  setLang(agy, 'en');
+  assert.equal(agy.document.documentElement.classList.contains('hg-th-active'), false);
+  assert.equal(agy.document.querySelector('[data-i18n="nav.agent"]').textContent, 'Agent');
+  assert.equal(storage.getItem('holygravity.lang'), 'en');
 
   // Navigating to /shell/ reflects EN language AND persisted shown keyboard
   const shell = mountPage(shellHtml, { pathname: '/shell', storage, finePointer: true });
@@ -464,11 +506,69 @@ test('EN/TH preference stays coordinated across Dashboard, /agy/, and /shell/ wh
   assert.equal(shell.document.querySelector('[data-i18n="nav.shell"]').textContent, 'Shell');
 });
 
-test('legacy holygravity.keyboard.lang preference upgrades seamlessly to shared EN/TH chrome', () => {
+test('legacy holygravity.keyboard.lang preference upgrades seamlessly to shared chrome', () => {
   const storage = createStorage({ 'holygravity.keyboard.lang': 'th' });
   const dash = mountPage(getDashboardHtml(), { pathname: '/', storage });
   assert.equal(dash.document.documentElement.lang, 'th');
   assert.equal(dash.document.querySelector('[data-i18n="nav.home"]').textContent, 'หน้าหลัก');
+
+  // Chinese is a first-class interface language even though the keyboard stays Thai/English.
+  setLang(dash, 'zh');
+  assert.equal(dash.document.documentElement.lang, 'zh');
+  assert.equal(dash.document.querySelector('[data-i18n="nav.home"]').textContent, '主页');
+});
+
+test('Dashboard theme select applies system/light/dark, persists, and bootstraps before paint', () => {
+  const html = getDashboardHtml();
+  assert.ok(html.indexOf('holygravity.theme') >= 0);
+  assert.ok(html.indexOf('holygravity.theme') < html.indexOf('<style'));
+  assert.match(html, /html\[data-hg-theme='light'\]/);
+
+  const storage = createStorage();
+  const page = mountPage(html, { pathname: '/', storage });
+  assert.equal(page.document.documentElement.getAttribute('data-hg-theme'), 'dark');
+  assert.equal(page.document.documentElement.getAttribute('data-hg-theme-pref'), 'system');
+  assert.equal(page.document.querySelector('[data-hg-theme-select]').value, 'system');
+
+  // Language and theme selects live in the compact settings popover.
+  const settingsButton = page.document.querySelector('[data-hg-settings-toggle]');
+  const settingsPanel = page.document.querySelector('[data-hg-settings-panel]');
+  assert.equal(settingsPanel.hidden, true);
+  settingsButton.dispatch('click');
+  assert.equal(settingsPanel.hidden, false);
+  assert.equal(settingsButton.getAttribute('aria-expanded'), 'true');
+  settingsButton.dispatch('click');
+  assert.equal(settingsPanel.hidden, true);
+  assert.equal(settingsButton.getAttribute('aria-expanded'), 'false');
+
+  setTheme(page, 'light');
+  assert.equal(page.document.documentElement.getAttribute('data-hg-theme'), 'light');
+  assert.equal(page.document.documentElement.getAttribute('data-hg-theme-pref'), 'light');
+  assert.equal(storage.getItem('holygravity.theme'), 'light');
+
+  const reloaded = mountPage(html, { pathname: '/', storage });
+  assert.equal(reloaded.document.documentElement.getAttribute('data-hg-theme'), 'light');
+  assert.equal(reloaded.document.querySelector('[data-hg-theme-select]').value, 'light');
+
+  setTheme(reloaded, 'dark');
+  assert.equal(reloaded.document.documentElement.getAttribute('data-hg-theme'), 'dark');
+  assert.equal(storage.getItem('holygravity.theme'), 'dark');
+
+  // system preference resolves to light when the OS prefers light
+  const systemLight = mountPage(html, {
+    pathname: '/',
+    storage: createStorage(),
+    prefersLight: true,
+  });
+  assert.equal(systemLight.document.documentElement.getAttribute('data-hg-theme'), 'light');
+  assert.equal(systemLight.document.documentElement.getAttribute('data-hg-theme-pref'), 'system');
+
+  // terminal pages share the same bootstrap and xterm theming hook
+  const terminal = getTerminalHtml('/agy/');
+  assert.match(terminal, /data-hg-theme/);
+  assert.match(terminal, /prefers-color-scheme: light/);
+  assert.match(terminal, /LIGHT_TERM_THEME/);
+  assert.match(terminal, /var\(--term-bg\)/);
 });
 
 test('Dashboard First-Run Status Checklist collapses, updates localized button text, and persists across reloads', () => {
@@ -490,7 +590,7 @@ test('Dashboard First-Run Status Checklist collapses, updates localized button t
   assert.equal(storage.getItem('holygravity.checklist.collapsed'), '1');
 
   // Switching to Thai while collapsed updates toggle label to แสดง
-  page.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  setLang(page, 'th');
   assert.equal(toggle.textContent, 'แสดง');
 
   // Reloading keeps collapsed state and Thai label
@@ -647,7 +747,7 @@ test('Dashboard checklist stays expanded when required checks fail, renders EN/T
   assert.ok(dockerRow.textContent.includes('not mounted'));
 
   // Switch EN -> TH updates all dynamic checklist text immediately
-  page.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  setLang(page, 'th');
   assert.equal(summary.textContent, 'ต้องตั้งค่าก่อนเริ่ม');
   assert.equal(recheck.textContent, 'ตรวจสอบอีกครั้ง');
   assert.ok(body.querySelector('[data-hg-check="agy"]').textContent.includes('โทเคน OAuth เสียหาย'));
@@ -764,7 +864,7 @@ test('Dashboard renders Workspace Project cards with bilingual EN/TH Smart ZIP a
   );
 
   // Switching EN -> TH translates card actions while preserving alpha-app's checked state
-  page.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  setLang(page, 'th');
   const thCards = projectsList.querySelectorAll('.hg-project-card');
   assert.equal(
     thCards[0].querySelector('[data-i18n="projects.downloadZip"]').textContent,
@@ -1077,7 +1177,7 @@ test('Dashboard Time Machine wires Save Checkpoint, Undo, conditional Redo, expa
   });
 
   // 6. Conditional Redo now appears! Switch EN -> TH and verify Thai copy before clicking Redo
-  page.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  setLang(page, 'th');
   const shopTh = list.querySelector('[data-hg-project="shop-app"]');
   assert.equal(shopTh.querySelector('[data-hg-status-badge="clean"]').textContent, 'บันทึกแล้ว');
   assert.equal(shopTh.querySelector('[data-hg-action="save-checkpoint"]').textContent, 'บันทึกจุดเซฟ');
@@ -1178,7 +1278,7 @@ test('Dashboard Running Apps panel renders live in-container & sibling Docker ca
   assert.equal(appsCount.textContent, 'Preview ready');
 
   // Switch EN -> TH while empty -> Thai empty state
-  page.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  setLang(page, 'th');
   assert.equal(
     appsList.querySelector('[data-i18n="apps.emptyTitle"]').textContent,
     'ยังไม่พบเว็บแอปที่กำลังรันอยู่',
@@ -1186,7 +1286,7 @@ test('Dashboard Running Apps panel renders live in-container & sibling Docker ca
   assert.equal(appsCount.textContent, 'พร้อมดูตัวอย่าง');
 
   // Switch back to EN and click Refresh with populated apps -> calls /api/apps?refresh=1
-  page.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  setLang(page, 'en');
   appsMode = 'populated';
   appsRefresh.dispatch('click');
   await flushMicrotasks();
@@ -1240,7 +1340,7 @@ test('Dashboard Running Apps panel renders live in-container & sibling Docker ca
   );
 
   // Switch EN -> TH updates count badge, source badges, and action labels
-  page.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  setLang(page, 'th');
   assert.equal(appsCount.textContent, 'กำลังรัน 2 แอป');
   const thCards = appsList.querySelectorAll('.hg-app-card');
   assert.equal(

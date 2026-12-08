@@ -776,7 +776,9 @@ test('EN/TH toast shows filename, Copy path (with non-HTTPS execCommand fallback
   assert.equal(reinsertBtn.textContent, 'Re-insert');
 
   // Switch EN -> TH live while toast is open
-  env.document.querySelector('.hg-kb-lang').dispatch('pointerdown');
+  const uploadLangSelect = env.document.querySelector('[data-hg-lang-select]');
+  uploadLangSelect.value = 'th';
+  uploadLangSelect.dispatch('change');
   assert.equal(copyBtn.textContent, 'คัดลอกพาธ');
   assert.equal(reinsertBtn.textContent, 'แทรกอีกครั้ง');
 

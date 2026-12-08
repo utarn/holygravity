@@ -135,15 +135,17 @@ class TestStudioRenderingAndRouting(unittest.TestCase):
         self.assertIn('id="hg-studio-empty-refresh"', html)
         self.assertIn('href="/"', html)
 
-    def test_studio_i18n_keys_complete_in_en_and_th(self) -> None:
+    def test_studio_i18n_keys_complete_in_en_th_and_zh(self) -> None:
         html = render_studio_html()
         used_keys = _extract_i18n_keys(html)
         self.assertGreater(len(used_keys), 20)
         for key in used_keys:
             self.assertIn(key, UI_STRINGS["en"], f"missing EN translation for {key}")
             self.assertIn(key, UI_STRINGS["th"], f"missing TH translation for {key}")
+            self.assertIn(key, UI_STRINGS["zh"], f"missing ZH translation for {key}")
             self.assertTrue(UI_STRINGS["en"][key].strip(), f"blank EN for {key}")
             self.assertTrue(UI_STRINGS["th"][key].strip(), f"blank TH for {key}")
+            self.assertTrue(UI_STRINGS["zh"][key].strip(), f"blank ZH for {key}")
         for text in UI_STRINGS["th"].values():
             self.assertNotIn("ฃ", text)
             self.assertNotIn("ฅ", text)
@@ -152,6 +154,11 @@ class TestStudioRenderingAndRouting(unittest.TestCase):
         self.assertIn('lang="th"', th_html)
         self.assertIn(UI_STRINGS["th"]["studio.emptyTitle"], th_html)
         self.assertIn(UI_STRINGS["th"]["studio.tabPreview"], th_html)
+
+        zh_html = render_studio_html(lang="zh")
+        self.assertIn('lang="zh"', zh_html)
+        self.assertIn(UI_STRINGS["zh"]["studio.emptyTitle"], zh_html)
+        self.assertIn(UI_STRINGS["zh"]["studio.tabPreview"], zh_html)
 
     def test_studio_routing_predicates_and_exports(self) -> None:
         self.assertTrue(is_studio_page_path("/studio"))

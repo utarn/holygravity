@@ -45,13 +45,15 @@ restarts, and exposes one authenticated browser entry point on port `7681`.
   and two directly bookmarkable browser terminals: `/shell` (a login shell) and
   `/agy` (the Antigravity TUI in a persistent tmux session, started with
   `--dangerously-skip-permissions` so tool requests are auto-approved).
-- A compact `40px` dark **Mission Control Strip** spans `/`, `/agy`, `/studio`,
+- A compact `40px` **Mission Control Strip** spans `/`, `/agy`, `/studio`,
   `/files`, and `/shell` (with `Database` opening `/database` in a new tab),
-  sharing a persisted `EN / ไทย` language toggle across all router UI chrome. On
+  sharing a persisted `EN / ไทย / 中文` language selector and a
+  `System / Light / Dark` theme selector across all router UI chrome. On
   `/agy` and `/shell`, the bundled `ttyd-mobile` fork adds an on-screen keyboard,
   touch selection, and WebApp-friendly layout for phones while keeping the
-  desktop UI; `📎 Upload`, `⌨`, and `ไทย/EN` live in the top bar and remember
-  keyboard visibility and English/Thai Kedmanee layout per browser.
+  desktop UI; `📎 Upload`, `⌨`, the language selector, and the theme selector live
+  in the top bar and remember keyboard visibility, Thai/English Kedmanee layout,
+  and the interface language per browser.
 - The image is `linux/amd64` only. Native on Linux x86_64; emulated or virtualized
   elsewhere (see the [platform matrix](#platform-support-matrix)).
 
@@ -161,12 +163,13 @@ Opening `http://127.0.0.1:7681/` after authentication lands on the **Dashboard**
 (replacing the legacy redirect to `/shell`; `/shell` and `/agy` remain directly
 bookmarkable top-level routes). Every route shares the same HTTP Basic credential
 (`TTYD_PASSWORD`, empty username), and the `40px` Mission Control Strip links
-between them with a shared persisted `EN / ไทย` toggle.
+between them with a shared persisted `EN / ไทย / 中文` language selector and a
+`System / Light / Dark` theme selector.
 
 | Route | Purpose |
 | --- | --- |
-| `/` | **Dashboard** — bilingual (`EN / ไทย`) landing page with a live five-probe first-run setup checklist (`agy` auth, companion PostgreSQL, `gh` auth, Git identity, Docker socket), detected Running Apps with Preview/Studio/Direct actions, and Workspace **Projects** with one-click **Checkpoint** Save/Undo/Redo/Timeline controls and Smart ZIP export. |
-| `/agy` | Antigravity CLI (`agy`) TUI in a persistent tmux session, with drag-and-drop, clipboard paste, and mobile `📎 Upload` plus `⌨` and `ไทย/EN` controls in the top bar. |
+| `/` | **Dashboard** — tri-lingual (`EN / ไทย / 中文`) landing page with a live five-probe first-run setup checklist (`agy` auth, companion PostgreSQL, `gh` auth, Git identity, Docker socket), detected Running Apps with Preview/Studio/Direct actions, and Workspace **Projects** with one-click **Checkpoint** Save/Undo/Redo/Timeline controls and Smart ZIP export. |
+| `/agy` | Antigravity CLI (`agy`) TUI in a persistent tmux session, with drag-and-drop, clipboard paste, and mobile `📎 Upload` plus `⌨`, language, and theme controls in the top bar. |
 | `/studio` | **Studio** — resizable desktop split-screen (`>= 900px`) pairing `/agy` beside a live **Preview route** viewport (app/port selector, Refresh, `?port=` deep-link, path bar, Reload, Desktop/Mobile `390×844` toggle, Open Preview, Open Direct); switches to a two-tab Agent/Preview view below `900px` while keeping both iframes mounted. |
 | `/files` | **Files route** — workspace-contained (`/workspace`) file browser with upload/download, folder creation, confirmed rename/delete, plain-text editor (<= 1 MiB) with masked `.env` editing (`0600` creation and automatic `.gitignore` check/fix), and streamed Smart Project ZIP export (<= 250 MiB, excluding `node_modules`, `.git`, caches, `.uploads`, and `.env*` by default; opt-in `?include_env=1`). |
 | `/shell` | Login shell (`bash -l` in `/workspace`) with `agyy`, `checkpoint`, and `undo` aliases plus drag-and-drop, clipboard paste, and mobile uploads. |
@@ -181,7 +184,7 @@ Drag-and-drop, paste from the clipboard, or tap `📎 Upload` on `/agy`
 space-free sanitized filenames. On `/agy`, images and videos attach natively via
 bracketed paste while non-media files insert `@/workspace/.uploads/<name> `; on
 `/shell`, each uploaded path is pasted cleanly with a trailing space. A localized
-EN/TH toast offers Copy and Re-insert fallbacks. Expired uploads are lazily
+EN/TH/ZH toast offers Copy and Re-insert fallbacks. Expired uploads are lazily
 pruned on upload requests after `HOLYGRAVITY_UPLOAD_TTL_DAYS` days (default `7`;
 set `HOLYGRAVITY_UPLOAD_TTL_DAYS=0` to disable pruning).
 
@@ -482,7 +485,7 @@ set to `chmod 700`; Docker manages the `gemini` volume.
 
 Images are published as `registry2.zarimpun.com/ddmt/holygravity` for
 `linux/amd64` by `.github/workflows/publish-image.yml`. The image and application
-version lives in [VERSION](VERSION) (currently `1.3.0`).
+version lives in [VERSION](VERSION) (currently `1.3.1`).
 
 | Tag | When |
 | --- | --- |
@@ -649,7 +652,7 @@ with `TTYD_PASSWORD`.
 
 ```text
 .
-├── VERSION                    # HolyGravity image and application version (1.3.0)
+├── VERSION                    # HolyGravity image and application version (1.3.1)
 ├── Dockerfile                 # amd64 build; pinned downloads and checksums
 ├── Dockerfile.debian-dev      # reusable Debian build base (deps + tmux 3.8)
 ├── docker-compose.yml         # the Compose stack (holygravity + postgres + pgadmin)

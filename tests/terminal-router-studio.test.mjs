@@ -577,7 +577,9 @@ test('shows bilingual empty state, refreshes /api/apps?refresh=1, and switches E
 
   const agyWrites = env.doc.getElementById('hg-studio-agy-frame').srcHistory.length;
   const previewWrites = env.doc.getElementById('hg-studio-preview-frame').srcHistory.length;
-  env.doc.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  const studioLangSelect = env.doc.querySelector('[data-hg-lang-select]');
+  studioLangSelect.value = 'th';
+  studioLangSelect.dispatch('change');
 
   assert.equal(env.doc.documentElement.lang, 'th');
   assert.equal(env.storage.getItem('holygravity.lang'), 'th');

@@ -48,6 +48,20 @@ A host-port mapping from a service in the Compose file. Every published port
 binds `127.0.0.1` by default.
 _Avoid_: exposed port, open port
 
+**Mission Control Strip**:
+The shared 40px top bar on every router-owned page. It carries the navigation
+tabs, the `EN / ไทย / 中文` interface-language selector, the
+`System / Light / Dark` theme selector, and the terminal keyboard and upload
+controls.
+_Avoid_: navbar, header
+
+**Interface theme**:
+The router's persisted appearance preference. `System` follows the operating
+system's `prefers-color-scheme`; `Light` and `Dark` are explicit. It covers the
+Dashboard, Files, Studio, and shell/`agy` chrome (including the xterm palette),
+but not pgAdmin.
+_Avoid_: dark-mode toggle, skin
+
 **Project**:
 A top-level non-hidden directory inside `/workspace` (`/workspace/<project>`).
 _Avoid_: workspace root, repo folder

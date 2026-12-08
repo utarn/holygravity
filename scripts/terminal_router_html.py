@@ -15,6 +15,7 @@ from holygravity_router.chrome import (
     mission_control_css,
     render_i18n_script,
     render_mission_control_bar,
+    render_theme_bootstrap_script,
 )
 from holygravity_router.i18n import UI_LANG_STORAGE_KEY, translate
 
@@ -33,6 +34,21 @@ _KEYBOARD_STYLE_RULES = (
     ".hg-th-keyboard .kb-key{font-size:15px}"
 )
 
+# Theme overrides for ttyd's own frontend (page background, xterm viewport,
+# and the on-screen keyboard), which is styled outside the router's CSS.
+_TERMINAL_THEME_STYLE_RULES = (
+    "html[data-hg-theme='light']{background:var(--term-bg);color:var(--term-fg)}"
+    "html[data-hg-theme='light'] body{background:var(--term-bg);color:var(--term-fg)}"
+    "html[data-hg-theme='light'] #terminal-container{background:var(--term-bg)}"
+    "html[data-hg-theme='light'] .xterm .xterm-viewport{background-color:var(--term-bg)!important}"
+    "html[data-hg-theme='light'] .xterm .composition-view{background:var(--term-bg);color:var(--term-fg)}"
+    "html[data-hg-theme='light'] .keyboard{background:var(--kb-bg)}"
+    "html[data-hg-theme='light'] .keyboard .kb-key{background:var(--kb-key-bg);color:var(--kb-key-text)}"
+    "html[data-hg-theme='light'] .keyboard .kb-key:active{background:var(--kb-key-active)}"
+    "html[data-hg-theme='light'] .keyboard .kb-key.active{background:var(--kb-accent);color:#fff}"
+    "html[data-hg-theme='light'] .keyboard .kb-key.kb-enter{background:var(--kb-enter);color:#fff}"
+)
+
 _UPLOAD_STYLE_RULES = (
     ".hg-upload-trigger{width:34px;padding:0;font-size:15px;font-weight:400}"
     ".hg-upload-input{"
@@ -41,51 +57,51 @@ _UPLOAD_STYLE_RULES = (
     "}"
     ".hg-drop-overlay{"
     "position:fixed;inset:0;z-index:80;display:none;align-items:center;justify-content:center;"
-    "background:rgba(15,19,30,.78);border:2px dashed #6c8cff;pointer-events:none;"
-    "color:#e8ecf5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans Thai',sans-serif"
+    "background:var(--overlay-bg);border:2px dashed var(--accent);pointer-events:none;"
+    "color:var(--text);font-family:var(--font)"
     "}"
     ".hg-drop-overlay.is-visible{display:flex}"
     ".hg-drop-card{"
-    "pointer-events:none;background:#151a27;border:1px solid #45527a;border-radius:12px;"
-    "padding:20px 26px;text-align:center;max-width:min(90vw,420px);box-shadow:0 12px 32px rgba(0,0,0,.45)"
+    "pointer-events:none;background:var(--overlay-card);border:1px solid var(--overlay-card-border);border-radius:12px;"
+    "padding:20px 26px;text-align:center;max-width:min(90vw,420px);box-shadow:var(--shadow)"
     "}"
     ".hg-drop-icon{font-size:28px;margin-bottom:8px}"
-    ".hg-drop-title{font-size:16px;font-weight:600;margin-bottom:4px;color:#fff}"
-    ".hg-drop-hint{font-size:12px;color:#b8c4dc;line-height:1.4}"
+    ".hg-drop-title{font-size:16px;font-weight:600;margin-bottom:4px;color:var(--text-strong)}"
+    ".hg-drop-hint{font-size:12px;color:var(--muted);line-height:1.4}"
     ".hg-toast-region{"
     "position:fixed;top:calc(48px + env(safe-area-inset-top,0px));right:10px;z-index:90;"
     "display:flex;flex-direction:column;gap:8px;max-width:min(92vw,360px);pointer-events:none;"
-    "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans Thai',sans-serif"
+    "font-family:var(--font)"
     "}"
     ".hg-toast{"
-    "pointer-events:auto;background:#171c2b;border:1px solid #394466;border-radius:10px;"
-    "padding:10px 12px;color:#e8ecf5;box-shadow:0 8px 24px rgba(0,0,0,.42);"
+    "pointer-events:auto;background:var(--toast-bg);border:1px solid var(--toast-border);border-radius:10px;"
+    "padding:10px 12px;color:var(--text);box-shadow:var(--shadow);"
     "display:flex;flex-direction:column;gap:6px"
     "}"
-    ".hg-toast.is-error{border-color:#d9534f;background:#26171c}"
+    ".hg-toast.is-error{border-color:var(--toast-err-border);background:var(--toast-err-bg)}"
     ".hg-toast-head{display:flex;align-items:center;justify-content:space-between;gap:8px}"
-    ".hg-toast-status{font-size:12px;font-weight:600;color:#8fb0ff}"
-    ".hg-toast.is-error .hg-toast-status{color:#ff9b99}"
+    ".hg-toast-status{font-size:12px;font-weight:600;color:var(--toast-status)}"
+    ".hg-toast.is-error .hg-toast-status{color:var(--toast-err-status)}"
     ".hg-toast-close{"
-    "background:transparent;border:0;color:#9aa6c2;cursor:pointer;font-size:16px;line-height:1;"
+    "background:transparent;border:0;color:var(--muted);cursor:pointer;font-size:16px;line-height:1;"
     "padding:0 4px;border-radius:4px"
     "}"
-    ".hg-toast-close:hover{color:#fff;background:#2a3147}"
-    ".hg-toast-name{font-size:13px;font-weight:600;color:#fff;word-break:break-word}"
+    ".hg-toast-close:hover{color:var(--text-strong);background:var(--active)}"
+    ".hg-toast-name{font-size:13px;font-weight:600;color:var(--text-strong);word-break:break-word}"
     ".hg-toast-path{"
-    "font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:11px;"
-    "color:#b8c4dc;background:#10141f;border:1px solid #262e45;border-radius:6px;"
+    "font-family:var(--mono);font-size:11px;"
+    "color:var(--muted);background:var(--toast-path-bg);border:1px solid var(--toast-path-border);border-radius:6px;"
     "padding:4px 6px;word-break:break-all;user-select:text;-webkit-user-select:text"
     "}"
     ".hg-toast-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}"
     ".hg-toast-btn{"
-    "height:26px;padding:0 9px;border-radius:6px;border:1px solid #454d66;background:#22283a;"
-    "color:#e8ecf5;font:inherit;font-size:12px;font-weight:600;cursor:pointer;"
+    "height:26px;padding:0 9px;border-radius:6px;border:1px solid var(--border);background:var(--surface-2);"
+    "color:var(--text);font:inherit;font-size:12px;font-weight:600;cursor:pointer;"
     "touch-action:manipulation;-webkit-tap-highlight-color:transparent"
     "}"
-    ".hg-toast-btn:hover{border-color:#6c8cff;background:#2a3147}"
-    ".hg-toast-btn-primary{border-color:#5b7cfa;background:#273566;color:#fff}"
-    ".hg-toast-btn-primary:hover{background:#324585}"
+    ".hg-toast-btn:hover{border-color:var(--accent);background:var(--active)}"
+    ".hg-toast-btn-primary{border-color:var(--accent);background:var(--accent-2);color:#fff}"
+    ".hg-toast-btn-primary:hover{background:var(--accent)}"
 )
 
 _KEYBOARD_SCRIPT = (
@@ -109,10 +125,12 @@ _KEYBOARD_SCRIPT = (
     '  var hidden = stored ? stored === "hidden" : fine;\n'
     "  var storedLang = null;\n"
     "  try { storedLang = localStorage.getItem(LANG_KEY); } catch (e) {}\n"
-    "  try {\n"
-    "    var uiLang = localStorage.getItem(UI_LANG_KEY);\n"
-    '    if (uiLang === "th" || uiLang === "en") storedLang = uiLang;\n'
-    "  } catch (e) {}\n"
+    '  if (storedLang !== "th" && storedLang !== "en") {\n'
+    "    try {\n"
+    "      var uiLang = localStorage.getItem(UI_LANG_KEY);\n"
+    '      storedLang = uiLang === "th" ? "th" : "en";\n'
+    "    } catch (e) { storedLang = \"en\"; }\n"
+    "  }\n"
     '  var lang = storedLang === "th" ? "th" : "en";\n'
     "  var shift = false;\n"
     '  var button = document.querySelector(".hg-kb-toggle");\n'
@@ -164,10 +182,6 @@ _KEYBOARD_SCRIPT = (
     "    }\n"
     "    if (!skipPersist) {\n"
     "      try { localStorage.setItem(LANG_KEY, lang); } catch (e) {}\n"
-    "      try { localStorage.setItem(UI_LANG_KEY, lang); } catch (e) {}\n"
-    "    }\n"
-    '    if (window.HolyGravityI18n && typeof window.HolyGravityI18n.setLang === "function" && window.HolyGravityI18n.getLang() !== lang) {\n'
-    "      window.HolyGravityI18n.setLang(lang, true);\n"
     "    }\n"
     "    updateToggleTitle();\n"
     "    refit();\n"
@@ -235,16 +249,6 @@ _KEYBOARD_SCRIPT = (
     "  }\n"
     "  if (button) {\n"
     '    button.addEventListener("click", function () { hidden = !hidden; apply(); });\n'
-    "  }\n"
-    '  if (window.HolyGravityI18n && typeof window.HolyGravityI18n.subscribe === "function") {\n'
-    "    window.HolyGravityI18n.subscribe(function (nextLang) {\n"
-    '      var normalized = nextLang === "th" ? "th" : "en";\n'
-    "      if (normalized === lang) return;\n"
-    "      lang = normalized;\n"
-    "      shift = false;\n"
-    "      renderThai();\n"
-    "      applyLang(true);\n"
-    "    });\n"
     "  }\n"
     "  renderThai();\n"
     "  apply();\n"
@@ -766,10 +770,13 @@ def _upload_overlay_and_toast_html(active_tab: str = "") -> str:
 
 def _terminal_style_block() -> str:
     return (
-        "<style>\n"
+        render_theme_bootstrap_script()
+        + "\n<style>\n"
         + mission_control_css(terminal_mode=True)
         + "\n"
         + _KEYBOARD_STYLE_RULES
+        + "\n"
+        + _TERMINAL_THEME_STYLE_RULES
         + "\n"
         + _UPLOAD_STYLE_RULES
         + "\n</style>"

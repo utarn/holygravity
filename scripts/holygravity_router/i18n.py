@@ -1,16 +1,19 @@
-"""Shared English / Thai translation catalog for router-owned UI chrome."""
+"""Shared English / Thai / Chinese translation catalog for router-owned UI chrome."""
 from __future__ import annotations
 
 import json
 
-SUPPORTED_LANGS = ("en", "th")
+SUPPORTED_LANGS = ("en", "th", "zh")
 DEFAULT_LANG = "en"
 
 # Unified UI language key shared across Dashboard, Mission Control Strip,
-# Files, Studio, and terminal chrome. Kept synchronized with the legacy
-# keyboard language key so existing Thai keyboard users upgrade seamlessly.
+# Files, Studio, and terminal chrome. The on-screen keyboard layout remains a
+# separate Thai/English preference (`KEYBOARD_LANG_STORAGE_KEY`) so an English
+# or Chinese interface can still type Thai.
 UI_LANG_STORAGE_KEY = "holygravity.lang"
 KEYBOARD_LANG_STORAGE_KEY = "holygravity.keyboard.lang"
+THEME_STORAGE_KEY = "holygravity.theme"
+THEME_PREFERENCES = ("system", "light", "dark")
 
 UI_STRINGS: dict[str, dict[str, str]] = {
     "en": {
@@ -27,6 +30,12 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "nav.databaseTitle": "Open pgAdmin in a new tab",
         "nav.langSwitchToTh": "Switch interface and keyboard to Thai",
         "nav.langSwitchToEn": "Switch interface and keyboard to English",
+        "nav.settings": "Settings",
+        "nav.langLabel": "Interface language",
+        "theme.ariaLabel": "Interface theme",
+        "theme.system": "System",
+        "theme.light": "Light",
+        "theme.dark": "Dark",
         "nav.keyboardShow": "Show on-screen keyboard",
         "nav.keyboardHide": "Hide on-screen keyboard",
         "nav.upload": "Upload",
@@ -432,6 +441,12 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "nav.databaseTitle": "เปิด pgAdmin ในแท็บใหม่",
         "nav.langSwitchToTh": "สลับภาษาและคีย์บอร์ดเป็นภาษาไทย",
         "nav.langSwitchToEn": "สลับภาษาและคีย์บอร์ดเป็นภาษาอังกฤษ",
+        "nav.settings": "ตั้งค่า",
+        "nav.langLabel": "ภาษาของหน้าจอ",
+        "theme.ariaLabel": "ธีมของหน้าจอ",
+        "theme.system": "ตามระบบ",
+        "theme.light": "สว่าง",
+        "theme.dark": "มืด",
         "nav.keyboardShow": "แสดงคีย์บอร์ดบนหน้าจอ",
         "nav.keyboardHide": "ซ่อนคีย์บอร์ดบนหน้าจอ",
         "nav.upload": "แนบไฟล์",
@@ -819,6 +834,445 @@ UI_STRINGS: dict[str, dict[str, str]] = {
         "studio.emptyDashboard": "กลับไปหน้าแดชบอร์ด",
         "studio.loadError": (
             "ไม่สามารถโหลดรายการแอปจาก /api/apps ได้ กดรีเฟรชเพื่อลองใหม่"
+        ),
+    },
+    "zh": {
+        "page.dashboardTitle": "HolyGravity — 仪表盘",
+        "page.filesTitle": "HolyGravity — 文件",
+        "page.studioTitle": "HolyGravity — 工作室",
+        "nav.ariaLabel": "HolyGravity 导航",
+        "nav.home": "主页",
+        "nav.agent": "智能体",
+        "nav.studio": "工作室",
+        "nav.files": "文件",
+        "nav.shell": "终端",
+        "nav.database": "数据库",
+        "nav.databaseTitle": "在新标签页中打开 pgAdmin",
+        "nav.langSwitchToTh": "将界面和键盘切换为泰语",
+        "nav.langSwitchToEn": "将界面和键盘切换为英语",
+        "nav.settings": "设置",
+        "nav.langLabel": "界面语言",
+        "theme.ariaLabel": "界面主题",
+        "theme.system": "跟随系统",
+        "theme.light": "浅色",
+        "theme.dark": "深色",
+        "nav.keyboardShow": "显示屏幕键盘",
+        "nav.keyboardHide": "隐藏屏幕键盘",
+        "nav.upload": "上传",
+        "nav.uploadTitle": "附加图片或文件",
+        "upload.dropTitle": "拖放文件以上传",
+        "upload.dropHintAgy": (
+            "图片和视频会内嵌附加；其他文件会以 @path 形式插入"
+        ),
+        "upload.dropHintShell": (
+            "文件保存到 /workspace/.uploads/ 并粘贴到终端"
+        ),
+        "upload.uploading": "正在上传...",
+        "upload.uploadedMedia": "已附加到 agy",
+        "upload.uploadedFile": "已插入路径",
+        "upload.uploadedShell": "已保存到 /workspace/.uploads/",
+        "upload.copyPath": "复制路径",
+        "upload.copied": "已复制！",
+        "upload.reinsert": "重新插入",
+        "upload.reinserted": "已插入！",
+        "upload.dismiss": "关闭",
+        "upload.errorGeneric": "上传失败",
+        "upload.errorTooLarge": (
+            "文件过大（每个文件最多 25 MiB，总计 50 MiB）"
+        ),
+        "upload.errorAuth": "需要身份验证 — 请刷新并重新登录",
+        "upload.errorCsrf": "上传被安全检查拦截 — 请刷新页面后重试",
+        "upload.errorNetwork": "上传时网络错误",
+        "hero.title": "准备好开始 Vibe Coding 了吗？",
+        "hero.subtitle": (
+            "向 agy 描述你的应用，实时预览，并可一键撤销错误。"
+        ),
+        "hero.startCoding": "开始编程 (/agy)",
+        "hero.openStudio": "打开分屏工作室 (/studio)",
+        "hero.openFiles": "浏览文件",
+        "hero.openShell": "打开终端",
+        "hero.openDatabase": "数据库界面",
+        "checklist.title": "首次运行状态检查",
+        "checklist.summaryDefault": "开始使用",
+        "checklist.summaryReady": "所有必需检查已就绪",
+        "checklist.summaryNeedsSetup": "需要设置",
+        "checklist.summaryChecking": "正在检查服务...",
+        "checklist.summaryError": "状态检查不可用",
+        "checklist.hide": "隐藏",
+        "checklist.show": "显示",
+        "checklist.recheck": "重新检查",
+        "checklist.rechecking": "正在检查...",
+        "checklist.copy": "复制",
+        "checklist.copied": "已复制！",
+        "checklist.requiredTag": "必需",
+        "checklist.optionalTag": "可选",
+        "checklist.loadError": "无法加载 /api/status。请点击“重新检查”重试。",
+        "checklist.agyTitle": "Antigravity (agy) — 登录后开始编程",
+        "checklist.agyHint": (
+            "打开 /agy，选择 Google OAuth，打开登录链接，然后粘贴授权码。"
+        ),
+        "checklist.agyAction": "打开 /agy",
+        "checklist.gitTitle": "Git 身份与终端 — 可选的个人提交作者",
+        "checklist.gitHint": (
+            "随时打开 /shell 运行命令，或设置你自己的 Git 姓名和邮箱。"
+        ),
+        "checklist.gitAction": "打开 /shell",
+        "checklist.dbTitle": "PostgreSQL 与 pgAdmin — 内置数据库已就绪",
+        "checklist.dbHint": (
+            "在 pgAdmin 中查看表并运行 SQL 查询，无需暴露额外端口。"
+        ),
+        "checklist.dbAction": "打开 /database",
+        "checklist.item.agy.name": "Antigravity (agy)",
+        "checklist.item.agy.okOauth": "已通过 Google OAuth 登录。",
+        "checklist.item.agy.okApiKey": "已通过 Gemini API 密钥完成身份验证。",
+        "checklist.item.agy.okAdc": (
+            "已通过应用默认凭据 (ADC) 完成身份验证。"
+        ),
+        "checklist.item.agy.missing": (
+            "尚未登录。打开 /agy，选择 Google OAuth，在浏览器中打开登录链接，"
+            "然后将授权码粘贴回终端。"
+        ),
+        "checklist.item.agy.corruptedRace": (
+            'OAuth 令牌已损坏（{"token": null} 竞态）。请勿启动第二个 agy 进程。'
+            "请在 /shell 中删除损坏的令牌，然后重新打开 /agy 再次登录。"
+        ),
+        "checklist.item.agy.corrupted": (
+            "OAuth 令牌文件不可读或无效。请在 /shell 中删除损坏的文件，"
+            "然后重新打开 /agy 再次登录。"
+        ),
+        "checklist.item.agy.expired": (
+            "短期访问令牌已过期且没有刷新令牌。请打开 /agy 重新登录。"
+        ),
+        "checklist.item.agy.missingGeminiKey": (
+            'settings.json 设置了 modelProvider: "gemini"，但未设置 GEMINI_API_KEY。'
+            "请将 GEMINI_API_KEY 添加到环境变量，或将 settings.json 切回 OAuth。"
+        ),
+        "checklist.item.agy.ignoredGeminiKey": (
+            "已设置 GEMINI_API_KEY，但 ~/.gemini/antigravity-cli/settings.json 未设置 "
+            '"modelProvider": "gemini"。请添加该设置以使用 API 密钥模式，'
+            "或在 /agy 中通过 Google OAuth 登录。"
+        ),
+        "checklist.item.agy.adcMissing": (
+            "已启用 AGY_ADC_AUTH=true，但 ADC 凭据缺失或无效。请在 "
+            "GOOGLE_APPLICATION_CREDENTIALS 或 "
+            "~/.config/gcloud/application_default_credentials.json 提供有效的 JSON 文件。"
+        ),
+        "checklist.item.agy.permWarn": (
+            "提示：令牌权限过于开放 — 请运行 chmod 600 "
+            "~/.gemini/antigravity-cli/antigravity-oauth-token。"
+        ),
+        "checklist.item.agy.mismatchWarn": (
+            '提示：除非 settings.json 设置 "modelProvider": "gemini"，'
+            "否则 GEMINI_API_KEY 会被忽略。"
+        ),
+        "checklist.item.postgres.name": "配套 PostgreSQL",
+        "checklist.item.postgres.ok": (
+            "正在接受连接，已为你的应用和 pgAdmin 准备就绪。"
+        ),
+        "checklist.item.postgres.unconfigured": (
+            "未配置（未设置 PGHOST 和 DATABASE_URL）。如果你的应用需要数据库，"
+            "请启动带 PostgreSQL 的 Core 栈。"
+        ),
+        "checklist.item.postgres.starting": (
+            "PostgreSQL 仍在启动。请稍等几秒并点击“重新检查”。"
+        ),
+        "checklist.item.postgres.unreachable": (
+            "无法连接 PostgreSQL。请确认配套 postgres 服务已在 Docker Compose 中运行。"
+        ),
+        "checklist.item.postgres.timeout": (
+            "PostgreSQL 健康检查超时。请检查容器健康状态或点击“重新检查”。"
+        ),
+        "checklist.item.postgres.misconfigured": (
+            "PostgreSQL 连接设置（PGHOST、PGPORT 或 DATABASE_URL）看起来无效。"
+        ),
+        "checklist.item.gh.name": "GitHub CLI (gh)",
+        "checklist.item.gh.okEnv": "已通过环境令牌完成身份验证。",
+        "checklist.item.gh.okHosts": "已通过 hosts.yml 离线完成身份验证。",
+        "checklist.item.gh.keyring": (
+            "在 hosts.yml 中找到账号，但其令牌位于主机桌面钥匙串中，"
+            "无法在此容器内读取。请在 /shell 中运行 gh auth login。"
+        ),
+        "checklist.item.gh.missing": (
+            "可选：在 /shell 中登录，以推送仓库或创建拉取请求。"
+        ),
+        "checklist.item.gh.corrupted": (
+            "gh hosts.yml 不可读或 YAML 无效。请在 /shell 中运行 gh auth login 重新创建。"
+        ),
+        "checklist.item.git.name": "Git 身份",
+        "checklist.item.git.ok": "已配置持久化的提交作者身份。",
+        "checklist.item.git.ephemeral": (
+            "身份当前可用，但存储在 ~/.config/git/config 之外，容器重建后会重置。"
+            "请在 /shell 中将其保存到持久化配置。"
+        ),
+        "checklist.item.git.placeholder": (
+            "正在使用默认占位身份（HolyGravity User）。请在持久化 Git 配置中"
+            "设置真实姓名和邮箱，以便提交在容器重建后仍然保留。"
+        ),
+        "checklist.item.git.missing": (
+            "尚未设置 Git user.name 或 user.email。请在提交前在持久化 Git 配置中"
+            "设置两者。"
+        ),
+        "checklist.item.git.error": (
+            "无法读取 Git 配置。请在 /shell 中检查你的配置。"
+        ),
+        "checklist.item.docker.name": "Docker 套接字",
+        "checklist.item.docker.ok": "Docker 守护进程套接字可访问。",
+        "checklist.item.docker.unmounted": (
+            "未挂载 Docker 套接字（可选）。容器内开发服务器和预览仍可正常工作。"
+        ),
+        "checklist.item.docker.permDenied": (
+            "已挂载 Docker 套接字，但权限被拒绝。请检查套接字组访问权限或容器启动日志。"
+        ),
+        "checklist.item.docker.external": (
+            "已配置外部 DOCKER_HOST（未在本地探测）。"
+        ),
+        "checklist.item.docker.unreachable": (
+            "Docker 套接字存在，但守护进程未响应 /_ping。"
+        ),
+        "checklist.item.genericError": (
+            "此检查返回了意外错误。请点击“重新检查”重试。"
+        ),
+        "apps.title": "运行中的应用",
+        "apps.badgeReady": "预览就绪",
+        "apps.countOne": "1 个运行中",
+        "apps.countMany": "{n} 个运行中",
+        "apps.refresh": "刷新",
+        "apps.refreshing": "正在刷新...",
+        "apps.emptyTitle": "尚未检测到运行中的 Web 应用",
+        "apps.emptyBody": (
+            "让 agy 启动开发服务器或 Docker 应用。活跃的 Web 端口会出现在这里，"
+            "并提供一键预览和工作室链接。"
+        ),
+        "apps.startAgy": "开始编程 (/agy)",
+        "apps.emptyAction": "打开工作室",
+        "apps.studio": "工作室",
+        "apps.preview": "预览",
+        "apps.open": "打开",
+        "apps.openDirectTitle": "在新标签页中直接通过本地主机打开",
+        "apps.sourceContainer": "容器内",
+        "apps.sourceDocker": "Docker 同级容器",
+        "apps.loadError": "无法从 /api/apps 加载运行中的应用。",
+        "apps.retry": "重试",
+        "projects.title": "工作区项目与时间机器",
+        "projects.badgeReady": "/workspace",
+        "projects.emptyTitle": "你的项目和检查点会显示在这里",
+        "projects.emptyBody": (
+            "使用 agy 或终端在 /workspace 中创建项目，或通过文件浏览器"
+            "上传文件开始构建。"
+        ),
+        "projects.browseFiles": "打开文件",
+        "projects.openFiles": "文件",
+        "projects.save": "保存",
+        "projects.saveCheckpoint": "保存检查点",
+        "projects.saving": "正在保存...",
+        "projects.undo": "撤销",
+        "projects.undoing": "正在撤销...",
+        "projects.redo": "重做",
+        "projects.redoing": "正在重做...",
+        "projects.notePlaceholder": "可选备注（例如：Working login）",
+        "projects.timelineShow": "时间线",
+        "projects.timelineHide": "隐藏时间线",
+        "projects.timelineLoading": "正在加载检查点...",
+        "projects.timelineEmpty": "尚无已保存的检查点。",
+        "projects.timelineError": "无法加载检查点时间线。",
+        "projects.restorePoint": "恢复到此时间点",
+        "projects.restoring": "正在恢复...",
+        "projects.currentPoint": "当前",
+        "projects.statusUntracked": "尚未跟踪",
+        "projects.statusAllSaved": "全部已保存",
+        "projects.statusUnsaved": "未保存的更改",
+        "projects.checkpointOne": "1 个检查点",
+        "projects.checkpointMany": "{n} 个检查点",
+        "projects.latestLabel": "最新：",
+        "projects.env": ".env",
+        "projects.envTitle": "在掩码编辑器中打开 .env",
+        "projects.envExampleTitle": "从 .env.example 创建 .env",
+        "projects.zip": "ZIP",
+        "projects.downloadZip": "下载 ZIP",
+        "projects.downloadZipTitle": (
+            "下载干净的项目 ZIP（默认排除 node_modules、.git、缓存、"
+            ".uploads 和 .env）"
+        ),
+        "projects.includeEnv": "包含 .env",
+        "projects.includeEnvTitle": (
+            "选择将 .env 密钥文件包含在 ZIP 归档中"
+        ),
+        "projects.refresh": "刷新",
+        "projects.loadError": "无法从 /workspace 加载项目。",
+        "projects.retry": "重试",
+        "projects.feedbackSaved": "检查点已保存。",
+        "projects.feedbackNoChanges": "已是最新 — 没有新的更改需要保存。",
+        "projects.feedbackUndone": (
+            "已恢复之前的状态。如果想找回，请点击“重做”。"
+        ),
+        "projects.feedbackAlreadyTarget": "已处于该检查点。",
+        "projects.feedbackRedone": "已恢复撤销前的工作。",
+        "projects.feedbackError": "操作失败。请重试。",
+        "projects.feedbackSecretsProtected": "密钥文件已自动受到 Git 保护。",
+        "files.title": "工作区文件",
+        "files.subtitle": (
+            "浏览 /workspace，上传文件，并安全地编辑配置或 .env 密钥。"
+        ),
+        "files.uploadsShortcut": ".uploads",
+        "files.uploadsShortcutTitle": "打开 /workspace/.uploads",
+        "files.upload": "上传",
+        "files.uploadTitle": (
+            "上传文件到此文件夹（每个文件最多 25 MiB，每次请求 50 MiB）"
+        ),
+        "files.newFolder": "新建文件夹",
+        "files.newFile": "新建文件",
+        "files.showHidden": "显示隐藏文件",
+        "files.refresh": "刷新",
+        "files.downloadZip": "下载 ZIP",
+        "files.downloadZipTitle": (
+            "将此文件夹下载为干净的 ZIP（默认排除 node_modules、.git、缓存、"
+            ".uploads 和 .env）"
+        ),
+        "files.includeEnv": "包含 .env",
+        "files.includeEnvTitle": (
+            "选择将 .env 密钥文件包含在 ZIP 归档中"
+        ),
+        "files.actionZip": "ZIP",
+        "files.actionZipTitle": "将文件夹下载为 ZIP",
+        "files.upDir": "上一级文件夹",
+        "files.editEnv": "编辑 .env",
+        "files.createEnvFromExample": "从 .env.example 创建 .env",
+        "files.envQuickHint": "在掩码视图中安全管理 API 密钥",
+        "files.envExampleHint": (
+            "发现 .env.example — 一键创建私有 .env (0600)"
+        ),
+        "files.emptyDir": "此文件夹为空。",
+        "files.loading": "正在加载...",
+        "files.dropHint": "将文件拖放到此处以上传到该文件夹",
+        "files.colName": "名称",
+        "files.colSize": "大小",
+        "files.colActions": "操作",
+        "files.actionOpen": "打开",
+        "files.actionDownload": "下载",
+        "files.actionRename": "重命名",
+        "files.actionDelete": "删除",
+        "files.editorEmptyTitle": "未选择文件",
+        "files.editorEmptyBody": (
+            "在左侧选择一个文件以查看或编辑纯文本（最大 1 MiB），"
+            "或打开 .env 文件以使用掩码值配置 API 密钥。"
+        ),
+        "files.save": "保存",
+        "files.saving": "正在保存...",
+        "files.saved": "已保存",
+        "files.revert": "还原",
+        "files.close": "关闭",
+        "files.unsaved": "未保存的更改",
+        "files.lines": "行",
+        "files.modeMasked": "掩码键值",
+        "files.modeRaw": "原始文本",
+        "files.revealAll": "全部显示",
+        "files.hideAll": "全部隐藏",
+        "files.reveal": "显示",
+        "files.hide": "隐藏",
+        "files.addVar": "添加变量",
+        "files.removeVar": "移除",
+        "files.keyPlaceholder": "KEY_NAME",
+        "files.valuePlaceholder": "密钥值",
+        "files.maskedNotice": (
+            "为便于安全共享屏幕，值默认被掩码。"
+        ),
+        "files.envEmptyKv": (
+            "尚无键值条目。请点击“添加变量”或切换到“原始文本”。"
+        ),
+        "files.gitignoreWarningTitle": (
+            "安全警告：此 .env 文件未被 Git 忽略！"
+        ),
+        "files.gitignoreWarningBody": (
+            "如果现在提交，你的 API 密钥或机密可能会被推送到 GitHub。"
+        ),
+        "files.gitignoreTrackedNote": (
+            "注意：此文件已被 Git 跟踪。添加到 .gitignore 只会阻止将来未跟踪的文件；"
+            "请在 /shell 中运行 git rm --cached 取消跟踪。"
+        ),
+        "files.gitignoreFixBtn": "将 .env 添加到 .gitignore",
+        "files.gitignoreFixing": "正在添加...",
+        "files.gitignoreFixed": (
+            "已添加到 .gitignore — Git 现在会忽略此文件。"
+        ),
+        "files.fallbackBinaryTitle": "二进制或非 UTF-8 文件",
+        "files.fallbackBinaryBody": (
+            "此文件包含二进制数据，无法作为纯文本编辑。"
+        ),
+        "files.fallbackLargeTitle": "文件超过 1 MiB 编辑器限制",
+        "files.fallbackLargeBody": (
+            "大于 1 MiB 的文件无法在浏览器编辑器中打开。请改为下载该文件。"
+        ),
+        "files.fallbackDownload": "下载文件",
+        "files.modalCancel": "取消",
+        "files.modalConfirm": "确认",
+        "files.modalDeleteTitle": "确认删除",
+        "files.modalDeleteBodyFile": (
+            "永久删除此文件？此操作无法撤销。"
+        ),
+        "files.modalDeleteBodyDir": (
+            "永久删除此文件夹及其中的所有内容？此操作无法撤销。"
+        ),
+        "files.modalDeleteBtn": "永久删除",
+        "files.modalNewFolderTitle": "创建新文件夹",
+        "files.modalNewFolderPlaceholder": "文件夹名称",
+        "files.modalNewFolderBtn": "创建文件夹",
+        "files.modalNewFileTitle": "创建新文件",
+        "files.modalNewFilePlaceholder": "文件名（例如 .env 或 notes.md）",
+        "files.modalNewFileBtn": "创建文件",
+        "files.modalRenameTitle": "重命名项目",
+        "files.modalRenamePlaceholder": "新名称",
+        "files.modalRenameBtn": "重命名",
+        "files.modalUnsavedTitle": "未保存的更改",
+        "files.modalUnsavedBody": (
+            "你有未保存的更改。要丢弃它们并继续吗？"
+        ),
+        "files.modalDiscardBtn": "丢弃更改",
+        "files.statusUploaded": "已上传",
+        "files.statusCreatedFolder": "已创建文件夹",
+        "files.statusCreatedEnv": (
+            "已从 .env.example 创建 .env (0600)"
+        ),
+        "files.statusRenamed": "已重命名",
+        "files.statusDeleted": "已删除",
+        "files.errorGeneric": "操作失败",
+        "files.errorNetwork": "网络错误 — 请重试",
+        "studio.agentPaneAria": "智能体终端",
+        "studio.previewPaneAria": "应用实时预览",
+        "studio.agentFrameTitle": "Antigravity 智能体 (agy)",
+        "studio.previewFrameTitle": "应用实时预览",
+        "studio.splitterAria": "调整智能体和预览窗格大小",
+        "studio.mobileTabsAria": "在智能体和预览之间切换",
+        "studio.tabAgent": "智能体",
+        "studio.tabPreview": "预览",
+        "studio.selectAppAria": "选择运行中的应用",
+        "studio.noAppsOption": "没有运行中的应用",
+        "studio.deepLinkOption": "端口 {port}（正在启动或自定义）",
+        "studio.refresh": "刷新",
+        "studio.refreshing": "正在刷新...",
+        "studio.refreshTitle": "刷新运行中的应用列表",
+        "studio.pathAria": "预览路径",
+        "studio.pathPlaceholder": "/path?query",
+        "studio.reload": "重新加载",
+        "studio.reloadTitle": "重新加载预览",
+        "studio.viewportAria": "预览视口大小",
+        "studio.viewportDesktop": "桌面",
+        "studio.viewportMobile": "手机",
+        "studio.viewportDesktopTitle": "全宽桌面预览",
+        "studio.viewportMobileTitle": "手机预览框 (390×844)",
+        "studio.openPreview": "打开预览",
+        "studio.openPreviewTitle": "在新标签页中打开代理预览",
+        "studio.openDirect": "直接打开",
+        "studio.openDirectTitle": (
+            "在新标签页中通过本地主机 (http://127.0.0.1:<port>) 直接打开"
+        ),
+        "studio.emptyTitle": "尚无可预览的运行中应用",
+        "studio.emptyBody": (
+            "让左侧的 agy 启动你的开发服务器，然后点击“刷新”在此实时查看你的应用。"
+        ),
+        "studio.emptyRefresh": "刷新应用",
+        "studio.emptyDashboard": "返回仪表盘",
+        "studio.loadError": (
+            "无法从 /api/apps 加载运行中的应用。请点击“刷新”重试。"
         ),
     },
 }

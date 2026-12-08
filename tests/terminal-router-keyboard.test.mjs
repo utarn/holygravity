@@ -127,7 +127,8 @@ test('injection is idempotent', () => {
 test('documents without head or body anchors still get one control', () => {
   const html = inject('<div>only</div>');
   assert.equal(html.match(/class="hg-kb-toggle"/g).length, 1);
-  assert.ok(html.startsWith('<style>'));
+  assert.ok(html.startsWith('<script>'));
+  assert.ok(html.includes('<style>'));
   assert.ok(html.includes('<div>only</div>'));
 });
 
@@ -311,7 +312,7 @@ test('the Thai keyboard is hidden until Thai mode is active', () => {
   }
 });
 
-test('the language toggle persists and composes with keyboard visibility', () => {
+test('the keyboard layout toggle persists independently of the UI language', () => {
   const html = inject(page);
   assert.match(html, /class="hg-kb-lang"/);
   assert.ok(html.includes('holygravity.keyboard.lang'));
@@ -319,6 +320,12 @@ test('the language toggle persists and composes with keyboard visibility', () =>
   assert.ok(html.includes('try { localStorage.setItem(LANG_KEY, lang); } catch (e) {}'));
   assert.ok(html.includes('root.classList.toggle("hg-th-active", lang === "th")'));
   assert.ok(html.includes('lang = lang === "th" ? "en" : "th"'));
+  // The keyboard no longer rewrites the shared interface language key.
+  assert.ok(!html.includes('localStorage.setItem(UI_LANG_KEY'));
+  // The three-way language selector and theme selector share the bar.
+  assert.ok(html.includes('data-hg-lang-select'));
+  assert.ok(html.includes('data-hg-theme-select'));
+  assert.ok(html.includes('data-hg-theme-pref'));
 });
 
 test('Thai keys use the exposed xterm input path and refit', () => {
@@ -377,7 +384,11 @@ test('terminal pages inject the 40px Mission Control Strip with top-bar controls
     const barEnd = html.indexOf('</header>', barStart);
     const barHtml = html.slice(barStart, barEnd);
     assert.ok(barHtml.includes('class="hg-kb-toggle"'), 'keyboard toggle must sit inside top bar');
-    assert.ok(barHtml.includes('class="hg-kb-lang"'), 'language toggle must sit inside top bar');
+    assert.ok(barHtml.includes('class="hg-kb-lang"'), 'keyboard layout toggle must sit inside top bar');
+    assert.ok(barHtml.includes('data-hg-lang-select'), 'language select must sit inside top bar');
+    assert.ok(barHtml.includes('data-hg-theme-select'), 'theme select must sit inside top bar');
+    assert.ok(barHtml.includes('data-hg-settings-toggle'), 'settings toggle must sit inside top bar');
+    assert.ok(barHtml.includes('data-hg-settings-panel'), 'settings panel must sit inside top bar');
     assert.ok(barHtml.includes('data-hg-slot="bar-actions"'), 'bar action slot missing');
     // Terminal container is offset by 40px below the Mission Control Strip.
     assert.ok(html.includes('#terminal-container{'), 'terminal container offset CSS missing');

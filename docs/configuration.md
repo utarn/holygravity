@@ -213,10 +213,15 @@ router** on `7681` is. The mobile-friendly frontend is served on `/shell` and
 `/agy`, so a phone can use them with the on-screen keyboard and touch selection.
 A `40px` Mission Control Strip spans `/`, `/agy`, `/studio`, `/files`, and
 `/shell` (with `Database` opening `/database` in a new tab) and carries a shared
-persisted `EN / ไทย` toggle. On `/agy` and `/shell`, `📎 Upload`, `⌨`, and
-`ไทย/EN` live inside that top bar: on mouse-driven screens the keyboard starts
-hidden, `⌨` toggles it, each browser remembers its choice, and `ไทย/EN` switches
-both the UI chrome and the on-screen keyboard between English and Thai Kedmanee.
+persisted `EN / ไทย / 中文` language selector and a `System / Light / Dark` theme
+selector. On `/agy` and `/shell`, `📎 Upload`, `⌨`, the language selector, and the
+theme selector live inside that top bar: on mouse-driven screens the keyboard
+starts hidden, `⌨` toggles it, and each browser remembers its choice. The
+language selector switches the UI chrome between English, Thai, and Chinese; the
+Thai/English Kedmanee keyboard layout has its own `ไทย/EN` toggle so an English or
+Chinese interface can still type Thai. The theme selector persists per browser,
+and `System` follows the operating system's `prefers-color-scheme`, including
+the shell/`agy` xterm palette and the on-screen keyboard.
 
 ### Terminal router routes
 

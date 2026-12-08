@@ -410,7 +410,9 @@ test('/files supports folder navigation, Show Hidden toggle, .uploads shortcut, 
   assert.ok(listEl.textContent.includes('shot.png'));
 
   // EN -> TH switch updates chrome and page copy live
-  env.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  const filesLangSelect = env.document.querySelector('[data-hg-lang-select]');
+  filesLangSelect.value = 'th';
+  filesLangSelect.dispatch('change');
   assert.equal(env.document.documentElement.lang, 'th');
   assert.equal(env.document.querySelector('[data-i18n="files.title"]').textContent, 'ไฟล์ในเวิร์กสเปซ');
   assert.equal(env.document.querySelector('[data-i18n="nav.files"]').textContent, 'ไฟล์');
@@ -801,7 +803,9 @@ test('/files Smart ZIP toolbar & folder actions default to include_env=0, toggle
   assert.equal(subZipLink.getAttribute('href'), '/api/files/zip?path=myapp%2Fsrc&include_env=0');
 
   // Switch EN -> TH updates Download ZIP and Include .env labels live
-  env.document.querySelector('[data-hg-lang-toggle]').dispatch('click');
+  const zipLangSelect = env.document.querySelector('[data-hg-lang-select]');
+  zipLangSelect.value = 'th';
+  zipLangSelect.dispatch('change');
   assert.equal(env.document.querySelector('[data-i18n="files.downloadZip"]').textContent, 'ดาวน์โหลด ZIP');
   assert.equal(env.document.querySelector('[data-i18n="files.includeEnv"]').textContent, 'รวมไฟล์ .env');
 });

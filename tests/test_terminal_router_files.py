@@ -167,11 +167,14 @@ class TestFilesRoutingAndHtml(unittest.TestCase):
         )
         self.assertGreater(len(keys), 25)
         self.assertEqual(set(UI_STRINGS["en"].keys()), set(UI_STRINGS["th"].keys()))
+        self.assertEqual(set(UI_STRINGS["en"].keys()), set(UI_STRINGS["zh"].keys()))
         for key in keys:
             self.assertIn(key, UI_STRINGS["en"], f"Missing EN key: {key}")
             self.assertIn(key, UI_STRINGS["th"], f"Missing TH key: {key}")
+            self.assertIn(key, UI_STRINGS["zh"], f"Missing ZH key: {key}")
             self.assertTrue(UI_STRINGS["en"][key].strip())
             self.assertTrue(UI_STRINGS["th"][key].strip())
+            self.assertTrue(UI_STRINGS["zh"][key].strip())
         for text in UI_STRINGS["th"].values():
             self.assertNotIn("ฃ", text)
             self.assertNotIn("ฅ", text)
